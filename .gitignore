@@ -1,0 +1,36 @@
+**/bin/
+**/obj/
+artifacts/
+.vs/
+tools/ffmpeg/win-x64/
+tools/ffmpeg/linux-x64/
+tools/ffmpeg/linux-arm64/
+tools/ffmpeg/osx-arm64/
+
+# Logs
+*.log
+
+# DVD source media
+*.iso
+*.ISO
+*.vob
+*.VOB
+
+# Python caches and virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local environment settings
+.env
+.env.*
+!.env.example
+
+# Visual Studio user settings
+*.user
+*.suo
+
+# Test output
+TestResults/
+coverage/

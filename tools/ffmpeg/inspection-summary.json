@@ -1,0 +1,115 @@
+[
+  {
+    "rid": "win-x64",
+    "bytes": 165849600,
+    "configuration": "--prefix=/ffbuild/prefix --pkg-config-flags=--static --pkg-config=pkg-config --cross-prefix=x86_64-w64-mingw32- --arch=x86_64 --target-os=mingw32 --enable-gpl --enable-version3 --disable-debug --disable-w32threads --enable-pthreads --enable-iconv --enable-zlib --enable-libxml2 --enable-libvmaf --disable-libxcb --disable-xlib --enable-fontconfig --enable-libharfbuzz --enable-libfreetype --enable-libfribidi --enable-lcms2 --enable-vulkan --enable-libdav1d --enable-libvorbis --enable-librav1e --enable-librsvg --disable-libpulse --enable-gmp --enable-lzma --enable-liblcevc-dec --enable-opencl --enable-amf --enable-libaom --enable-avisynth --enable-chromaprint --enable-libdavs2 --enable-libdvdread --enable-libdvdnav --disable-libfdk-aac --enable-ffnvcodec --enable-cuda-llvm --enable-frei0r --enable-libgme --enable-libkvazaar --enable-libaribb24 --enable-libaribcaption --enable-libass --enable-libbluray --enable-libjxl --enable-libmp3lame --enable-libopus --enable-libplacebo --enable-librist --enable-libssh --enable-libtheora --enable-libvpx --enable-libwebp --enable-libzmq --enable-lv2 --enable-libvpl --enable-openal --enable-liboapv --enable-libopencore-amrnb --enable-libopencore-amrwb --enable-libopenh264 --enable-libopenjpeg --enable-libopenmpt --enable-librubberband --enable-schannel --enable-sdl2 --enable-libsnappy --enable-libsoxr --enable-libsrt --enable-libsvtav1 --enable-libtwolame --enable-libuavs3d --disable-libdrm --enable-vaapi --enable-vapoursynth --enable-libvidstab --enable-libvvenc --disable-whisper --enable-libx264 --enable-libx265 --enable-libxavs2 --enable-libxvid --enable-libzimg --disable-libzvbi --extra-cflags=-DLIBTWOLAME_STATIC --extra-cxxflags= --extra-libs=-lgomp --extra-ldflags=-pthread --extra-ldexeflags= --cc=x86_64-w64-mingw32-gcc --cxx=x86_64-w64-mingw32-g++ --ar=x86_64-w64-mingw32-gcc-ar --ranlib=x86_64-w64-mingw32-gcc-ranlib --nm=x86_64-w64-mingw32-gcc-nm --extra-version=20261115",
+    "flags": {
+      "--enable-libdvdnav": true,
+      "--enable-libdvdread": true,
+      "--enable-libx264": true,
+      "--enable-gpl": true,
+      "--enable-nonfree": false
+    },
+    "runtimeTested": false,
+    "format": "PE",
+    "machine": "0x8664"
+  },
+  {
+    "rid": "linux-x64",
+    "bytes": 173024816,
+    "configuration": "--prefix=/ffbuild/prefix --pkg-config-flags=--static --pkg-config=pkg-config --cross-prefix=x86_64-ffbuild-linux-gnu- --arch=x86_64 --target-os=linux --enable-gpl --enable-version3 --disable-debug --enable-iconv --enable-zlib --enable-libxml2 --enable-libsoxr --enable-openssl --enable-libvmaf --enable-libxcb --enable-xlib --enable-fontconfig --enable-libharfbuzz --enable-libfreetype --enable-libfribidi --enable-lcms2 --enable-vulkan --enable-libdav1d --enable-libvorbis --enable-librav1e --enable-librsvg --enable-libpulse --enable-gmp --enable-lzma --enable-liblcevc-dec --enable-opencl --enable-amf --enable-libaom --enable-avisynth --enable-chromaprint --enable-libdavs2 --enable-libdvdread --enable-libdvdnav --disable-libfdk-aac --enable-ffnvcodec --enable-cuda-llvm --enable-frei0r --enable-libgme --enable-libkvazaar --enable-libaribb24 --enable-libaribcaption --enable-libass --enable-libbluray --enable-libjxl --enable-libmp3lame --enable-libopus --enable-libplacebo --enable-librist --enable-libssh --enable-libtheora --enable-libvpx --enable-libwebp --enable-libzmq --enable-lv2 --enable-libvpl --enable-openal --enable-liboapv --enable-libopencore-amrnb --enable-libopencore-amrwb --enable-libopenh264 --enable-libopenjpeg --enable-libopenmpt --enable-librubberband --disable-schannel --enable-sdl2 --enable-libsnappy --enable-libsrt --enable-libsvtav1 --enable-libtwolame --enable-libuavs3d --enable-libdrm --enable-vaapi --enable-vapoursynth --enable-libvidstab --enable-libvvenc --disable-whisper --enable-libx264 --enable-libx265 --enable-libxavs2 --enable-libxvid --enable-libzimg --disable-libzvbi --extra-cflags=-DLIBTWOLAME_STATIC --extra-cxxflags= --extra-libs='-lgomp -ldl' --extra-ldflags=-pthread --extra-ldexeflags= --cc=x86_64-ffbuild-linux-gnu-gcc --cxx=x86_64-ffbuild-linux-gnu-g++ --ar=x86_64-ffbuild-linux-gnu-gcc-ar --ranlib=x86_64-ffbuild-linux-gnu-gcc-ranlib --nm=x86_64-ffbuild-linux-gnu-gcc-nm --extra-version=20261115",
+    "flags": {
+      "--enable-libdvdnav": true,
+      "--enable-libdvdread": true,
+      "--enable-libx264": true,
+      "--enable-gpl": true,
+      "--enable-nonfree": false
+    },
+    "runtimeTested": false,
+    "format": "ELF64",
+    "machine": 62,
+    "neededLibraries": [
+      "libm.so.6",
+      "libdl.so.2",
+      "librt.so.1",
+      "libpthread.so.0",
+      "libmvec.so.1",
+      "libc.so.6",
+      "ld-linux-x86-64.so.2",
+      "libgcc_s.so.1"
+    ],
+    "maxGlibcSymbol": "2.28"
+  },
+  {
+    "rid": "linux-arm64",
+    "bytes": 131287528,
+    "configuration": "--prefix=/ffbuild/prefix --pkg-config-flags=--static --pkg-config=pkg-config --cross-prefix=aarch64-ffbuild-linux-gnu- --arch=aarch64 --cpu=armv8-a --target-os=linux --enable-gpl --enable-version3 --disable-debug --enable-iconv --enable-zlib --enable-libxml2 --enable-libsoxr --enable-openssl --enable-libvmaf --enable-libxcb --enable-xlib --enable-fontconfig --enable-libharfbuzz --enable-libfreetype --enable-libfribidi --enable-lcms2 --enable-vulkan --enable-libdav1d --enable-libvorbis --enable-librav1e --enable-librsvg --enable-libpulse --enable-gmp --enable-lzma --enable-liblcevc-dec --enable-opencl --enable-amf --enable-libaom --enable-avisynth --enable-chromaprint --disable-libdavs2 --enable-libdvdread --enable-libdvdnav --disable-libfdk-aac --enable-ffnvcodec --enable-cuda-llvm --enable-frei0r --enable-libgme --enable-libkvazaar --enable-libaribb24 --enable-libaribcaption --enable-libass --enable-libbluray --enable-libjxl --enable-libmp3lame --enable-libopus --enable-libplacebo --enable-librist --enable-libssh --enable-libtheora --enable-libvpx --enable-libwebp --enable-libzmq --enable-lv2 --disable-libvpl --enable-openal --enable-liboapv --enable-libopencore-amrnb --enable-libopencore-amrwb --enable-libopenh264 --enable-libopenjpeg --enable-libopenmpt --enable-librubberband --disable-schannel --enable-sdl2 --enable-libsnappy --enable-libsrt --enable-libsvtav1 --enable-libtwolame --enable-libuavs3d --enable-libdrm --enable-vaapi --enable-vapoursynth --enable-libvidstab --enable-libvvenc --disable-whisper --enable-libx264 --enable-libx265 --disable-libxavs2 --enable-libxvid --enable-libzimg --disable-libzvbi --extra-cflags=-DLIBTWOLAME_STATIC --extra-cxxflags= --extra-libs='-lgomp -ldl' --extra-ldflags=-pthread --extra-ldexeflags= --cc=aarch64-ffbuild-linux-gnu-gcc --cxx=aarch64-ffbuild-linux-gnu-g++ --ar=aarch64-ffbuild-linux-gnu-gcc-ar --ranlib=aarch64-ffbuild-linux-gnu-gcc-ranlib --nm=aarch64-ffbuild-linux-gnu-gcc-nm --extra-version=20261115",
+    "flags": {
+      "--enable-libdvdnav": true,
+      "--enable-libdvdread": true,
+      "--enable-libx264": true,
+      "--enable-gpl": true,
+      "--enable-nonfree": false
+    },
+    "runtimeTested": false,
+    "format": "ELF64",
+    "machine": 183,
+    "neededLibraries": [
+      "libm.so.6",
+      "libdl.so.2",
+      "librt.so.1",
+      "libpthread.so.0",
+      "libc.so.6",
+      "ld-linux-aarch64.so.1",
+      "libgcc_s.so.1"
+    ],
+    "maxGlibcSymbol": "2.28"
+  },
+  {
+    "rid": "osx-arm64",
+    "bytes": 131450520,
+    "configuration": "--pkg-config-flags=--static --enable-gpl --enable-version3 --disable-debug --disable-autodetect --enable-zlib --enable-bzlib --enable-lzma --enable-iconv --enable-libsnappy --disable-gnutls --enable-gmp --disable-openssl --disable-mbedtls --disable-gcrypt --disable-schannel --enable-securetransport --enable-libx264 --enable-libx265 --enable-libaom --enable-libdav1d --enable-libvpx --enable-libsvtav1 --enable-librav1e --enable-libjxl --enable-libwebp --enable-libopenjpeg --enable-libtheora --enable-libxvid --enable-libkvazaar --enable-libopenh264 --enable-liboapv --disable-libsvtjpegxs --enable-libxevd --enable-libxeve --enable-liblcevc-dec --enable-libvvenc --enable-libuavs3d --disable-libdavs2 --disable-libxavs2 --enable-libvorbis --enable-libopus --enable-libmp3lame --enable-libspeex --enable-libshine --enable-libgsm --enable-liblc3 --enable-libbs2b --enable-libmodplug --enable-libopenmpt --enable-libgme --enable-libopencore-amrnb --enable-libopencore-amrwb --enable-libvo-amrwbenc --enable-libtwolame --enable-libsoxr --enable-librubberband --enable-libmysofa --enable-chromaprint --enable-openal --enable-libcodec2 --enable-libilbc --enable-libflite --enable-pocketsphinx --disable-libfdk-aac --enable-libass --enable-libfreetype --enable-libharfbuzz --enable-libfribidi --enable-libfontconfig --enable-lcms2 --enable-cairo --enable-librsvg --enable-sdl2 --enable-libvidstab --enable-libvmaf --enable-frei0r --enable-libaribcaption --enable-libaribb24 --enable-libzvbi --disable-vapoursynth --enable-libtesseract --enable-libqrencode --enable-libquirc --enable-liblensfun --enable-libxml2 --enable-libssh --enable-libsrt --enable-librist --enable-libzmq --enable-librabbitmq --enable-libbluray --enable-libdvdnav --enable-libdvdread --enable-libzimg --enable-libcdio --enable-libcaca --enable-librtmp --enable-libcurl --enable-avisynth --disable-amf --disable-ffnvcodec --disable-libvpl --disable-vulkan --disable-opencl --enable-whisper --disable-libplacebo --enable-lv2 --disable-alsa --disable-vdpau --disable-vaapi --disable-libdc1394 --disable-libdrm --disable-libtensorflow --disable-libtorch --disable-libopencv --disable-d3d11va --disable-d3d12va --disable-dxva2 --disable-mediafoundation --disable-v4l2_m2m --disable-xlib --disable-libxcb --disable-libxcb-shm --disable-libxcb-shape --disable-libxcb-xfixes --disable-libpulse --disable-libjack --disable-sndio --enable-ladspa --disable-nvdec --disable-nvenc --disable-cuvid --disable-cuda-llvm --disable-cuda-nvcc --enable-videotoolbox --enable-audiotoolbox --enable-avfoundation --enable-appkit --enable-coreimage --enable-metal --disable-decklink --disable-libklvanc --disable-libsmbclient --disable-libmfx --disable-libopenvino --cc='ccache clang' --cxx='ccache clang++' --ar=ar --ranlib=ranlib --nm=nm --strip=strip --extra-cflags=-DLIBTWOLAME_STATIC --extra-ldflags='-Wl,-no_compact_unwind' --extra-libs='-lc++ -lm -liconv -lz' --disable-shared",
+    "flags": {
+      "--enable-libdvdnav": true,
+      "--enable-libdvdread": true,
+      "--enable-libx264": true,
+      "--enable-gpl": true,
+      "--enable-nonfree": false
+    },
+    "runtimeTested": false,
+    "format": "Mach-O64",
+    "machine": "0x100000c",
+    "minimumMacOS": "14.0.0",
+    "neededLibraries": [
+      "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+      "/System/Library/Frameworks/AudioToolbox.framework/Versions/A/AudioToolbox",
+      "/System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio",
+      "/usr/lib/libSystem.B.dylib",
+      "/System/Library/Frameworks/AVFoundation.framework/Versions/A/AVFoundation",
+      "/System/Library/Frameworks/CoreVideo.framework/Versions/A/CoreVideo",
+      "/System/Library/Frameworks/CoreMedia.framework/Versions/A/CoreMedia",
+      "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
+      "/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit",
+      "/System/Library/Frameworks/AudioUnit.framework/Versions/A/AudioUnit",
+      "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices",
+      "/usr/lib/libiconv.2.dylib",
+      "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+      "/System/Library/Frameworks/DiskArbitration.framework/Versions/A/DiskArbitration",
+      "/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL",
+      "/usr/lib/libc++.1.dylib",
+      "/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
+      "/usr/lib/libhvf.dylib",
+      "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
+      "/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon",
+      "/System/Library/Frameworks/VideoToolbox.framework/Versions/A/VideoToolbox",
+      "/System/Library/Frameworks/CoreImage.framework/Versions/A/CoreImage",
+      "/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices",
+      "/usr/lib/libbz2.1.0.dylib",
+      "/System/Library/Frameworks/Security.framework/Versions/A/Security",
+      "/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration",
+      "/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText",
+      "/usr/lib/libresolv.9.dylib",
+      "/usr/lib/libobjc.A.dylib"
+    ]
+  }
+]

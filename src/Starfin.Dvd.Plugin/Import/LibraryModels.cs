@@ -1,0 +1,51 @@
+namespace Starfin.Dvd.Plugin.Import;
+
+public sealed record LibraryDefinition(Guid Id, string Path)
+{
+    public string Name => System.IO.Path.GetFileName(System.IO.Path.TrimEndingDirectorySeparator(Path)) is { Length: > 0 } name ? name : Path;
+}
+
+public sealed class LibraryCatalog
+{
+    public string SchemaVersion { get; set; } = "starfin-dvd-libraries/1";
+    public List<LibraryRecord> Libraries { get; set; } = [];
+}
+
+public sealed class LibraryRecord
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    public string Path { get; set; } = "";
+    public bool Enabled { get; set; } = true;
+    public DateTimeOffset? LastScanUtc { get; set; }
+    public List<DiscRecord> Discs { get; set; } = [];
+}
+
+public sealed class DiscRecord
+{
+    public Guid Id { get; set; }
+    public string Name { get; set; } = "";
+    public string RelativePath { get; set; } = "";
+    public long SourceBytes { get; set; }
+    public DateTime SourceModifiedUtc { get; set; }
+    public string? IfoSha256 { get; set; }
+    public string State { get; set; } = "pending";
+    public string? Error { get; set; }
+    public string? ManifestPath { get; set; }
+    public string? ProcessingProfile { get; set; }
+    public string? NavigationProfile { get; set; }
+    public string? NavigationStatus { get; set; }
+    public int SupportedButtons { get; set; }
+    public int UnsupportedButtons { get; set; }
+    public DateTimeOffset? CompletedUtc { get; set; }
+    public int? Year { get; set; }
+    public string? PosterPath { get; set; }
+}
+
+public sealed record ScanStatus(Guid? JobId, Guid? LibraryId, string State, string Stage,
+    int Total, int Processed, int Imported, int Skipped, int Failed, Guid? DiscId, string? DiscName,
+    DateTimeOffset? StartedUtc, DateTimeOffset? FinishedUtc)
+{
+    public bool Running => State is "running" or "cancelling";
+    public static ScanStatus Idle => new(null, null, "idle", "No scan running.", 0, 0, 0, 0, 0, null, null, null, null);
+}

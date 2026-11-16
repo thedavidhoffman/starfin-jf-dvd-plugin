@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../../examples/*.menu-map.json" LogicalName="Starfin.Dvd.Navigation.%(Filename)%(Extension)" />
+    <PackageReference Include="LTRData.DiscUtils.Udf" Version="1.0.90" />
+    <Compile Include="../Starfin.Dvd.Inspect/Models.cs" Link="Models.cs" />
+    <Compile Include="../Starfin.Dvd.Inspect/IfoReader.cs" Link="IfoReader.cs" />
+    <Compile Include="../Starfin.Dvd.Inspect/NavReader.cs" Link="NavReader.cs" />
+    <Compile Include="../Starfin.Dvd.Inspect/DiscInspector.cs" Link="DiscInspector.cs" />
+    <Compile Include="../Starfin.Dvd.Inspect/AssetExporter.cs" Link="AssetExporter.cs" />
+  </ItemGroup>
+</Project>

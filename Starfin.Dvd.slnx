@@ -1,0 +1,8 @@
+<Solution>
+  <Project Path="tests/Starfin.Dvd.Import.Checks/Starfin.Dvd.Import.Checks.csproj" />
+  <Project Path="src/Starfin.Dvd.Core/Starfin.Dvd.Core.csproj" />
+  <Project Path="src/Starfin.Dvd.Plugin/Starfin.Dvd.Plugin.csproj" />
+  <Project Path="tests/Starfin.Dvd.Plugin.Checks/Starfin.Dvd.Plugin.Checks.csproj" />
+  <Project Path="src/Starfin.Dvd.Inspect/Starfin.Dvd.Inspect.csproj" />
+  <Project Path="tests/Starfin.Dvd.Checks/Starfin.Dvd.Checks.csproj" />
+</Solution>

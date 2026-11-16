@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Version>0.1.17</Version>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Starfin.Dvd.Core/Starfin.Dvd.Core.csproj" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Jellyfin.Controller" Version="12.0.0" ExcludeAssets="runtime" />
+    <PackageReference Include="Jellyfin.Model" Version="12.0.0" ExcludeAssets="runtime" />
+    <EmbeddedResource Include="../../artifacts/plugin-fixture/robots-of-death-special-edition/*" LogicalName="Starfin.Dvd.Demo.robots-of-death-special-edition.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../artifacts/plugin-fixture/indiana-jones-raiders-4x3/*" LogicalName="Starfin.Dvd.Demo.indiana-jones-raiders-4x3.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../examples/demo-discs.json" LogicalName="Starfin.Dvd.Demo.registry.json" />
+    <EmbeddedResource Include="Configuration/configPage.html" LogicalName="Starfin.Dvd.Plugin.Configuration.configPage.html" />
+  </ItemGroup>
+  <Target Name="RequireDemoFixture" BeforeTargets="PrepareForBuild">
+    <Error Condition="!Exists('../../artifacts/plugin-fixture/indiana-jones-raiders-4x3/manifest.json') Or !Exists('../../artifacts/plugin-fixture/robots-of-death-special-edition/manifest.json')" Text="Generate both demo fixtures first; see scripts/Package-Plugin.ps1." />
+  </Target>
+</Project>

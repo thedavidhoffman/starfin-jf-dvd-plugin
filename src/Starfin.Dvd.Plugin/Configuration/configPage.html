@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Starfin DVD</title></head>
+<body>
+<div id="StarfinDvdConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button">
+    <div data-role="content">
+        <div class="content-primary">
+            <h1>Starfin DVD</h1>
+            <p>Choose where Jellyfin reads your DVDs. Watch them using a compatible Starfin client.</p>
+            <p id="starfinDvdMessage" role="status" aria-live="polite"></p>
+            <section>
+                <h2>DVD libraries</h2>
+                <p>Each saved folder is one library, named after the folder. Scans include ISOs in all subfolders. Scanned DVDs are stored separately from the prepared Starfin demos; supported menu actions are generated; unresolved DVD commands are reported.</p>
+                <p id="libraryMessage" role="status" aria-live="polite"></p>
+                <div id="libraryRows"></div>
+                <button is="emby-button" type="button" id="libraryAdd" class="raised">Add folder</button>
+                <button is="emby-button" type="button" id="librarySave" class="raised button-submit" disabled>Save libraries</button>
+                <p id="libraryStorage" style="overflow-wrap:anywhere"></p>
+                <h3>Scan progress</h3>
+                <p id="libraryScanStatus" role="status" aria-live="polite">Loading scan status…</p>
+                <button is="emby-button" type="button" id="libraryRefresh" class="raised">Refresh status</button>
+                <button is="emby-button" type="button" id="libraryCancel" class="raised" disabled>Cancel scan</button>
+                <div id="libraryResults"></div>
+                <h3>Operation log</h3>
+                <button is="emby-button" type="button" id="logView" class="raised">View Log</button>
+                <button is="emby-button" type="button" id="logClear" class="raised">Clear Log</button>
+                <section id="logPanel" hidden>
+                    <button is="emby-button" type="button" id="logRefresh" class="raised">Refresh</button>
+                    <button is="emby-button" type="button" id="logOlder" class="raised" disabled>Load older entries</button>
+                    <button is="emby-button" type="button" id="logClose" class="raised">Close</button>
+                    <p id="logMessage" role="status"></p>
+                    <pre id="logContent" tabindex="0" style="max-height:30em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></pre>
+                </section>
+            </section>
+            <form id="StarfinDvdConfigForm">
+                <h2>Prepared demo locations</h2>
+                <p>This preview supports Robots of Death and Raiders of the Lost Ark. Paths refer to files on the Jellyfin server, not the computer running this browser.</p>
+                <div class="inputContainer">
+                    <label class="inputLabel" for="starfinIsoDirectory">DVD folder</label>
+                    <input is="emby-input" type="text" id="starfinIsoDirectory" autocomplete="off" spellcheck="false" />
+                    <div class="fieldDescription">Leave blank to use the plugin folder. Each DVD is looked up by its original filename. This does not scan or import other ISOs.</div>
+                    <div id="starfinDefaultDirectory" class="fieldDescription"></div>
+                </div>
+                <details>
+                    <summary>Use individual ISO locations</summary>
+                    <p>Optional. An individual location takes priority over the DVD folder.</p>
+                    <div class="inputContainer">
+                        <label class="inputLabel" for="starfinRobotsIso">Robots of Death ISO</label>
+                        <input is="emby-input" type="text" id="starfinRobotsIso" autocomplete="off" spellcheck="false" />
+                        <div class="fieldDescription">Full path to the original Robots of Death special-edition ISO. Leave blank to use the DVD folder.</div>
+                    </div>
+                    <div class="inputContainer">
+                        <label class="inputLabel" for="starfinRaidersIso">Raiders of the Lost Ark ISO</label>
+                        <input is="emby-input" type="text" id="starfinRaidersIso" autocomplete="off" spellcheck="false" />
+                        <div class="fieldDescription">Full path to the original Raiders 4:3 ISO. Leave blank to use the DVD folder.</div>
+                    </div>
+                </details>
+
+                <h2>DVD reader</h2>
+                <p id="starfinReaderStatus" role="status" aria-live="polite">Checking for a compatible video processor…</p>
+                <p>Detection is automatic. Menu previews remain available even when a DVD cannot be played.</p>
+                <details>
+                    <summary>Reader details</summary>
+                    <p id="starfinReaderPath" style="overflow-wrap:anywhere"></p>
+                </details>
+                <p>Saved locations apply to new playback sessions. A video already playing will continue with its original settings.</p>
+                <button is="emby-button" type="submit" id="starfinSave" class="raised button-submit block" disabled><span>Save</span></button>
+            </form>
+
+            <h2>DVD status</h2>
+            <p>Status below reflects saved settings.</p>
+            <button is="emby-button" type="button" id="starfinRefresh" class="raised" disabled><span>Refresh status</span></button>
+            <div id="starfinDiscStatus" aria-live="polite"></div>
+            <h2>Processing and stored assets</h2>
+            <p id="starfinProcessing">Save library folders above, then scan to extract DVD structure and full menu assets. Menu-action results and unresolved commands are reported per disc.</p>
+            <p id="starfinStorage">Scanned assets are saved in Jellyfin's data directory. The two prepared demo titles remain embedded and unchanged.</p>
+        </div>
+    </div>
+    <script type="text/javascript">
+    (function () {
+        'use strict';
+        var pluginId = 'ac620b96-557e-44ee-874f-59d66172a67b';
+        var page = document.querySelector('#StarfinDvdConfigPage');
+        var generation = 0;
+        var loaded = false;
+        var saving = false;
+        var refreshing = false;
+        var fields = {
+            IsoDirectory: '#starfinIsoDirectory',
+            RobotsIsoPath: '#starfinRobotsIso',
+            RaidersIsoPath: '#starfinRaidersIso'
+        };
+        function element(selector) { return page.querySelector(selector); }
+        function message(text) { element('#starfinDvdMessage').textContent = text; }
+        function buttons() {
+            element('#starfinSave').disabled = !loaded || saving || refreshing;
+            element('#starfinRefresh').disabled = !loaded || saving || refreshing;
+        }
+        function paragraph(parent, text) {
+            var p = document.createElement('p');
+            p.textContent = text;
+            p.style.overflowWrap = 'anywhere';
+            parent.appendChild(p);
+        }
+        async function refreshStatus(ticket, force) {
+            refreshing = true;
+            buttons();
+            element('#starfinReaderStatus').textContent = 'Checking DVD readiness…';
+            try {
+                var status = await ApiClient.ajax({ type: force ? 'POST' : 'GET', url: ApiClient.getUrl('Starfin/Dvd/Configuration/' + (force ? 'Refresh' : 'Status')), dataType: 'json' });
+                if (ticket !== generation) return;
+                element('#starfinReaderStatus').textContent = status.reader.message;
+                element('#starfinReaderPath').textContent = status.reader.path ? 'Detected executable: ' + status.reader.path : 'No compatible executable selected.';
+                element('#starfinDefaultDirectory').textContent = 'Default folder: ' + status.defaultIsoDirectory;
+                element('#starfinIsoDirectory').placeholder = status.defaultIsoDirectory;
+                var container = element('#starfinDiscStatus');
+                container.replaceChildren();
+                status.discs.forEach(function (disc) {
+                    var section = document.createElement('section');
+                    var heading = document.createElement('h3');
+                    heading.textContent = disc.name;
+                    section.appendChild(heading);
+                    paragraph(section, disc.message);
+                    paragraph(section, 'ISO: ' + disc.path);
+                    paragraph(section, disc.menuScreens + ' menu screens · ' + disc.assetCount + ' assets · ' + (disc.assetBytes / 1000000).toFixed(1) + ' MB');
+                    container.appendChild(section);
+                });
+                element('#starfinProcessing').textContent = status.processing.message;
+                element('#starfinStorage').textContent = status.storage.message;
+            } catch (error) {
+                if (ticket === generation) {
+                    element('#starfinReaderStatus').textContent = 'Could not check readiness. Refresh status to try again.';
+                    element('#starfinReaderPath').textContent = '';
+                    element('#starfinDiscStatus').textContent = 'DVD status is unavailable.';
+                }
+            } finally {
+                if (ticket === generation) { refreshing = false; buttons(); }
+            }
+        }
+        page.addEventListener('pageshow', async function () {
+            var ticket = ++generation;
+            loaded = false; saving = false; refreshing = false;
+            buttons();
+            message('Loading settings…');
+            try {
+                var config = await ApiClient.getPluginConfiguration(pluginId);
+                if (ticket !== generation) return;
+                Object.keys(fields).forEach(function (key) { element(fields[key]).value = config[key] || ''; });
+                loaded = true;
+                message('');
+                buttons();
+                await refreshStatus(ticket);
+            } catch (error) {
+                if (ticket === generation) message('Could not load settings. Reopen this page to try again.');
+            }
+        });
+        page.addEventListener('pagehide', function () { generation++; });
+        element('#starfinRefresh').addEventListener('click', function () {
+            if (!refreshing && !saving) refreshStatus(generation, true);
+        });
+        element('#StarfinDvdConfigForm').addEventListener('submit', async function (event) {
+            event.preventDefault();
+            if (!loaded || saving || refreshing) return;
+            var ticket = generation;
+            var values = {};
+            Object.keys(fields).forEach(function (key) { values[key] = element(fields[key]).value.trim(); });
+            saving = true;
+            buttons();
+            message('Saving settings…');
+            try {
+                // Preserve configuration fields belonging to Jellyfin or later plugin versions.
+                var config = await ApiClient.getPluginConfiguration(pluginId);
+                if (ticket !== generation) return;
+                Object.keys(values).forEach(function (key) { config[key] = values[key]; });
+                await ApiClient.updatePluginConfiguration(pluginId, config);
+                if (ticket !== generation) return;
+                message('Settings saved. Changes apply to new playback sessions.');
+                await refreshStatus(ticket, true);
+            } catch (error) {
+                if (ticket === generation) message('Could not save settings. Use absolute server paths, without surrounding quotes, and try again.');
+            } finally {
+                if (ticket === generation) { saving = false; buttons(); }
+            }
+        });
+    }());
+    </script>
+    <script type="text/javascript">
+    (function () {
+        'use strict';
+        var page = document.querySelector('#StarfinDvdConfigPage');
+        var epoch = 0, active = false, timer = null, busy = false, dirty = false, loaded = false;
+        var rows = [], scan = {}, picker = null, pickerTicket = 0, pickerLoading = false;
+        var logTicket = 0, logCursor = null, logLines = [];
+        var emptyId = '00000000-0000-0000-0000-000000000000';
+        function el(id) { return page.querySelector('#' + id); }
+        function text(id, value) { el(id).textContent = value; }
+        function errorMessage(error) { return error && error.responseJSON && (error.responseJSON.message || error.responseJSON.title) || error && error.message || (error && error.status ? 'Request failed (HTTP ' + error.status + '). Try Refresh status.' : 'Request failed. Try Refresh status.'); }
+        function api(method, route, data) {
+            var options = { type: method, url: ApiClient.getUrl('Starfin/Dvd/Configuration/' + route) };
+            if (method !== 'DELETE') options.dataType = 'json';
+            if (data !== undefined) { options.contentType = 'application/json'; options.data = JSON.stringify(data); }
+            return ApiClient.ajax(options);
+        }
+        function running() { return scan.running === true; }
+        function controls() {
+            el('libraryAdd').disabled = !loaded || busy || pickerLoading || running();
+            el('librarySave').disabled = !loaded || !dirty || busy || pickerLoading || running();
+            el('libraryCancel').disabled = !running() || busy || scan.state === 'cancelling';
+            el('libraryRefresh').disabled = busy;
+            rows.forEach(function (row) {
+                row.browse.disabled = busy || pickerLoading || running();
+                row.remove.disabled = busy || running();
+                row.start.disabled = busy || running() || dirty || row.id === emptyId;
+            });
+        }
+        function button(label, action) {
+            var b = document.createElement('button'); b.type = 'button'; b.textContent = label;
+            b.className = 'raised emby-button'; b.addEventListener('click', action); return b;
+        }
+        function markDirty() { dirty = true; text('libraryMessage', 'Save library changes before scanning.'); controls(); }
+        function addRow(id, path) {
+            var box = document.createElement('div'); box.style.marginBottom = '1em';
+            var name = document.createElement('strong');
+            var location = document.createElement('p'); location.style.overflowWrap = 'anywhere'; location.style.margin = '.4em 0';
+            var row = { id: id, path: path, name: name, location: location };
+            updateRow(row, path);
+            row.browse = button('Change', function () { chooseFolder(row); });
+            row.remove = button('Remove', function () {
+                rows = rows.filter(function (r) { return r !== row; }); box.remove(); markDirty();
+            });
+            row.start = button('Scan', function () { startScan(row.id); });
+            box.append(name, location, row.browse, row.remove, row.start); el('libraryRows').appendChild(box); rows.push(row);
+        }
+        function updateRow(row, path) {
+            row.path = path;
+            row.name.textContent = path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;
+            row.location.textContent = path;
+        }
+        function renderStatus(value) {
+            scan = value;
+            text('libraryScanStatus', (scan.stage || scan.state || 'Idle') +
+                (scan.discName ? ' — ' + scan.discName : '') +
+                ' | ' + (scan.processed || 0) + '/' + (scan.total || 0) + ' discs; ' +
+                (scan.imported || 0) + ' imported, ' + (scan.skipped || 0) + ' skipped, ' + (scan.failed || 0) + ' failed');
+            controls();
+        }
+        function renderResults(catalog) {
+            el('libraryResults').replaceChildren();
+            catalog.libraries.filter(function (lib) { return lib.enabled; }).forEach(function (lib) {
+                var section = document.createElement('details'); var heading = document.createElement('summary');
+                heading.textContent = lib.name + ' — ' + lib.discs.length + ' DVDs'; section.appendChild(heading);
+                lib.discs.forEach(function (disc) {
+                    var p = document.createElement('p'); p.style.overflowWrap = 'anywhere';
+                    p.textContent = disc.name + ': ' + disc.state + (disc.error ? ' — ' + disc.error : '') + ' (' + disc.relativePath + ')' + (disc.navigationStatus ? ' | Menus: ' + disc.navigationStatus + ', ' + disc.supportedButtons + ' supported / ' + disc.unsupportedButtons + ' unsupported buttons' : '');
+                    section.appendChild(p);
+                }); el('libraryResults').appendChild(section);
+            });
+        }
+        async function refreshCatalog(replaceRows) {
+            var ticket = epoch;
+            var result = await api('GET', 'Libraries');
+            if (!active || ticket !== epoch) return;
+            if (replaceRows || !loaded) {
+                el('libraryRows').replaceChildren(); rows = [];
+                result.catalog.libraries.filter(function (lib) { return lib.enabled; }).forEach(function (lib) { addRow(lib.id, lib.path); });
+                dirty = false; loaded = true;
+            }
+            text('libraryStorage', 'Generated data: ' + result.dataPath);
+            renderResults(result.catalog); renderStatus(result.scan); schedulePoll();
+        }
+        function schedulePoll() {
+            clearTimeout(timer);
+            if (active && running()) timer = setTimeout(poll, 2000);
+        }
+        async function poll() {
+            var ticket = epoch;
+            try {
+                var status = await api('GET', 'Scan');
+                if (!active || ticket !== epoch) return;
+                renderStatus(status);
+                if (!running()) await refreshCatalog(false);
+            } catch (error) { if (active && ticket === epoch) text('libraryMessage', errorMessage(error)); }
+            finally { if (active && ticket === epoch) schedulePoll(); }
+        }
+        async function startScan(id) {
+            var ticket = epoch; busy = true; controls();
+            try {
+                var status = await api('POST', 'Libraries/' + encodeURIComponent(id) + '/Scan');
+                if (!active || ticket !== epoch) return;
+                renderStatus(status); text('libraryMessage', 'Scan started. You can leave this page; processing continues on the server.'); schedulePoll();
+            } catch (error) { if (ticket === epoch) text('libraryMessage', errorMessage(error)); }
+            finally { if (ticket === epoch) { busy = false; controls(); } }
+        }
+        el('libraryAdd').addEventListener('click', function () { chooseFolder(null); });
+        el('librarySave').addEventListener('click', async function () {
+            var ticket = epoch; busy = true; controls();
+            try {
+                await api('PUT', 'Libraries', rows.map(function (row) { return { id: row.id, path: row.path }; }));
+                if (!active || ticket !== epoch) return;
+                await refreshCatalog(true); text('libraryMessage', 'Libraries saved. Select Scan to process a library.');
+            } catch (error) { if (ticket === epoch) text('libraryMessage', errorMessage(error)); }
+            finally { if (ticket === epoch) { busy = false; controls(); } }
+        });
+        el('libraryRefresh').addEventListener('click', async function () {
+            try { await refreshCatalog(false); } catch (error) { if (active) text('libraryMessage', errorMessage(error)); }
+        });
+        el('libraryCancel').addEventListener('click', async function () {
+            var ticket = epoch;
+            try { var status = await api('POST', 'Scan/' + encodeURIComponent(scan.jobId) + '/Cancel'); if (ticket === epoch) { renderStatus(status); schedulePoll(); } }
+            catch (error) { if (ticket === epoch) text('libraryMessage', errorMessage(error)); }
+        });
+        async function chooseFolder(row) {
+            if (!loaded || busy || pickerLoading || running()) return;
+            var ticket = ++pickerTicket, life = epoch;
+            if (picker) { picker.close(); picker = null; }
+            if (typeof Dashboard === 'undefined' || typeof Dashboard.DirectoryBrowser !== 'function') {
+                text('libraryMessage', 'This Jellyfin web client does not provide the server folder picker.'); return;
+            }
+            pickerLoading = true; controls();
+            try {
+                var path = row ? row.path : '';
+                // Resolve the initial path before showing the dialog, so a late response cannot
+                // open a new dialog after this plugin page has been left.
+                if (!path) {
+                    var initial = await ApiClient.getJSON(ApiClient.getUrl('Environment/DefaultDirectoryBrowser'));
+                    path = initial.Path || initial.path || '';
+                    if (!path) {
+                        var drives = await ApiClient.getDrives();
+                        path = drives.length ? (drives[0].Path || drives[0].path) : '';
+                    }
+                    if (!path) throw new Error('No server folders are available to browse.');
+                }
+                if (!active || life !== epoch || ticket !== pickerTicket) return;
+                var dialog = new Dashboard.DirectoryBrowser(); picker = dialog;
+                dialog.show({
+                    header: row ? 'Change library folder' : 'Add library folder',
+                    path: path, includeDirectories: true, includeFiles: false, validateWriteable: false,
+                    callback: function (selected) {
+                        if (!active || life !== epoch || ticket !== pickerTicket || busy || running()) { dialog.close(); return; }
+                        if (typeof selected !== 'string' || !selected.trim()) return;
+                        if (row) { if (rows.indexOf(row) < 0) return; updateRow(row, selected.trim()); }
+                        else addRow(emptyId, selected.trim());
+                        // Invalidate the callback before closing so duplicate submissions cannot add two rows.
+                        pickerTicket++; dialog.close(); picker = null; markDirty();
+                    }
+                });
+                // DirectoryBrowser initializes asynchronously even when a starting path is supplied.
+                await Promise.resolve();
+                if (!active || life !== epoch || ticket !== pickerTicket) dialog.close();
+            } catch (error) {
+                if (active && life === epoch && ticket === pickerTicket) text('libraryMessage', errorMessage(error));
+            } finally {
+                if (life === epoch) { pickerLoading = false; controls(); }
+            }
+        }
+        async function readLog(older) {
+            var ticket = ++logTicket, life = epoch;
+            el('logOlder').disabled = true; text('logMessage', 'Loading log…');
+            try {
+                var result = await api('GET', 'Log' + (older && logCursor ? '?before=' + encodeURIComponent(logCursor) : ''));
+                if (!active || ticket !== logTicket || life !== epoch) return;
+                logLines = older ? result.lines.concat(logLines) : result.lines;
+                logCursor = result.before; text('logContent', logLines.join('\n'));
+                el('logOlder').disabled = !result.hasOlder;
+                text('logMessage', logLines.length ? 'Showing retained entries, oldest to newest.' : 'The log is empty.');
+                if (!older) el('logContent').scrollTop = el('logContent').scrollHeight;
+            } catch (error) { if (ticket === logTicket && life === epoch) text('logMessage', errorMessage(error)); }
+        }
+        el('logView').addEventListener('click', function () { el('logPanel').hidden = false; readLog(false); });
+        el('logRefresh').addEventListener('click', function () { readLog(false); });
+        el('logOlder').addEventListener('click', function () { readLog(true); });
+        el('logClose').addEventListener('click', function () { el('logPanel').hidden = true; logTicket++; });
+        el('logClear').addEventListener('click', async function () {
+            if (!window.confirm('Clear the current and previous operation logs? Scanning will continue and new entries will still be logged.')) return;
+            var life = epoch; logTicket++; el('logClear').disabled = true;
+            try {
+                await api('DELETE', 'Log'); if (!active || life !== epoch) return;
+                logCursor = null; logLines = []; text('logContent', ''); text('logMessage', 'Log cleared.');
+                el('logOlder').disabled = true; text('libraryMessage', 'Operation log cleared.');
+                if (!el('logPanel').hidden) await readLog(false);
+            } catch (error) { if (life === epoch) text('libraryMessage', errorMessage(error)); }
+            finally { if (life === epoch) el('logClear').disabled = false; }
+        });
+        page.addEventListener('pageshow', async function () {
+            var ticket = ++epoch; active = true; loaded = false; busy = false; dirty = false; scan = {};
+            pickerLoading = false; el('logPanel').hidden = true; el('logClear').disabled = false;
+            text('libraryMessage', 'Loading libraries…'); controls();
+            try { await refreshCatalog(true); if (ticket === epoch) text('libraryMessage', ''); }
+            catch (error) { if (ticket === epoch) text('libraryMessage', errorMessage(error)); }
+        });
+        page.addEventListener('pagehide', function () { active = false; epoch++; pickerTicket++; pickerLoading = false; if (picker) { picker.close(); picker = null; } logTicket++; clearTimeout(timer); });
+    }());
+    </script>
+</div>
+</body>
+</html>

@@ -1,0 +1,42 @@
+[
+  {
+    "rid": "win-x64",
+    "publisher": "FFmpeg-Builds/FFmpeg-Builds",
+    "release": "autobuild-2026-11-15-12-40",
+    "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-15-12-40/ffmpeg-n9.0.2-57-gd838f9f9ae-win64-gpl-9.0.zip",
+    "archive": "ffmpeg-n9.0.2-57-gd838f9f9ae-win64-gpl-9.0.zip",
+    "sha256": "11b387a88ad24ee6d78bae7d24a2417834737e6ac00f0a36ca67fead1e924eff",
+    "bytes": 194990151,
+    "checksumUrl": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-15-12-40/checksums.sha256"
+  },
+  {
+    "rid": "linux-x64",
+    "publisher": "FFmpeg-Builds/FFmpeg-Builds",
+    "release": "autobuild-2026-11-15-12-40",
+    "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-15-12-40/ffmpeg-n9.0.2-57-gd838f9f9ae-linux64-gpl-9.0.tar.xz",
+    "archive": "ffmpeg-n9.0.2-57-gd838f9f9ae-linux64-gpl-9.0.tar.xz",
+    "sha256": "72836132863e0d40e2af74a8ef59c32b10771aed0c8540b634fb77db2e6e3ae2",
+    "bytes": 152700372,
+    "checksumUrl": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-15-12-40/checksums.sha256"
+  },
+  {
+    "rid": "linux-arm64",
+    "publisher": "FFmpeg-Builds/FFmpeg-Builds",
+    "release": "autobuild-2026-11-15-12-40",
+    "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-15-12-40/ffmpeg-n9.0.2-57-gd838f9f9ae-linuxarm64-gpl-9.0.tar.xz",
+    "archive": "ffmpeg-n9.0.2-57-gd838f9f9ae-linuxarm64-gpl-9.0.tar.xz",
+    "sha256": "b9cb5613aae8b4bd030da637ab3f8c875442d1a375bc6675a2c7c2a162761eb9",
+    "bytes": 128359164,
+    "checksumUrl": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-15-12-40/checksums.sha256"
+  },
+  {
+    "rid": "osx-arm64",
+    "publisher": "ChanTrail/FFmpeg-Builds-Full",
+    "release": "20261113",
+    "url": "https://github.com/ChanTrail/FFmpeg-Builds-Full/releases/download/20261113/ffmpeg-88c46fce27-macos-arm64.tar.xz",
+    "archive": "ffmpeg-88c46fce27-macos-arm64.tar.xz",
+    "sha256": "ea45bb193b6068bcb82093aea29c33abcb74f3faa2fb6ab2ee6148130db39ad8",
+    "bytes": 130246932,
+    "checksumUrl": "https://github.com/ChanTrail/FFmpeg-Builds-Full/releases/download/20261113/ffmpeg-88c46fce27-macos-arm64.tar.xz.sha256"
+  }
+]
