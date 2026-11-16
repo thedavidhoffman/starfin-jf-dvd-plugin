@@ -3,185 +3,131 @@
 <head><meta charset="utf-8"><title>Starfin DVD</title></head>
 <body>
 <div id="StarfinDvdConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button">
+    <style>
+        #StarfinDvdConfigPage .starfin-tabs { display:flex; gap:.5em; overflow-x:auto; border-bottom:1px solid rgba(128,128,128,.4); margin:1.5em 0; }
+        #StarfinDvdConfigPage .starfin-tab { background:transparent; color:inherit; border:0; border-bottom:3px solid transparent; padding:1em; font:inherit; cursor:pointer; white-space:nowrap; }
+        #StarfinDvdConfigPage .starfin-tab[aria-selected="true"] { border-bottom-color:#00a4dc; color:#00a4dc; font-weight:bold; }
+        #StarfinDvdConfigPage .starfin-tab:focus-visible { outline:2px solid currentColor; outline-offset:-3px; }
+        #StarfinDvdConfigPage [role="tabpanel"][hidden] { display:none; }
+        #StarfinDvdConfigPage .starfin-identify { width:min(46em,85vw); max-height:85vh; overflow:auto; background:#202020; color:#eee; border:1px solid #666; border-radius:.5em; padding:1.5em; }
+        #StarfinDvdConfigPage .starfin-identify::backdrop { background:rgba(0,0,0,.65); }
+        #StarfinDvdConfigPage .starfin-match { display:flex; gap:1em; padding:1em 0; border-top:1px solid #666; }
+        #StarfinDvdConfigPage .starfin-match img { width:90px; height:135px; object-fit:contain; }
+    </style>
     <div data-role="content">
         <div class="content-primary">
             <h1>Starfin DVD</h1>
             <p>Choose where Jellyfin reads your DVDs. Watch them using a compatible Starfin client.</p>
             <p id="starfinDvdMessage" role="status" aria-live="polite"></p>
-            <section>
+            <div class="starfin-tabs" role="tablist" aria-label="DVD configuration">
+                <button type="button" id="starfinLibrariesTab" class="starfin-tab" role="tab" aria-selected="true" aria-controls="starfinLibrariesPanel">Libraries</button>
+                <button type="button" id="starfinLogsTab" class="starfin-tab" role="tab" aria-selected="false" aria-controls="starfinLogsPanel" tabindex="-1">Logs</button>
+                <button type="button" id="starfinDiagnosticsTab" class="starfin-tab" role="tab" aria-selected="false" aria-controls="starfinDiagnosticsPanel" tabindex="-1">Diagnostics</button>
+            </div>
+            <section id="starfinLibrariesPanel" role="tabpanel" aria-labelledby="starfinLibrariesTab">
                 <h2>DVD libraries</h2>
-                <p>Each saved folder is one library, named after the folder. Scans include ISOs in all subfolders. Scanned DVDs are stored separately from the prepared Starfin demos; supported menu actions are generated; unresolved DVD commands are reported.</p>
+                <p>Each saved folder is one library, named after the folder. Scans include ISOs in all subfolders. Menu actions are generated from each DVD; unresolved commands are reported.</p>
                 <p id="libraryMessage" role="status" aria-live="polite"></p>
                 <div id="libraryRows"></div>
                 <button is="emby-button" type="button" id="libraryAdd" class="raised">Add folder</button>
                 <button is="emby-button" type="button" id="librarySave" class="raised button-submit" disabled>Save libraries</button>
-                <p id="libraryStorage" style="overflow-wrap:anywhere"></p>
                 <h3>Scan progress</h3>
                 <p id="libraryScanStatus" role="status" aria-live="polite">Loading scan status…</p>
                 <button is="emby-button" type="button" id="libraryRefresh" class="raised">Refresh status</button>
                 <button is="emby-button" type="button" id="libraryCancel" class="raised" disabled>Cancel scan</button>
                 <div id="libraryResults"></div>
-                <h3>Operation log</h3>
-                <button is="emby-button" type="button" id="logView" class="raised">View Log</button>
-                <button is="emby-button" type="button" id="logClear" class="raised">Clear Log</button>
-                <section id="logPanel" hidden>
+            </section>
+            <section id="starfinLogsPanel" role="tabpanel" aria-labelledby="starfinLogsTab" hidden>
+                <h2>Operation log</h2>
+                <p>Review scanning and asset processing activity. Load older entries to view retained history.</p>
+                <section id="logPanel">
                     <button is="emby-button" type="button" id="logRefresh" class="raised">Refresh</button>
                     <button is="emby-button" type="button" id="logOlder" class="raised" disabled>Load older entries</button>
-                    <button is="emby-button" type="button" id="logClose" class="raised">Close</button>
+                    <button is="emby-button" type="button" id="logClear" class="raised">Clear Log</button>
                     <p id="logMessage" role="status"></p>
                     <pre id="logContent" tabindex="0" style="max-height:30em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></pre>
                 </section>
             </section>
-            <form id="StarfinDvdConfigForm">
-                <h2>Prepared demo locations</h2>
-                <p>This preview supports Robots of Death and Raiders of the Lost Ark. Paths refer to files on the Jellyfin server, not the computer running this browser.</p>
-                <div class="inputContainer">
-                    <label class="inputLabel" for="starfinIsoDirectory">DVD folder</label>
-                    <input is="emby-input" type="text" id="starfinIsoDirectory" autocomplete="off" spellcheck="false" />
-                    <div class="fieldDescription">Leave blank to use the plugin folder. Each DVD is looked up by its original filename. This does not scan or import other ISOs.</div>
-                    <div id="starfinDefaultDirectory" class="fieldDescription"></div>
-                </div>
-                <details>
-                    <summary>Use individual ISO locations</summary>
-                    <p>Optional. An individual location takes priority over the DVD folder.</p>
-                    <div class="inputContainer">
-                        <label class="inputLabel" for="starfinRobotsIso">Robots of Death ISO</label>
-                        <input is="emby-input" type="text" id="starfinRobotsIso" autocomplete="off" spellcheck="false" />
-                        <div class="fieldDescription">Full path to the original Robots of Death special-edition ISO. Leave blank to use the DVD folder.</div>
-                    </div>
-                    <div class="inputContainer">
-                        <label class="inputLabel" for="starfinRaidersIso">Raiders of the Lost Ark ISO</label>
-                        <input is="emby-input" type="text" id="starfinRaidersIso" autocomplete="off" spellcheck="false" />
-                        <div class="fieldDescription">Full path to the original Raiders 4:3 ISO. Leave blank to use the DVD folder.</div>
-                    </div>
-                </details>
-
-                <h2>DVD reader</h2>
-                <p id="starfinReaderStatus" role="status" aria-live="polite">Checking for a compatible video processor…</p>
-                <p>Detection is automatic. Menu previews remain available even when a DVD cannot be played.</p>
-                <details>
-                    <summary>Reader details</summary>
-                    <p id="starfinReaderPath" style="overflow-wrap:anywhere"></p>
-                </details>
-                <p>Saved locations apply to new playback sessions. A video already playing will continue with its original settings.</p>
-                <button is="emby-button" type="submit" id="starfinSave" class="raised button-submit block" disabled><span>Save</span></button>
-            </form>
-
-            <h2>DVD status</h2>
-            <p>Status below reflects saved settings.</p>
-            <button is="emby-button" type="button" id="starfinRefresh" class="raised" disabled><span>Refresh status</span></button>
-            <div id="starfinDiscStatus" aria-live="polite"></div>
-            <h2>Processing and stored assets</h2>
-            <p id="starfinProcessing">Save library folders above, then scan to extract DVD structure and full menu assets. Menu-action results and unresolved commands are reported per disc.</p>
-            <p id="starfinStorage">Scanned assets are saved in Jellyfin's data directory. The two prepared demo titles remain embedded and unchanged.</p>
+            <section id="starfinDiagnosticsPanel" role="tabpanel" aria-labelledby="starfinDiagnosticsTab" hidden>
+                <h2>Diagnostics</h2>
+                <p>Technical information for troubleshooting DVD processing and playback.</p>
+                <h3>Bundled FFmpeg</h3>
+                <p>The plugin uses its bundled FFmpeg to read DVDs and prepare video streams.</p>
+                <p id="starfinReaderStatus" role="status" aria-live="polite">Checking DVD reader...</p>
+                <details><summary>Executable location</summary><p id="starfinReaderPath" style="overflow-wrap:anywhere"></p></details>
+                <button is="emby-button" type="button" id="starfinRefresh" class="raised">Refresh reader status</button>
+                <h3>Processing and stored assets</h3>
+                <p>Scans generate menu navigation and assets from each ISO. Unresolved commands are reported per disc. Assets are stored in Jellyfin's data directory.</p>
+                <p id="libraryStorage" style="overflow-wrap:anywhere"></p>
+            </section>
+            <dialog id="metadataDialog" class="starfin-identify" aria-labelledby="metadataHeading">
+                <h2 id="metadataHeading">Identify DVD</h2>
+                <p id="metadataDisc"></p>
+                <p>For a multidisc folder, this selection applies to all grouped discs.</p>
+                <form id="metadataSearchForm">
+                    <div class="inputContainer"><label class="inputLabel" for="metadataName">Movie or series name</label><input is="emby-input" id="metadataName" required maxlength="250" /></div>
+                    <div class="inputContainer"><label class="inputLabel" for="metadataYear">Year (optional)</label><input is="emby-input" id="metadataYear" type="number" min="1800" max="2200" /></div>
+                    <button is="emby-button" id="metadataSearch" class="raised button-submit" type="submit">Search movies and TV</button>
+                    <button is="emby-button" id="metadataClose" class="raised" type="button">Close</button>
+                </form>
+                <p id="metadataMessage" role="status" aria-live="polite"></p>
+                <div id="metadataResults"></div>
+            </dialog>
         </div>
     </div>
     <script type="text/javascript">
     (function () {
         'use strict';
-        var pluginId = 'ac620b96-557e-44ee-874f-59d66172a67b';
         var page = document.querySelector('#StarfinDvdConfigPage');
-        var generation = 0;
-        var loaded = false;
-        var saving = false;
-        var refreshing = false;
-        var fields = {
-            IsoDirectory: '#starfinIsoDirectory',
-            RobotsIsoPath: '#starfinRobotsIso',
-            RaidersIsoPath: '#starfinRaidersIso'
-        };
-        function element(selector) { return page.querySelector(selector); }
-        function message(text) { element('#starfinDvdMessage').textContent = text; }
-        function buttons() {
-            element('#starfinSave').disabled = !loaded || saving || refreshing;
-            element('#starfinRefresh').disabled = !loaded || saving || refreshing;
+        var tabs = Array.from(page.querySelectorAll('[role="tab"]'));
+        function select(tab) {
+            tabs.forEach(function (item) {
+                var selected = item === tab;
+                item.setAttribute('aria-selected', String(selected));
+                item.tabIndex = selected ? 0 : -1;
+                page.querySelector('#' + item.getAttribute('aria-controls')).hidden = !selected;
+            });
+            page.dispatchEvent(new CustomEvent('starfin-tabchange', { detail: tab.id }));
         }
-        function paragraph(parent, text) {
-            var p = document.createElement('p');
-            p.textContent = text;
-            p.style.overflowWrap = 'anywhere';
-            parent.appendChild(p);
-        }
-        async function refreshStatus(ticket, force) {
-            refreshing = true;
-            buttons();
-            element('#starfinReaderStatus').textContent = 'Checking DVD readiness…';
+        tabs.forEach(function (tab, index) {
+            tab.addEventListener('click', function () { select(tab); });
+            tab.addEventListener('keydown', function (event) {
+                var next;
+                if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
+                else if (event.key === 'ArrowLeft') next = (index + tabs.length - 1) % tabs.length;
+                else if (event.key === 'Home') next = 0;
+                else if (event.key === 'End') next = tabs.length - 1;
+                else return;
+                event.preventDefault(); tabs[next].focus(); select(tabs[next]);
+            });
+        });
+        page.addEventListener('pageshow', function () { select(tabs[0]); });
+    }());
+    </script>
+    <script type="text/javascript">
+    (function () {
+        'use strict';
+        var page = document.querySelector('#StarfinDvdConfigPage');
+        var generation = 0, active = false, busy = false;
+        var button = page.querySelector('#starfinRefresh');
+        async function refresh(force) {
+            if (busy) return;
+            var ticket = generation;
+            busy = true; button.disabled = true;
             try {
                 var status = await ApiClient.ajax({ type: force ? 'POST' : 'GET', url: ApiClient.getUrl('Starfin/Dvd/Configuration/' + (force ? 'Refresh' : 'Status')), dataType: 'json' });
-                if (ticket !== generation) return;
-                element('#starfinReaderStatus').textContent = status.reader.message;
-                element('#starfinReaderPath').textContent = status.reader.path ? 'Detected executable: ' + status.reader.path : 'No compatible executable selected.';
-                element('#starfinDefaultDirectory').textContent = 'Default folder: ' + status.defaultIsoDirectory;
-                element('#starfinIsoDirectory').placeholder = status.defaultIsoDirectory;
-                var container = element('#starfinDiscStatus');
-                container.replaceChildren();
-                status.discs.forEach(function (disc) {
-                    var section = document.createElement('section');
-                    var heading = document.createElement('h3');
-                    heading.textContent = disc.name;
-                    section.appendChild(heading);
-                    paragraph(section, disc.message);
-                    paragraph(section, 'ISO: ' + disc.path);
-                    paragraph(section, disc.menuScreens + ' menu screens · ' + disc.assetCount + ' assets · ' + (disc.assetBytes / 1000000).toFixed(1) + ' MB');
-                    container.appendChild(section);
-                });
-                element('#starfinProcessing').textContent = status.processing.message;
-                element('#starfinStorage').textContent = status.storage.message;
+                if (!active || ticket !== generation) return;
+                page.querySelector('#starfinReaderStatus').textContent = status.reader.message;
+                page.querySelector('#starfinReaderPath').textContent = status.reader.path || 'No compatible reader selected.';
             } catch (error) {
-                if (ticket === generation) {
-                    element('#starfinReaderStatus').textContent = 'Could not check readiness. Refresh status to try again.';
-                    element('#starfinReaderPath').textContent = '';
-                    element('#starfinDiscStatus').textContent = 'DVD status is unavailable.';
-                }
+                if (active && ticket === generation) page.querySelector('#starfinReaderStatus').textContent = 'Could not check reader status. Try Refresh reader status.';
             } finally {
-                if (ticket === generation) { refreshing = false; buttons(); }
+                if (ticket === generation) { busy = false; button.disabled = false; }
             }
         }
-        page.addEventListener('pageshow', async function () {
-            var ticket = ++generation;
-            loaded = false; saving = false; refreshing = false;
-            buttons();
-            message('Loading settings…');
-            try {
-                var config = await ApiClient.getPluginConfiguration(pluginId);
-                if (ticket !== generation) return;
-                Object.keys(fields).forEach(function (key) { element(fields[key]).value = config[key] || ''; });
-                loaded = true;
-                message('');
-                buttons();
-                await refreshStatus(ticket);
-            } catch (error) {
-                if (ticket === generation) message('Could not load settings. Reopen this page to try again.');
-            }
-        });
-        page.addEventListener('pagehide', function () { generation++; });
-        element('#starfinRefresh').addEventListener('click', function () {
-            if (!refreshing && !saving) refreshStatus(generation, true);
-        });
-        element('#StarfinDvdConfigForm').addEventListener('submit', async function (event) {
-            event.preventDefault();
-            if (!loaded || saving || refreshing) return;
-            var ticket = generation;
-            var values = {};
-            Object.keys(fields).forEach(function (key) { values[key] = element(fields[key]).value.trim(); });
-            saving = true;
-            buttons();
-            message('Saving settings…');
-            try {
-                // Preserve configuration fields belonging to Jellyfin or later plugin versions.
-                var config = await ApiClient.getPluginConfiguration(pluginId);
-                if (ticket !== generation) return;
-                Object.keys(values).forEach(function (key) { config[key] = values[key]; });
-                await ApiClient.updatePluginConfiguration(pluginId, config);
-                if (ticket !== generation) return;
-                message('Settings saved. Changes apply to new playback sessions.');
-                await refreshStatus(ticket, true);
-            } catch (error) {
-                if (ticket === generation) message('Could not save settings. Use absolute server paths, without surrounding quotes, and try again.');
-            } finally {
-                if (ticket === generation) { saving = false; buttons(); }
-            }
-        });
+        page.addEventListener('pageshow', function () { generation++; active = true; busy = false; refresh(false); });
+        page.addEventListener('pagehide', function () { generation++; active = false; });
+        button.addEventListener('click', function () { refresh(true); });
     }());
     </script>
     <script type="text/javascript">
@@ -191,6 +137,7 @@
         var epoch = 0, active = false, timer = null, busy = false, dirty = false, loaded = false;
         var rows = [], scan = {}, picker = null, pickerTicket = 0, pickerLoading = false;
         var logTicket = 0, logCursor = null, logLines = [];
+        var metadataTicket = 0, metadataRoute = null, posterUrls = [], metadataSaving = false;
         var emptyId = '00000000-0000-0000-0000-000000000000';
         function el(id) { return page.querySelector('#' + id); }
         function text(id, value) { el(id).textContent = value; }
@@ -244,7 +191,7 @@
                 (scan.imported || 0) + ' imported, ' + (scan.skipped || 0) + ' skipped, ' + (scan.failed || 0) + ' failed');
             controls();
         }
-        function renderResults(catalog) {
+        function renderResults(catalog, metadata) {
             el('libraryResults').replaceChildren();
             catalog.libraries.filter(function (lib) { return lib.enabled; }).forEach(function (lib) {
                 var section = document.createElement('details'); var heading = document.createElement('summary');
@@ -252,7 +199,11 @@
                 lib.discs.forEach(function (disc) {
                     var p = document.createElement('p'); p.style.overflowWrap = 'anywhere';
                     p.textContent = disc.name + ': ' + disc.state + (disc.error ? ' — ' + disc.error : '') + ' (' + disc.relativePath + ')' + (disc.navigationStatus ? ' | Menus: ' + disc.navigationStatus + ', ' + disc.supportedButtons + ' supported / ' + disc.unsupportedButtons + ' unsupported buttons' : '');
-                    section.appendChild(p);
+                    var info = metadata && metadata[disc.metadataId];
+                    var description = document.createElement('p');
+                    description.textContent = info ? 'Metadata: ' + info.name + (info.year ? ' (' + info.year + ')' : '') + ' — ' + (info.type || 'Unidentified') + ', ' + info.status + (info.message ? '. ' + info.message : '') : 'Metadata: not identified';
+                    var identify = button('Identify', function () { openIdentify(lib.id, disc); });
+                    section.append(p, description, identify);
                 }); el('libraryResults').appendChild(section);
             });
         }
@@ -266,7 +217,7 @@
                 dirty = false; loaded = true;
             }
             text('libraryStorage', 'Generated data: ' + result.dataPath);
-            renderResults(result.catalog); renderStatus(result.scan); schedulePoll();
+            renderResults(result.catalog, result.metadata); renderStatus(result.scan); schedulePoll();
         }
         function schedulePoll() {
             clearTimeout(timer);
@@ -353,6 +304,80 @@
                 if (life === epoch) { pickerLoading = false; controls(); }
             }
         }
+        function clearPosters() {
+            posterUrls.forEach(function (url) { URL.revokeObjectURL(url); }); posterUrls = [];
+        }
+        function closeIdentify() {
+            if (metadataSaving) return;
+            metadataTicket++; metadataRoute = null; clearPosters(); el('metadataDialog').close();
+        }
+        async function openIdentify(libraryId, disc) {
+            var ticket = ++metadataTicket, life = epoch;
+            clearPosters(); metadataSaving = false;
+            metadataRoute = 'Libraries/' + libraryId + '/Discs/' + disc.id + '/Metadata';
+            text('metadataDisc', disc.name); text('metadataMessage', 'Loading metadata…');
+            el('metadataResults').replaceChildren(); el('metadataName').value = ''; el('metadataYear').value = '';
+            el('metadataSearch').disabled = true; el('metadataClose').disabled = false;
+            el('metadataDialog').showModal();
+            try {
+                var result = await api('POST', metadataRoute);
+                if (!active || life !== epoch || ticket !== metadataTicket) return;
+                el('metadataName').value = result.queryName; el('metadataYear').value = result.queryYear || '';
+                text('metadataMessage', result.metadata && result.metadata.status === 'matched' ? 'Current match: ' + result.metadata.name + '. Search to change it.' : 'Search, then select the correct movie or TV series.');
+                el('metadataSearch').disabled = false; el('metadataName').focus();
+            } catch (error) { if (ticket === metadataTicket && life === epoch) text('metadataMessage', errorMessage(error)); }
+        }
+        async function loadPoster(image, path, ticket) {
+            try {
+                var response = await fetch(ApiClient.getUrl(path), { headers: { Authorization: 'MediaBrowser Token="' + ApiClient.accessToken() + '"' } });
+                if (!response.ok) return;
+                var blob = await response.blob();
+                if (!active || ticket !== metadataTicket) return;
+                var url = URL.createObjectURL(blob); posterUrls.push(url); image.src = url;
+            } catch (_) { /* Metadata can still be selected without a poster preview. */ }
+        }
+        el('metadataClose').addEventListener('click', closeIdentify);
+        el('metadataDialog').addEventListener('cancel', function (event) { event.preventDefault(); closeIdentify(); });
+        el('metadataSearchForm').addEventListener('submit', async function (event) {
+            event.preventDefault();
+            if (!metadataRoute || metadataSaving) return;
+            var ticket = ++metadataTicket, life = epoch, route = metadataRoute;
+            clearPosters(); el('metadataResults').replaceChildren(); el('metadataSearch').disabled = true;
+            text('metadataMessage', 'Searching movie and TV metadata providers…');
+            try {
+                var year = el('metadataYear').value;
+                var result = await api('POST', route + '/Search', { name: el('metadataName').value.trim(), year: year ? Number(year) : null });
+                if (!active || life !== epoch || ticket !== metadataTicket) return;
+                text('metadataMessage', (result.errors || []).join(' ') || (result.results.length ? 'Select the correct match.' : 'No matches found. Try another name or omit the year.'));
+                result.results.forEach(function (match) {
+                    var box = document.createElement('div'); box.className = 'starfin-match';
+                    if (match.posterPath) { var img = document.createElement('img'); img.alt = 'Poster for ' + match.name; box.appendChild(img); loadPoster(img, match.posterPath, ticket); }
+                    var details = document.createElement('div'); var heading = document.createElement('strong');
+                    heading.textContent = match.name + (match.year ? ' (' + match.year + ')' : '') + ' — ' + (match.type === 'Series' ? 'TV Series' : 'Movie');
+                    var overview = document.createElement('p'); overview.textContent = match.overview || '';
+                    var select = button('Use this match', async function () {
+                        if (metadataSaving || ticket !== metadataTicket) return;
+                        metadataSaving = true; el('metadataSearch').disabled = true; el('metadataClose').disabled = true;
+                        el('metadataResults').querySelectorAll('button').forEach(function (b) { b.disabled = true; });
+                        text('metadataMessage', 'Saving metadata and poster…');
+                        try {
+                            var saved = await api('POST', route + '/Apply', { candidateId: match.candidateId });
+                            if (!active || life !== epoch || ticket !== metadataTicket) return;
+                            text('metadataMessage', saved.message || 'Metadata saved for this title.');
+                            await refreshCatalog(false);
+                        } catch (error) { if (life === epoch && ticket === metadataTicket) text('metadataMessage', errorMessage(error)); }
+                        finally {
+                            if (life === epoch && ticket === metadataTicket) {
+                                metadataSaving = false; el('metadataSearch').disabled = false; el('metadataClose').disabled = false;
+                                el('metadataResults').querySelectorAll('button').forEach(function (b) { b.disabled = false; });
+                            }
+                        }
+                    });
+                    details.append(heading, overview, select); box.appendChild(details); el('metadataResults').appendChild(box);
+                });
+            } catch (error) { if (life === epoch && ticket === metadataTicket) text('metadataMessage', errorMessage(error)); }
+            finally { if (life === epoch && ticket === metadataTicket) el('metadataSearch').disabled = false; }
+        });
         async function readLog(older) {
             var ticket = ++logTicket, life = epoch;
             el('logOlder').disabled = true; text('logMessage', 'Loading log…');
@@ -366,29 +391,30 @@
                 if (!older) el('logContent').scrollTop = el('logContent').scrollHeight;
             } catch (error) { if (ticket === logTicket && life === epoch) text('logMessage', errorMessage(error)); }
         }
-        el('logView').addEventListener('click', function () { el('logPanel').hidden = false; readLog(false); });
+        page.addEventListener('starfin-tabchange', function (event) {
+            if (active && event.detail === 'starfinLogsTab') readLog(false);
+        });
         el('logRefresh').addEventListener('click', function () { readLog(false); });
         el('logOlder').addEventListener('click', function () { readLog(true); });
-        el('logClose').addEventListener('click', function () { el('logPanel').hidden = true; logTicket++; });
         el('logClear').addEventListener('click', async function () {
             if (!window.confirm('Clear the current and previous operation logs? Scanning will continue and new entries will still be logged.')) return;
             var life = epoch; logTicket++; el('logClear').disabled = true;
             try {
                 await api('DELETE', 'Log'); if (!active || life !== epoch) return;
                 logCursor = null; logLines = []; text('logContent', ''); text('logMessage', 'Log cleared.');
-                el('logOlder').disabled = true; text('libraryMessage', 'Operation log cleared.');
-                if (!el('logPanel').hidden) await readLog(false);
-            } catch (error) { if (life === epoch) text('libraryMessage', errorMessage(error)); }
+                el('logOlder').disabled = true;
+                if (!el('starfinLogsPanel').hidden) await readLog(false);
+            } catch (error) { if (life === epoch) text('logMessage', errorMessage(error)); }
             finally { if (life === epoch) el('logClear').disabled = false; }
         });
         page.addEventListener('pageshow', async function () {
             var ticket = ++epoch; active = true; loaded = false; busy = false; dirty = false; scan = {};
-            pickerLoading = false; el('logPanel').hidden = true; el('logClear').disabled = false;
+            pickerLoading = false; el('logClear').disabled = false;
             text('libraryMessage', 'Loading libraries…'); controls();
             try { await refreshCatalog(true); if (ticket === epoch) text('libraryMessage', ''); }
             catch (error) { if (ticket === epoch) text('libraryMessage', errorMessage(error)); }
         });
-        page.addEventListener('pagehide', function () { active = false; epoch++; pickerTicket++; pickerLoading = false; if (picker) { picker.close(); picker = null; } logTicket++; clearTimeout(timer); });
+        page.addEventListener('pagehide', function () { active = false; epoch++; metadataSaving = false; closeIdentify(); pickerTicket++; pickerLoading = false; if (picker) { picker.close(); picker = null; } logTicket++; clearTimeout(timer); });
     }());
     </script>
 </div>

@@ -1,3 +1,5 @@
+> Historical milestone notes. For current behavior and removed demo paths, see [0.1.18 migration](demo-removal.md). Prepared-map results below are not evidence of generic navigation support.
+
 # Library scanning and cached retrieval
 
 Measured November 14, 2026 with the Robots of Death ISO, Release build, .NET SDK 10.0.404, and an Intel Core i7-9700 desktop. The source was X:; this measurement does not establish the drive's underlying storage topology. The ISO had already been inspected repeatedly, so filesystem/storage caches were warm. These are observed desktop timings, not cold-storage or Synology performance guarantees.

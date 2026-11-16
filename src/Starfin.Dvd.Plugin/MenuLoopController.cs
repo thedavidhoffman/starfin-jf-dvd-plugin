@@ -5,7 +5,6 @@ namespace Starfin.Dvd.Plugin;
 
 [ApiController]
 [Authorize]
-[Route("Starfin/Dvd/Demos/{discId}/Loops/{assetId}")]
 [Route("Starfin/Dvd/Discs/{discId}/Loops/{assetId}")]
 public sealed class MenuLoopController(IDvdDiscProvider provider, MenuLoopManager loops) : ControllerBase
 {

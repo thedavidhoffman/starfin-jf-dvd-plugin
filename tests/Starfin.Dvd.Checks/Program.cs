@@ -58,3 +58,4 @@ sector.AsSpan(0, 986).CopyTo(packedSector.AsSpan(14));
 Check(NavReader.ParseSector(packedSector, 8)?.Buttons[0].X == 100, "PCI after pack header decoded");
 Console.WriteLine($"{passed} parser checks passed.");
 NavigationChecks.Run();
+MenuStateChecks.Run();

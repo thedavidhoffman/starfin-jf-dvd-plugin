@@ -1,36 +1,60 @@
-# Starfin DVD inspection sandbox
+# Starfin DVD
 
-**Starfin DVD 0.1.9** adds DVD ISO menus, chapters, audio selection, and streaming support for compatible Starfin clients. The current POC serves reviewed Robots of Death and Raiders of the Lost Ark (4:3) fixtures. See [installation and Starfin handoff](.docs/two-disc-poc.md). Build output: `artifacts/Starfin.Dvd.Plugin-0.1.9.zip`.
+A Jellyfin 12.0 / .NET 10 plugin that scans DVD ISO libraries, extracts menu assets,
+generates navigation for compatible Starfin clients, and streams selected content.
+This is an early alpha: generic DVD navigation is incomplete and unsupported actions
+are reported explicitly. There are no embedded titles or title-specific navigation overrides.
 
-C#/.NET 10 DVD inspection sandbox and Jellyfin 12.0 plugin proof of concept for the Starfin Roku interface. The plugin serves prepared DVD menus and, in 0.1.4, finite playback sessions from the test ISO. See [the playback API and Starfin handoff](.docs/iso-playback-poc.md).
-
-The owner reports the 0.1.3 Starfin menu POC working well on Roku. It includes both original previews and a second set prepared for live HLS stream-copy with an initial production burst. Those menu capabilities remain intact in 0.1.4. See [the looping-menu contract](.docs/looping-menu-previews.md).
-
-Build and package the **fixture plugin** with `./scripts/Package-Plugin.ps1` (Python and FFmpeg required for preparing embedded previews). See [plugin installation, API contract and validation](.docs/plugin-proof-of-concept.md). Menu navigation needs no ISO; content playback requires the test ISO beside the installed DLL and the DVD-capable helper described in the playback handoff.
-
-The console tool reads a DVD ISO's UDF filesystem, parses a bounded subset of IFO and menu NAV structures, writes JSON, and optionally extracts menu images and video samples with FFmpeg.
+## Build and package
 
 ```powershell
-dotnet build
-dotnet run --project src/Starfin.Dvd.Inspect -- `
-  'X:\090 - The Robots of Death (special edition).iso' `
-  artifacts/robots `
-  --ffmpeg 'C:\Program Files\Jellyfin\Server\ffmpeg.exe' `
-  --annotations examples/robots-of-death.annotations.json
+dotnet build -c Release
 ```
 
-Omit `--ffmpeg` for structure-only inspection. Omit `--annotations` for other discs: annotations are manually reviewed fixture data, guarded by an IFO fingerprint. Output files in the selected directory may be replaced on a subsequent run; use a separate output directory per disc. The input ISO is only opened for reading.
-
-Open `artifacts/robots/index.html` for the report, `disc.json` for the structure, and `assets/` for extracted media. Generated assets are ignored by Git.
-
-For the interactive, single-file DVD interface, run `python scripts/Build-WebPoc.py` and open `artifacts/robots/starfin-dvd-poc.html` in a browser. It embeds its media and works without a server. See [web prototype details](.docs/web-proof-of-concept.md).
-
-For **POC 2: Original DVD menus**, run `python scripts/Build-WebPoc.py --variant original-menus` and open `artifacts/robots/starfin-dvd-menu-poc.html`. It navigates the original extracted screens, with automatic muted menu animation. POC 1 remains available for comparison.
-
-Run the parser checks:
+Building the source requires no ISOs, generated assets, or FFmpeg downloads.
+Windows packaging additionally requires the DVD-capable FFmpeg acquired using
+`scripts/Fetch-DvdFfmpeg.py`; see [FFmpeg setup](tools/ffmpeg/README.md).
 
 ```powershell
-dotnet run --project tests/Starfin.Dvd.Checks
+./scripts/Package-Plugin.ps1
 ```
 
-See [proof-of-concept findings and limitations](.docs/iso-proof-of-concept.md), [development setup](.docs/development-setup.md), and [project documentation](.docs/README.md).
+Output: `artifacts/Starfin.Dvd.Plugin-0.1.21-win-x64.zip`. Install the complete ZIP
+while Jellyfin is stopped, then restart. Packaging does not deploy the plugin.
+
+See [0.1.19 generic navigation improvements](.docs/generic-navigation-0.1.19.md) for current compatibility and remaining title-continuation limits.
+
+See [0.1.20 metadata and configuration](.docs/metadata-0.1.20.md) for movie/TV
+identification, shared posters, the three-tab settings page, and Starfin API additions.
+
+## Use and upgrade
+
+In Starfin DVD settings, add server folders, save libraries, and scan. Each folder
+is a library; ISOs in its subfolders belong to that library. Assets and manifests
+are persisted in Jellyfin's data directory. Starfin uses the authenticated
+`Starfin/Dvd/Libraries` catalog and follows returned manifest and media paths.
+
+Upgrading to 0.1.18 requires rescanning libraries to replace any retired prepared
+navigation mappings. Those mappings cannot be served or played before regeneration.
+Unchanged extracted media is reused. See [removal and migration notes](.docs/demo-removal.md)
+for the actual generic results and known regressions.
+
+## Checks
+
+```powershell
+dotnet run --project tests/Starfin.Dvd.Checks -c Release
+dotnet run --project tests/Starfin.Dvd.Plugin.Checks -c Release
+dotnet run --project tests/Starfin.Dvd.Import.Checks -c Release
+node tests/folder-picker-checks.cjs
+```
+
+Real ISO/streaming checks are optional and use isolated workspace data. Structural
+fixtures in `tests/Fixtures` contain no DVD media or prepared navigation overrides.
+
+The standalone inspector remains available:
+
+```powershell
+dotnet run --project src/Starfin.Dvd.Inspect -- 'X:\DVD ISO\disc.iso' artifacts/inspection
+```
+
+See [documentation](.docs/README.md) and [client contract](.docs/scanned-library-client.md).

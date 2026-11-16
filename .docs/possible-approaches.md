@@ -1,3 +1,5 @@
+> Historical milestone notes. For current behavior and removed demo paths, see [0.1.18 migration](demo-removal.md). Prepared-map results below are not evidence of generic navigation support.
+
 # Possible approaches
 
 **Status:** architecture notes reconciled with the recovered [discussion summary](discussion-summary.md). Options A and C together reflect the final recommendation in the chat; B reflects the earlier, more ambitious proposal. Detailed contract and experiment suggestions below remain proposals.

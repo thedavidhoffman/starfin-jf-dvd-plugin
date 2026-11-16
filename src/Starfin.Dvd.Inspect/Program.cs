@@ -4,19 +4,18 @@ using System.Diagnostics;
 
 if (args.Length < 2 || args.Contains("--help"))
 {
-    Console.WriteLine("Usage: Starfin.Dvd.Inspect <iso> <output-directory> [--ffmpeg <executable>] [--annotations <json>]\nWith --ffmpeg, also extract menu VOB cells, JPEGs, and full-cell MP4 menu videos.");
+    Console.WriteLine("Usage: Starfin.Dvd.Inspect <iso> <output-directory> [--ffmpeg <executable>]\nWith --ffmpeg, also extract menu VOB cells, JPEGs, and full-cell MP4 menu videos.");
     return args.Contains("--help") ? 0 : 2;
 }
 try
 {
-    string? ffmpeg = null, annotations = null;
+    string? ffmpeg = null;
     for (int i = 2; i < args.Length; i += 2)
     {
         if (i + 1 == args.Length) throw new ArgumentException("Missing option value.");
         switch (args[i])
         {
             case "--ffmpeg": ffmpeg = args[i + 1]; break;
-            case "--annotations": annotations = args[i + 1]; break;
             default: throw new ArgumentException("Invalid arguments; use --help.");
         }
     }
@@ -29,13 +28,6 @@ try
     using var inspector = new DiscInspector(args[0]);
     timings["openIsoAndUdfMs"] = stageClock.Elapsed.TotalMilliseconds;
     var manifest = inspector.Inspect((name, ms) => timings[name] = ms);
-    if (annotations != null)
-    {
-        using var document = JsonDocument.Parse(await File.ReadAllTextAsync(annotations));
-        if (document.RootElement.GetProperty("ifoSha256").GetString() != manifest.IfoSha256)
-            throw new InvalidDataException("Annotations belong to a different disc fingerprint.");
-        manifest.ReviewedInterpretation = document.RootElement.Clone();
-    }
     var json = new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
     string manifestPath = Path.Combine(output, "disc.json");
     await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest, json));

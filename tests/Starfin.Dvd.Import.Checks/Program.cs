@@ -23,6 +23,9 @@ var builder = WebApplication.CreateBuilder();
 builder.WebHost.UseTestServer(); builder.Logging.ClearProviders();
 builder.Services.AddSingleton(new ImportPaths(Path.Combine(root, "data"), Path.Combine(root, "scratch")));
 builder.Services.AddSingleton<LibraryStore>(); builder.Services.AddSingleton<OperationLog>();
+builder.Services.AddSingleton<MetadataStore>();
+builder.Services.AddHttpClient(); builder.Services.AddSingleton<MetadataService>();
+builder.Services.AddSingleton<IMetadataLookup, EmptyMetadataLookup>();
 var encoder = DispatchProxy.Create<IMediaEncoder, EncoderProxy>();
 ((EncoderProxy)(object)encoder).Executable = Path.GetFullPath("tools/ffmpeg/win-x64/ffmpeg.exe");
 builder.Services.AddSingleton(encoder); builder.Services.AddSingleton<DvdFfmpegDiscovery>();
@@ -128,12 +131,24 @@ await Task.WhenAll(Task.Run(() => { for (int i = 0; i < 50; i++) log.Write("INFO
 log.Write("INFO", "after-clear");
 Check(log.Read(null).Lines.Last().Contains("after-clear"), "Logging continues safely after concurrent clear");
 
-if (args.Length > 1 && args[0] == "--upgrade-data")
+if (args.Length > 1 && args[0] is "--upgrade-data" or "--metadata-data")
 {
     // Copy only into this test's freshly created workspace. Never modify installed data.
     string originalRoot = Path.GetFullPath(args[1]);
     var originalCatalog = JsonSerializer.Deserialize<LibraryCatalog>(File.ReadAllText(Path.Combine(originalRoot, "libraries.json")), LibraryStore.Json)!;
     var library = originalCatalog.Libraries.Single(l => l.Enabled);
+    if (args[0] == "--metadata-data")
+    {
+        // Normalize only the isolated fixture if the real source files were reorganized
+        // since its catalog was scanned. This is not production move detection.
+        var sources = Directory.EnumerateFiles(library.Path, "*.iso", SearchOption.AllDirectories).Select(p => new FileInfo(p)).ToArray();
+        foreach (var disc in library.Discs.Where(d => !File.Exists(Path.Combine(library.Path, d.RelativePath))))
+        {
+            var matches = sources.Where(f => f.Length == disc.SourceBytes && f.LastWriteTimeUtc == disc.SourceModifiedUtc).ToArray();
+            if (matches.Length != 1) throw new Exception("Cannot locate unchanged source for metadata fixture: " + disc.Name);
+            disc.RelativePath = Path.GetRelativePath(library.Path, matches[0].FullName);
+        }
+    }
     foreach (var disc in library.Discs)
     {
         string oldManifest = Path.Combine(originalRoot, disc.ManifestPath!);
@@ -150,13 +165,16 @@ if (args.Length > 1 && args[0] == "--upgrade-data")
     scanner.Start(library.Id); await Wait();
     var upgraded = store.Read().Libraries.Single(l => l.Id == library.Id);
     Check(upgraded.Discs.All(d => d.State == "ready" && d.NavigationProfile == Starfin.Dvd.MenuNavigationBuilder.Profile), "Old import upgrades navigation profile");
-    Check(log.Read(null, 500).Lines.Any(l => l.Contains("reusing unchanged images")), "Upgrade reuses extracted media");
+    if (args[0] == "--upgrade-data") Check(log.Read(null, 500).Lines.Any(l => l.Contains("reusing unchanged images")), "Upgrade reuses extracted media");
+    else Check(scanner.Status.Skipped == library.Discs.Count && scanner.Status.Imported == 0, "Metadata-only scan skips all media/navigation processing");
+    Check(upgraded.Discs.All(d => d.MetadataId is not null && app.Services.GetRequiredService<MetadataStore>().Read(d.MetadataId) is not null), "Scans create metadata for every ready disc");
     foreach (var disc in upgraded.Discs)
     {
         using var manifest = JsonDocument.Parse(File.ReadAllText(store.ResolveDataFile(disc.ManifestPath!)));
-        Check(manifest.RootElement.GetProperty("initialScreen").ValueKind == JsonValueKind.String, "Upgraded manifest has starting menu");
-        Check(manifest.RootElement.GetProperty("menuMap").GetProperty("screens").EnumerateObject().Any(), "Upgraded menu graph published");
+        Check(manifest.RootElement.GetProperty("navigationStatus").GetString() != "reviewed", "Upgrade uses only generic navigation");
+        Console.WriteLine($"{disc.Name}: {disc.NavigationStatus}, initial={manifest.RootElement.GetProperty("initialScreen")}, supported={disc.SupportedButtons}, unsupported={disc.UnsupportedButtons}");
         var previous = library.Discs.Single(d => d.Id == disc.Id);
+        if (args[0] == "--metadata-data") Check(previous.ManifestPath == disc.ManifestPath, "Metadata does not replace published asset generation");
         using var before = JsonDocument.Parse(File.ReadAllText(Path.Combine(originalRoot, previous.ManifestPath!)));
         Check(before.RootElement.GetProperty("assets").GetRawText() == manifest.RootElement.GetProperty("assets").GetRawText(), "Asset hashes/paths/sizes unchanged during navigation-only upgrade");
     }
@@ -170,23 +188,22 @@ else if (args.Length > 0)
     scanner.Start(real.Id); await Wait();
     var discs = store.Read().Libraries.Single(x => x.Id == real.Id).Discs;
     foreach (var disc in discs) Console.WriteLine($"{disc.Name}: {disc.State} {disc.Error}");
-    Check(discs.Count == 2 && discs.All(d => d.State == "ready"), "Both test ISOs imported successfully");
+    Check(discs.Count > 0 && discs.All(d => d.State == "ready"), "Test ISOs imported successfully");
     foreach (var disc in discs)
     {
         using var manifest = JsonDocument.Parse(File.ReadAllText(store.ResolveDataFile(disc.ManifestPath!)));
-        Check(manifest.RootElement.GetProperty("navigationStatus").GetString() == "reviewed", "Test disc receives its validated reviewed navigation");
-        Check(manifest.RootElement.GetProperty("menuMap").GetProperty("screens").TryGetProperty("home", out _), "Scanned manifest includes actionable home screen");
+        Check(manifest.RootElement.GetProperty("navigationStatus").GetString() != "reviewed", "Scan does not use prepared overrides");
         Check(manifest.RootElement.GetProperty("assets").GetArrayLength() > 0, "Imported assets recorded");
         Check(!Directory.EnumerateFiles(Path.GetDirectoryName(store.ResolveDataFile(disc.ManifestPath!))!, "*.vob", SearchOption.AllDirectories).Any(), "VOB intermediates not persisted");
     }
     var identities = discs.Select(d => d.Id).ToArray();
     scanner.Start(real.Id); await Wait();
-    Check(scanner.Status.Skipped == 2 && scanner.Status.Imported == 0, "Unchanged discs skipped on second scan");
+    Check(scanner.Status.Skipped == discs.Count && scanner.Status.Imported == 0, "Unchanged discs skipped on second scan");
     Check(store.Read().Libraries.Single(x => x.Id == real.Id).Discs.Select(d => d.Id).SequenceEqual(identities), "Disc IDs stable");
     var previousManifest = discs[0].ManifestPath;
     store.Update(c => c.Libraries.Single(x => x.Id == real.Id).Discs[0].NavigationProfile = null);
     scanner.Start(real.Id); await Wait();
-    Check(scanner.Status.Imported == 1 && scanner.Status.Skipped == 1, "Navigation-profile upgrade refreshes one manifest");
+    Check(scanner.Status.Imported == 1 && scanner.Status.Skipped == discs.Count - 1, "Navigation-profile upgrade refreshes one manifest");
     discs = store.Read().Libraries.Single(x => x.Id == real.Id).Discs;
     Check(discs[0].ManifestPath != previousManifest && log.Read(null, 500).Lines.Any(x => x.Contains("reusing unchanged images")), "Navigation upgrade reuses media and publishes atomically");
     // Force regeneration without touching the ISO, then cancel and retain the previous manifest.
@@ -223,6 +240,10 @@ public class EncoderProxy : DispatchProxy
 {
     public string Executable { get; set; } = "";
     protected override object? Invoke(MethodInfo? method, object?[]? args) => method?.Name == "get_EncoderPath" ? Executable : throw new NotSupportedException(method?.Name);
+}
+public sealed class EmptyMetadataLookup : IMetadataLookup
+{
+    public Task<MetadataSearch> SearchAsync(string name, int? year, CancellationToken token) => Task.FromResult(new MetadataSearch([], []));
 }
 public class Auth(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
     : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)

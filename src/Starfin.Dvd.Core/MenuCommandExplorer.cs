@@ -14,15 +14,20 @@ internal sealed class MenuCommandExplorer(DiscManifest disc, CancellationToken t
         public int?[] General = new int?[16];
         public int?[] System = new int?[24];
         public State Copy() => new() { General = (int?[])General.Clone(), System = (int?[])System.Clone() };
-        public string Key => string.Join(',', General.Concat(System).Select(v => v?.ToString() ?? "?"));
+        // Incoming focus belongs to the navigation edge. Every button activation
+        // overwrites SPRM 8 before reading commands, so it cannot distinguish screens.
+        public string Key => string.Join(',', General.Concat(System.Where((_, i) => i != 8)).Select(v => v?.ToString() ?? "?"));
         public int? Read(int code) => (code & 128) != 0 ? (code & 31) < System.Length ? System[code & 31] : null : General[code & 15];
     }
     private sealed class Unresolved(string reason) : Exception(reason);
     private readonly List<Location> _locations = disc.VideoManagerMenus.SelectMany(l => l.ProgramChains.Select(p => new Location(0, l.Language, p)))
         .Concat(disc.TitleSets.SelectMany(t => t.Menus.SelectMany(l => l.ProgramChains.Select(p => new Location(t.Number, l.Language, p))))).ToList();
     private readonly JsonObject _screens = new();
+    private readonly (int Audio, int SubtitleAngle) _deferredStreamRegisters = DeferredStreamRegisters.Find(disc);
     private readonly Queue<(string Key, Location Location, int Cell, State State, MenuAsset Asset)> _pending = new();
+    private readonly List<(string Key, Location Location, int Cell, State State, MenuAsset Asset)> _staged = [];
     private int _steps;
+    public string? EntryFailure { get; private set; }
     private const int MaxScreens = 256;
     private void Step()
     {
@@ -33,13 +38,20 @@ internal sealed class MenuCommandExplorer(DiscManifest disc, CancellationToken t
     private JsonObject Attempt(Func<JsonObject> work)
     {
         _steps = 0;
-        try { return work(); }
-        catch (Unresolved e) { return Unsupported(e.Message); }
+        _staged.Clear();
+        JsonObject result;
+        try { result = work(); }
+        catch (Unresolved e) { result = Unsupported(e.Message); }
+        if (result["action"]!.GetValue<string>() == "unsupported")
+            foreach (var item in _staged) _screens.Remove(item.Key);
+        else
+            foreach (var item in _staged) _pending.Enqueue(item);
+        return result;
     }
     public NavigationResult? Build()
     {
         var entries = _locations.Where(l => l.Vts == 0 && l.Pgc.EntryMenu == "title").ToArray();
-        if (entries.Length != 1) return null;
+        if (entries.Length != 1) { EntryFailure = "A unique title-menu entry could not be identified."; return null; }
         var start = new State();
         Array.Fill(start.General, 0);
         // Explicit menu-session defaults; player-dependent registers remain unknown.
@@ -55,7 +67,11 @@ internal sealed class MenuCommandExplorer(DiscManifest disc, CancellationToken t
             start.General[b[3]] = b[4] * 256 + b[5];
         }
         var home = Attempt(() => Enter(entries[0], start));
-        if (home["action"]!.GetValue<string>() != "navigate") return null;
+        if (home["action"]!.GetValue<string>() != "navigate")
+        {
+            EntryFailure = home["reason"]?.GetValue<string>() ?? "Title-menu entry leads to content instead of a menu.";
+            return null;
+        }
         string initial = home["screen"]!.GetValue<string>();
         while (_pending.TryDequeue(out var item))
         {
@@ -65,20 +81,52 @@ internal sealed class MenuCommandExplorer(DiscManifest disc, CancellationToken t
             {
                 var next = item.State.Copy();
                 next.System[8] = button.Number * 1024;
-                var action = Attempt(() => Commands([button.CommandHex], item.Location, item.Cell, next)
-                    ?? Screen(item.Location, item.Cell, next));
+                var action = Attempt(() =>
+                {
+                    var result = Commands([button.CommandHex], item.Location, item.Cell, next)
+                        ?? Screen(item.Location, item.Cell, next);
+                    if (next.System[2] != item.State.System[2] || next.System[3] != item.State.System[3])
+                        return Unsupported("Subtitle/angle selection is not supported by playback.");
+                    int changed = Enumerable.Range(0, 16).Where(i => next.General[i] != item.State.General[i]).Aggregate(0, (mask, i) => mask | (1 << i));
+                    if ((changed & _deferredStreamRegisters.SubtitleAngle) != 0
+                        || (changed & _deferredStreamRegisters.Audio) != 0 && next.System[1] == item.State.System[1])
+                        return Unsupported("Deferred title-entry audio/subtitle settings require playback VM state support.");
+                    if (next.System[1] != item.State.System[1])
+                    {
+                        if (result["action"]!.GetValue<string>() != "navigate" || next.System[1] is not int audio
+                            || !disc.TitleSets.Any(t => t.Number == item.Location.Vts && t.Audio.Any(a => a.Number == audio + 1)))
+                            return Unsupported("Audio change has no supported menu destination/track.");
+                        result["action"] = "audio"; result["track"] = audio + 1;
+                    }
+                    return result;
+                });
                 action["label"] = $"Button {button.Number}";
                 action["commandHex"] = button.CommandHex;
                 if (button.AutoAction) action["hidden"] = true;
                 buttons[button.Number.ToString()] = action;
             }
         }
+        int explored = _screens.Count;
+        var reduced = MenuStateReducer.Reduce(_screens, initial, token);
+        var issues = new List<string>
+        {
+            $"Explored {explored} register states; emitted {reduced.Screens.Count} behaviorally distinct menu screens.",
+            "Menu-session defaults: menu language, audio 1, subtitles off, angle 1. Startup titles are skipped; resume, timers and playback-time state changes are not simulated.",
+            "Noninteractive transition cells are traversed without playing their video. Labels remain generic button numbers."
+        };
+        foreach (int number in reduced.Screens.SelectMany(s => s.Value!["buttons"]!.AsObject().Select(b => b.Value!))
+            .Where(b => b["action"]!.GetValue<string>() == "select").Select(b => b["title"]!.GetValue<int>()).Distinct().Order())
+        {
+            var title = disc.Titles.Single(t => t.Number == number);
+            var set = disc.TitleSets.Single(t => t.Number == title.TitleSet);
+            if (set.ProgramChains.Any(p => title.Pgcs.Contains(p.Number) && p.PostCommands.Any(c => c != "0000000000000000")))
+                issues.Add($"Title {number} has post-playback DVD commands. Selection starts this title only; automatic continuation is not implemented.");
+        }
         return MenuNavigationBuilder.Result(new JsonObject
         {
             ["ifoSha256"] = disc.IfoSha256, ["provenance"] = "Bounded menu register-state exploration; title-menu entry with explicit defaults.",
-            ["aliases"] = new JsonObject(), ["screens"] = _screens
-        }, initial, false, ["Menu-session defaults: menu language, audio 1, subtitles off, angle 1. Startup titles are skipped; resume, timers and playback-time state changes are not simulated.",
-            "Noninteractive transition cells are traversed without playing their video. Labels remain generic button numbers."]);
+            ["aliases"] = new JsonObject(), ["screens"] = reduced.Screens
+        }, reduced.InitialScreen, issues);
     }
     private Location Find(Location from, int pgc, int? vts = null) => _locations.SingleOrDefault(l => l.Vts == (vts ?? from.Vts) && l.Language == from.Language && l.Pgc.Number == pgc)
         ?? throw new Unresolved("Menu target is absent in the current language/domain.");
@@ -121,7 +169,7 @@ internal sealed class MenuCommandExplorer(DiscManifest disc, CancellationToken t
             if (_screens.Count >= MaxScreens) throw new Unresolved("Menu state graph exceeds 256 screens.");
             _screens[key] = new JsonObject { ["assetId"] = asset.Id, ["name"] = $"Menu {loc.Pgc.Number}, page {cellNumber}",
                 ["section"] = "menu", ["buttonGroup"] = 1, ["buttons"] = new JsonObject() };
-            _pending.Enqueue((key, loc, cellNumber, state.Copy(), asset));
+            _staged.Add((key, loc, cellNumber, state.Copy(), asset));
         }
         var action = new JsonObject { ["action"] = "navigate", ["screen"] = key };
         int focus = (state.System[8] ?? 0) / 1024;
@@ -173,6 +221,7 @@ internal sealed class MenuCommandExplorer(DiscManifest disc, CancellationToken t
                     1 => value,
                     3 => state.General[reg] is int old && value is int add ? Math.Min(65535, old + add) : null,
                     9 => state.General[reg] & value,
+                    10 => state.General[reg] | value,
                     _ => throw new Unresolved("Unsupported register arithmetic.")
                 };
             }
@@ -182,15 +231,11 @@ internal sealed class MenuCommandExplorer(DiscManifest disc, CancellationToken t
                 if (set == 6) state.System[8] = Operand(4, immediate);
                 else if (set == 1)
                 {
-                    // Subtitle/angle changes cannot be silently represented as plain navigation.
-                    if ((b[4] & 128) != 0 && (!immediate || (b[4] & 127) != state.System[2])
-                        || (b[5] & 128) != 0 && (!immediate || (b[5] & 127) != state.System[3]))
-                        throw new Unresolved("Subtitle/angle selection is not supported by playback.");
-                    if ((b[3] & 128) != 0)
-                    {
-                        int? audio = immediate ? b[3] & 127 : state.General[b[3] & 15];
-                        if (audio != state.System[1]) throw new Unresolved("Audio-state changes require a client audio action.");
-                    }
+                    // SetSTN can be part of menu initialization, including temporary
+                    // assignments. Evaluate the sequence before exposing its net effect.
+                    for (int stream = 1; stream <= 3; stream++)
+                        if ((b[stream + 2] & 128) != 0)
+                            state.System[stream] = immediate ? b[stream + 2] & 127 : state.General[b[stream + 2] & 15];
                 }
                 else throw new Unresolved("Unsupported system register command.");
             }

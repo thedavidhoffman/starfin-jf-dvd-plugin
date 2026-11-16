@@ -1,3 +1,5 @@
+> Historical milestone notes. For current behavior and removed demo paths, see [0.1.18 migration](demo-removal.md). Prepared-map results below are not evidence of generic navigation support.
+
 # Project goals
 
 ## Confirmed direction

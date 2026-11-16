@@ -1,3 +1,5 @@
+> Historical milestone notes. For current behavior and removed demo paths, see [0.1.18 migration](demo-removal.md). Prepared-map results below are not evidence of generic navigation support.
+
 # Continuous menu preview contract (version 0.1.3 experiment)
 
 This extends only the four Robots of Death MP4 menu previews. The original four

@@ -1,3 +1,5 @@
+> Historical milestone notes. For current behavior and removed demo paths, see [0.1.18 migration](demo-removal.md). Prepared-map results below are not evidence of generic navigation support.
+
 # Development setup
 
 The current POC targets the owner's **Jellyfin 12.0** test server. Jellyfin 12.4 was the original target; compatibility with it remains a later validation task.

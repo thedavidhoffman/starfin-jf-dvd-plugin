@@ -4,17 +4,12 @@ using Microsoft.Extensions.Logging;
 
 namespace Starfin.Dvd.Plugin.Import;
 
-public sealed class AllDiscProvider(IDvdDemoProvider demos, ScannedDiscProvider scanned) : IDvdDiscProvider
-{
-    public DemoDisc? Find(string discId) => Guid.TryParse(discId, out _) ? scanned.Find(discId) : demos.Find(discId);
-}
-
 /// <summary>Projects persisted imports into a path-free client contract. Catalog records are always read fresh.</summary>
 public sealed class ScannedDiscProvider(LibraryStore store, ILogger<ScannedDiscProvider> logger) : IDvdDiscProvider
 {
     public LibraryCatalog Catalog() => store.Read();
 
-    public DemoDisc? Find(string discId)
+    public DvdDisc? Find(string discId)
     {
         if (!Guid.TryParse(discId, out Guid id)) return null;
         try
@@ -31,7 +26,7 @@ public sealed class ScannedDiscProvider(LibraryStore store, ILogger<ScannedDiscP
         }
     }
 
-    private DemoDisc Load(LibraryRecord library, DiscRecord record)
+    private DvdDisc Load(LibraryRecord library, DiscRecord record)
     {
         string stored = store.ResolveDataFile(record.ManifestPath!);
         string root = Path.GetDirectoryName(stored)!;
@@ -69,6 +64,16 @@ public sealed class ScannedDiscProvider(LibraryStore store, ILogger<ScannedDiscP
                 asset["previewLoop"] = $"{route}/Loops/{generation}~{asset["id"]!.GetValue<string>()}/index.m3u8";
             }
         }
+        bool rescan = record.NavigationStatus == "reviewed" || imported["navigationStatus"]?.GetValue<string>() == "reviewed";
+        if (rescan)
+        {
+            imported["menuMap"] = new JsonObject { ["screens"] = new JsonObject(), ["aliases"] = new JsonObject() };
+            imported["initialScreen"] = null;
+            imported["navigationStatus"] = "rescan-required";
+            imported["navigation"] = new JsonObject { ["supportedButtons"] = 0, ["unsupportedButtons"] = 0,
+                ["issues"] = new JsonArray("Rescan this library to replace retired prepared mappings with automatic navigation.") };
+        }
+        disc.AsObject().Remove("reviewedInterpretation");
         var playable = new HashSet<int>();
         var map = imported["menuMap"]?.DeepClone();
         if (map?["screens"] is JsonObject screens)
@@ -105,7 +110,7 @@ public sealed class ScannedDiscProvider(LibraryStore store, ILogger<ScannedDiscP
             catch (IOException) { return null; }
             catch (UnauthorizedAccessException) { return null; }
         }
-        return new(id, record.Name, source, record.SourceModifiedUtc, record.State is not ("missing" or "unverified"), generation,
+        return new(id, record.Name, source, record.SourceModifiedUtc, !rescan && record.State is not ("missing" or "unverified"), generation,
             JsonSerializer.SerializeToElement(manifest), playable, Open);
     }
 }

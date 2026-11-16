@@ -1,3 +1,5 @@
+> Historical milestone notes. For current behavior and removed demo paths, see [0.1.18 migration](demo-removal.md). Prepared-map results below are not evidence of generic navigation support.
+
 # Full-length menu assets — Windows POC 0.1.11
 
 The original inspection exporter capped motion previews at 12 seconds. Version 0.1.11 removes that cap and regenerates the packaged motion menus from existing extracted VOB cells, without rescanning either ISO. Both direct MP4 fallbacks and HLS stream-copy source MP4s contain full-cell video and audio. Still-only menus retain their existing images; menu mappings and playback selections are unchanged.

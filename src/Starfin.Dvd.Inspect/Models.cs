@@ -69,7 +69,6 @@ public sealed class MenuAsset
 }
 public sealed class DiscManifest
 {
-    public System.Text.Json.JsonElement? ReviewedInterpretation { get; set; }
     public string SchemaVersion { get; init; } = "0.1-experimental";
     public required string SourceFileName { get; init; }
     public long SourceBytes { get; init; }

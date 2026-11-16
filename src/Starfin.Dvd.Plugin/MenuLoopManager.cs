@@ -7,7 +7,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Starfin.Dvd.Plugin;
 
-/// <summary>Small, bounded live-HLS producer for published scanned menus and preserved demos.</summary>
+/// <summary>Small, bounded live-HLS producer for published scanned menus.</summary>
 public sealed class MenuLoopManager : IDisposable
 {
     private readonly object _gate = new();
@@ -48,7 +48,7 @@ public sealed class MenuLoopManager : IDisposable
         _stopping = lifetime.ApplicationStopping.Register(Stop);
     }
 
-    private (DemoDisc Disc, string File)? Source(string key)
+    private (DvdDisc Disc, string File)? Source(string key)
     {
         int separator = key.IndexOf('/');
         if (separator < 1) return null;

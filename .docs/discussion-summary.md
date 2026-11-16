@@ -1,3 +1,5 @@
+> Historical milestone notes. For current behavior and removed demo paths, see [0.1.18 migration](demo-removal.md). Prepared-map results below are not evidence of generic navigation support.
+
 # Earlier discussion: Jellyfin DVD ISO Support
 
 Source: [shared conversation](https://chatgpt.com/share/6af85044-493c-83ea-84f0-5e36246a8964), retrieved November 14, 2026. This is a paraphrased design history. Earlier assistant claims are not treated as independently verified technical facts.

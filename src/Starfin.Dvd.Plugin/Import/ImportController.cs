@@ -8,10 +8,16 @@ namespace Starfin.Dvd.Plugin.Import;
 [Authorize(Policy = Policies.RequiresElevation)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 [Route("Starfin/Dvd/Configuration")]
-public sealed class ImportController(LibraryStore store, LibraryScanner scanner, ImportPaths paths, OperationLog log) : ControllerBase
+public sealed class ImportController(LibraryStore store, LibraryScanner scanner, ImportPaths paths, OperationLog log, MetadataStore metadata) : ControllerBase
 {
     [HttpGet("Libraries")]
-    public IActionResult Libraries() => Execute(() => JsonResponse(new { catalog = store.Read(), dataPath = paths.Root, scan = scanner.Status }));
+    public IActionResult Libraries() => Execute(() =>
+    {
+        var catalog = store.Read();
+        var ids = catalog.Libraries.SelectMany(l => l.Discs).Where(d => d.MetadataId is not null).Select(d => d.MetadataId!.Value).Distinct();
+        return JsonResponse(new { catalog, dataPath = paths.Root, scan = scanner.Status,
+            metadata = ids.ToDictionary(id => id.ToString("D"), id => metadata.View(id)) });
+    });
 
     [HttpPut("Libraries")]
     public IActionResult SaveLibraries([FromBody] List<LibraryDefinition> libraries) => Execute(() =>

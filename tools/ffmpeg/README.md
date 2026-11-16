@@ -33,7 +33,12 @@ All four downloaded archives matched the publishers' SHA-256 checksums. Static i
 
 No candidate was executed during acquisition. Subsequently, the Windows plugin was built and packaged with the Windows candidate; no playback tests or deployment were performed. See [Windows package instructions](WINDOWS-PACKAGE.md).
 
-Build the Windows package from existing prepared menu fixtures with `scripts/Package-Plugin.ps1`. It produces `artifacts/Starfin.Dvd.Plugin-0.1.12-win-x64.zip`, verifies the executable against its acquisition hash, and uses fresh staging containing only Windows native files. Use `-RebuildFixtures` explicitly to regenerate menu assets; a normal package build reuses them. The ZIP places `ffmpeg/ffmpeg.exe` and `ffmpeg/LICENSE.txt` in a folder beside the plugin DLL. Provenance stays in the development workspace and is not packaged. No `runtimes` tree or upstream HTML manuals are packaged. All four downloaded candidates and cached archives are retained.
+Build with `scripts/Package-Plugin.ps1` after acquiring the Windows FFmpeg bundle.
+Output is `artifacts/Starfin.Dvd.Plugin-0.1.19-win-x64.zip`. No prepared DVD fixtures
+or generated menu assets are required. The ZIP includes the plugin/scanner DLLs,
+`ffmpeg/ffmpeg.exe`, its license, plugin image and metadata. Downloaded candidates
+for other platforms remain local and are not packaged. Provenance remains in the
+workspace. No runtime tree, upstream HTML manuals or development notices are packaged.
 
 ## Before shipping
 

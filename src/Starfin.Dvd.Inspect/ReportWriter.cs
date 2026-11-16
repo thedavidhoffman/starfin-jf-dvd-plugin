@@ -19,28 +19,6 @@ public static class ReportWriter
         <p>Read-only structure and extracted menu previews. This report does not execute DVD navigation.</p>
         """);
         html.Append($"<p>{H(disc.SourceFileName)} · volume {H(disc.VolumeLabel)} · <a href='disc.json'>Raw JSON manifest</a></p>");
-        if (disc.ReviewedInterpretation is { } interpretation)
-        {
-            html.Append("<h2>Reviewed interpretation</h2><p>Disc-specific labels below were reviewed from the extracted artwork. They are separate from automatic parsing.</p>");
-            if (interpretation.TryGetProperty("homeMenuAssetId", out var homeId))
-            {
-                var home = disc.MenuAssets.SingleOrDefault(a => a.Id == homeId.GetString());
-                if (home?.Image != null) html.Append($"<p><img src='{H(home.Image)}' alt='Original DVD home menu'></p>");
-                if (home?.PreviewVideo != null) html.Append($"<p><video controls preload='none' src='{H(home.PreviewVideo)}' aria-label='Home menu video preview'></video></p>");
-            }
-            if (interpretation.TryGetProperty("homeOptions", out var options))
-            {
-                html.Append("<p>Home options: " + string.Join(" · ", options.EnumerateArray().Select(o => H(o.GetProperty("label").GetString()))) + "</p>");
-            }
-            if (interpretation.TryGetProperty("specialFeatures", out var extras))
-            {
-                html.Append("<h3>Special features visible in the menus</h3><ul>");
-                foreach (var item in extras.EnumerateArray())
-                    html.Append($"<li>{H(item.GetProperty("label").GetString())}{(item.TryGetProperty("candidateTitle", out var target) ? $" — candidate title {target.GetInt32()}" : " — menu option")}</li>");
-                html.Append("</ul>");
-            }
-            html.Append($"<details><summary>Show labels, menu options, and candidate playback targets</summary><pre style='white-space:pre-wrap'>{H(interpretation.ToString())}</pre></details>");
-        }
         html.Append("<h2>Titles</h2><table><tr><th>Title</th><th>VTS / local title</th><th>Declared duration</th><th>Chapters</th><th>Classification</th></tr>");
         foreach (var t in disc.Titles)
             html.Append($"<tr><td>{t.Number}</td><td>{t.TitleSet} / {t.TitleWithinSet}</td><td>{(t.LinearDurationSeconds is double sec ? TimeSpan.FromSeconds(sec).ToString(@"hh\:mm\:ss") : "Unknown")}</td><td>{t.Chapters.Count}</td><td>{H(t.Classification)}</td></tr>");

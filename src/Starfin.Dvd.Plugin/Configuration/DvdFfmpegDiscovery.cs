@@ -12,8 +12,6 @@ public sealed record DvdReaderStatus(string State, string? Path, string Message)
 /// <summary>Bounded, cached capability discovery; never downloads or installs software.</summary>
 public sealed class DvdFfmpegDiscovery(IMediaEncoder encoder, IHostApplicationLifetime lifetime)
 {
-    // Retained as a last-resort compatibility location for the existing Windows POC.
-    internal const string LegacyPocPath = @"C:\tools\yt-dlp-gui\tools\ffmpeg\ffmpeg.exe";
     private readonly object _gate = new();
     private Task<DvdReaderStatus>? _pending;
     private DateTimeOffset _expires;
@@ -69,7 +67,6 @@ public sealed class DvdFfmpegDiscovery(IMediaEncoder encoder, IHostApplicationLi
             string path = folder.Trim().Trim('"');
             if (Path.IsPathFullyQualified(path)) yield return Path.Combine(path, file);
         }
-        if (OperatingSystem.IsWindows()) yield return LegacyPocPath;
     }
 
     private async Task<DvdReaderStatus> DetectAsync()

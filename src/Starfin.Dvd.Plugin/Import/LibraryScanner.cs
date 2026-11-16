@@ -5,7 +5,7 @@ using Starfin.Dvd.Plugin.Configuration;
 namespace Starfin.Dvd.Plugin.Import;
 
 public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, OperationLog log,
-    DvdFfmpegDiscovery discovery) : IHostedService
+    DvdFfmpegDiscovery discovery, MetadataService? metadata = null) : IHostedService
 {
     private readonly object _gate = new();
     private CancellationTokenSource? _cancel;
@@ -89,6 +89,19 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 await ProcessDiscAsync(library, file, reader.Path, cancellationToken).ConfigureAwait(false);
+                if (metadata is not null)
+                {
+                    var relative = Path.GetRelativePath(library.Path, file);
+                    var disc = store.Read().Libraries.Single(l => l.Id == library.Id).Discs
+                        .FirstOrDefault(d => string.Equals(d.RelativePath, relative, ImportPaths.PathComparison));
+                    if (disc is { State: "ready" })
+                    {
+                        Set(s => s with { Stage = "Matching metadata" });
+                        try { await metadata.EnsureAsync(library.Id, disc.Id, cancellationToken).ConfigureAwait(false); }
+                        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                        catch (Exception e) { log.Write("WARN", "Metadata lookup failed; DVD remains usable: " + e.Message, library.Id, disc.Id, disc.Name); }
+                    }
+                }
             }
             cancellationToken.ThrowIfCancellationRequested();
             var found = files.Select(f => Path.GetRelativePath(library.Path, f)).ToHashSet(ImportPaths.PathComparer);
@@ -166,6 +179,8 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
         {
             var discs = c.Libraries.Single(x => x.Id == library.Id).Discs;
             int index = discs.FindIndex(x => x.Id == disc.Id);
+            if (index >= 0 && discs[index].MetadataId is not null)
+            { disc.MetadataId = discs[index].MetadataId; disc.DiscNumber = discs[index].DiscNumber; }
             if (index < 0) discs.Add(disc); else discs[index] = disc;
         });
         try
@@ -237,7 +252,8 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
                 processingProfile = MenuAssetProcessor.Profile, generatedUtc = DateTimeOffset.UtcNow,
                 navigationProfile = navigation.Profile, navigationStatus = navigation.Status, playbackAvailable = false,
                 initialScreen = navigation.InitialScreen, menuMap = navigation.MenuMap,
-                navigation = new { supportedButtons = navigation.SupportedButtons, unsupportedButtons = navigation.UnsupportedButtons, issues = navigation.Issues },
+                navigation = new { supportedButtons = navigation.SupportedButtons, unsupportedButtons = navigation.UnsupportedButtons,
+                    menuScreens = navigation.MenuScreens, uniqueMenuAssets = navigation.UniqueMenuAssets, limitReached = navigation.LimitReached, issues = navigation.Issues },
                 disc = manifest, assets
             });
             token.ThrowIfCancellationRequested();

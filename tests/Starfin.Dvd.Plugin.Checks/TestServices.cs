@@ -1,0 +1,13 @@
+using System.Reflection;
+public class TestPaths : DispatchProxy
+{
+    public string Root { get; set; } = "";
+    protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => targetMethod?.Name is "get_TempDirectory" or "get_DataPath"
+        ? Root : throw new NotSupportedException(targetMethod?.Name);
+}
+
+public class TestEncoder : DispatchProxy
+{
+    protected override object? Invoke(MethodInfo? method, object?[]? args) => method?.Name == "get_EncoderPath"
+        ? @"C:\Program Files\Jellyfin\Server\ffmpeg.exe" : throw new NotSupportedException(method?.Name);
+}

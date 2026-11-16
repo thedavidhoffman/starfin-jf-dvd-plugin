@@ -7,7 +7,6 @@ namespace Starfin.Dvd.Plugin;
 
 [ApiController]
 [Authorize]
-[Route("Starfin/Dvd/Demos/{discId}/Playback")]
 [Route("Starfin/Dvd/Discs/{discId}/Playback")]
 public sealed class DvdPlaybackController(IDvdDiscProvider provider, DvdPlaybackManager playback) : ControllerBase
 {

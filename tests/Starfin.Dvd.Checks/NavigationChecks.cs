@@ -9,6 +9,37 @@ static class NavigationChecks
         int count = 0;
         void Check(bool value, string message) { if (!value) throw new Exception(message); count++; }
         var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        foreach (string fixture in new[] { "robots", "raiders" })
+        {
+            var disc = JsonSerializer.Deserialize<DiscManifest>(File.ReadAllText($"tests/Fixtures/{fixture}-structure.json"), json)!;
+            var result = MenuNavigationBuilder.Build(disc);
+            Console.WriteLine($"{fixture}: {result.Status}, initial={result.InitialScreen ?? "unresolved"}, supported={result.SupportedButtons}, unsupported={result.UnsupportedButtons}");
+            Check(result.Status != "reviewed", "Real structural fixtures use generic interpretation only");
+            Check(result.MenuMap["screens"]!.AsObject().Count <= 256, "Generic graph is bounded");
+            Check(result.InitialScreen is not null && !result.LimitReached, "Real disc resolves a starting screen without exhausting interpretation limits");
+            Check(result.MenuScreens < 40, "Equivalent menu states no longer flood the client graph");
+            var fixtureActions = result.MenuMap["screens"]!.AsObject().SelectMany(s => s.Value!["buttons"]!.AsObject().Select(b => b.Value!)).ToArray();
+            foreach (var action in fixtureActions)
+                if (action["screen"] is JsonNode target) Check(result.MenuMap["screens"]!.AsObject().ContainsKey(target.GetValue<string>()), "Every emitted destination exists");
+            if (fixture == "robots")
+            {
+                Check(result.MenuMap["screens"]![result.InitialScreen!]!["buttons"]!["1"]!["title"]!.GetValue<int>() == 6, "Authored Play All maps to the four-episode title, not a prepared single-episode substitute");
+                foreach (int title in new[] { 2, 3, 4, 5 })
+                    Check(fixtureActions.Where(a => a["action"]!.GetValue<string>() == "select" && a["title"]!.GetValue<int>() == title).Select(a => a["chapter"]!.GetValue<int>()).Distinct().Order().SequenceEqual(Enumerable.Range(1, 6)), "All six chapter choices resolve for each episode");
+            }
+            else
+            {
+                Check(fixtureActions.Where(a => a["action"]!.GetValue<string>() == "select" && a["title"]!.GetValue<int>() == 1).Select(a => a["chapter"]!.GetValue<int>()).Distinct().Order().SequenceEqual(Enumerable.Range(1, 31)), "All 31 film chapter targets resolve");
+                Check(result.MenuMap["screens"]![result.InitialScreen!]!["buttons"]!["1"]!["title"]!.GetValue<int>() == 2, "Authored Play initially targets the intro; no heuristic skips it to the film");
+                Check(result.Issues.Any(i => i.StartsWith("Title 2 has post-playback")), "Intro continuation limitation is explicitly reported");
+            }
+            var renamed = JsonSerializer.SerializeToNode(disc, json)!;
+            renamed["sourceFileName"] = "unrelated-name.iso"; renamed["ifoSha256"] = "unrelated-fingerprint";
+            var independent = MenuNavigationBuilder.Build(renamed.Deserialize<DiscManifest>(json)!);
+            Check(JsonNode.DeepEquals(result.MenuMap["screens"], independent.MenuMap["screens"]), "Navigation is independent of title name and fingerprint");
+            Directory.CreateDirectory("artifacts/navigation-checks");
+            File.WriteAllText($"artifacts/navigation-checks/{fixture}.json", JsonSerializer.Serialize(result, new JsonSerializerOptions(json) { WriteIndented = true }));
+        }
         {
             var buck = JsonSerializer.Deserialize<DiscManifest>(File.ReadAllText("tests/Fixtures/buck-rogers-navigation.json"), json)!;
             var result = MenuNavigationBuilder.Build(buck);
@@ -38,24 +69,6 @@ static class NavigationChecks
             entryCommands.Clear(); entryCommands.Add("20A4009400000001");
             Check(MenuNavigationBuilder.Build(buck).InitialScreen is null, "Invalid/unknown commands cannot manufacture an initial menu");
         }
-        foreach (string fixture in new[] { "robots", "raiders" })
-        {
-            var disc = JsonSerializer.Deserialize<DiscManifest>(File.ReadAllText($"artifacts/{fixture}/disc.json"), json)!;
-            var result = MenuNavigationBuilder.Build(disc);
-            string file = fixture == "robots" ? "robots-of-death" : "raiders";
-            var expected = JsonNode.Parse(File.ReadAllText($"examples/{file}.menu-map.json"));
-            Check(result.Status == "reviewed" && result.InitialScreen == "home", "Reviewed profile applied by fingerprint");
-            Check(JsonNode.DeepEquals(result.MenuMap, expected), "Reviewed menu actions preserved exactly");
-            Check(result.SupportedButtons > 0, "Reviewed actions counted");
-            var generic = MenuNavigationBuilder.Build(disc, useReviewedProfiles: false);
-            Check(generic.Status != "reviewed", "Static analysis cannot claim reviewed interpretation");
-            Check(generic.UnsupportedButtons > 0, "Real VM-dependent commands remain explicit unsupported actions");
-            string assetId = result.MenuMap["screens"]!["home"]!["assetId"]!.GetValue<string>();
-            disc.MenuAssets.Single(a => a.Id == assetId).Image = null;
-            try { MenuNavigationBuilder.Build(disc); throw new Exception("Missing reviewed asset was accepted"); }
-            catch (InvalidDataException) { count++; }
-        }
-
         Cell CellAt(uint sector) => new(1, 10, sector, sector + 1, 1, 1, 0, 0, 0, 0);
         var home = new Pgc { Number = 1, EntryMenu = "root", Cells = [CellAt(1)] };
         var other = new Pgc { Number = 2, Cells = [CellAt(3)] };

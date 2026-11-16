@@ -3,71 +3,28 @@ using System.Text.Json.Nodes;
 namespace Starfin.Dvd;
 
 public sealed record NavigationResult(string Profile, string Status, string? InitialScreen, JsonObject MenuMap,
-    int SupportedButtons, int UnsupportedButtons, IReadOnlyList<string> Issues);
+    int SupportedButtons, int UnsupportedButtons, IReadOnlyList<string> Issues)
+{
+    public int MenuScreens => MenuMap["screens"]!.AsObject().Count;
+    public int UniqueMenuAssets => MenuMap["screens"]!.AsObject().Select(s => s.Value!["assetId"]!.GetValue<string>()).Distinct().Count();
+    public bool LimitReached => Issues.Any(i => i.Contains("exceeds 256 screens", StringComparison.Ordinal) || i.Contains("exceeds 512 steps", StringComparison.Ordinal));
+}
 
-/// <summary>Reviewed fingerprints plus deliberately bounded static resolution, not a DVD VM.</summary>
+/// <summary>Generic bounded navigation interpretation; no title-specific overrides.</summary>
 public static class MenuNavigationBuilder
 {
-    public const string Profile = "starfin-menu-actions/2";
+    public const string Profile = "starfin-menu-actions/4";
     private sealed record Context(int Vts, string Language, Pgc Pgc)
     {
         public string Key => $"vts{Vts:D2}-{Language}-pgc{Pgc.Number}";
     }
 
-    public static NavigationResult Build(DiscManifest disc, CancellationToken token = default, bool useReviewedProfiles = true)
+    public static NavigationResult Build(DiscManifest disc, CancellationToken token = default)
     {
-        if (useReviewedProfiles)
-        {
-            var assembly = typeof(MenuNavigationBuilder).Assembly;
-            foreach (string name in assembly.GetManifestResourceNames().Where(n => n.EndsWith(".menu-map.json", StringComparison.Ordinal)))
-            {
-                token.ThrowIfCancellationRequested();
-                using var stream = assembly.GetManifestResourceStream(name)!;
-                var map = JsonNode.Parse(stream)!.AsObject();
-                if (map["ifoSha256"]!.GetValue<string>() != disc.IfoSha256) continue;
-                ValidateReviewed(disc, map);
-                return Result(map, "home", true, []);
-            }
-        }
         var basic = BuildStatic(disc, token);
         if (basic.InitialScreen is not null) return basic;
-        return new MenuCommandExplorer(disc, token).Build() ?? basic;
-    }
-
-    private static void ValidateReviewed(DiscManifest disc, JsonObject map)
-    {
-        var screens = map["screens"]!.AsObject();
-        var aliases = map["aliases"]!.AsObject();
-        bool Target(string key) => screens.ContainsKey(key) || aliases.ContainsKey(key);
-        foreach (var alias in aliases)
-            foreach (var target in alias.Value!.AsArray())
-                if (!screens.ContainsKey(target!.GetValue<string>())) throw new InvalidDataException("Reviewed alias has no target screen.");
-        foreach (var pair in screens)
-        {
-            var screen = pair.Value!;
-            var asset = disc.MenuAssets.SingleOrDefault(x => x.Id == screen["assetId"]!.GetValue<string>());
-            if (asset?.Image is null) throw new InvalidDataException($"Reviewed screen {pair.Key} is missing its extracted image.");
-            int group = screen["buttonGroup"]?.GetValue<int>() ?? 1;
-            var buttons = asset.Navigation.FirstOrDefault()?.Buttons.Where(x => x.Group == group).Select(x => x.Number).ToHashSet() ?? [];
-            if (!buttons.SetEquals(screen["buttons"]!.AsObject().Select(x => int.Parse(x.Key))))
-                throw new InvalidDataException($"Reviewed screen {pair.Key} no longer matches the extracted buttons.");
-            foreach (var entry in screen["buttons"]!.AsObject())
-            {
-                var action = entry.Value!;
-                string kind = action["action"]!.GetValue<string>();
-                if (action["screen"] is JsonNode target && !Target(target.GetValue<string>()))
-                    throw new InvalidDataException("Reviewed action has no target screen.");
-                if (kind == "select")
-                {
-                    var title = disc.Titles.SingleOrDefault(t => t.Number == action["title"]!.GetValue<int>());
-                    if (title is null || !title.Chapters.Any(c => c.Number == action["chapter"]!.GetValue<int>()))
-                        throw new InvalidDataException("Reviewed action has no matching DVD title/chapter.");
-                }
-                if (kind == "audio" && !disc.TitleSets.Any(t => t.Number == asset.TitleSet && t.Audio.Any(a => a.Number == action["track"]!.GetValue<int>())))
-                    throw new InvalidDataException("Reviewed audio action has no matching DVD track.");
-            }
-        }
-        if (!screens.ContainsKey("home")) throw new InvalidDataException("Reviewed home screen is missing.");
+        var explorer = new MenuCommandExplorer(disc, token);
+        return explorer.Build() ?? basic with { Issues = basic.Issues.Append("Menu entry: " + explorer.EntryFailure).ToArray() };
     }
 
     private static NavigationResult BuildStatic(DiscManifest disc, CancellationToken token)
@@ -196,10 +153,10 @@ public static class MenuNavigationBuilder
         if (initial is null) issues.Add("No unambiguous, statically resolvable root menu; initialScreen is null.");
         issues.Add("Labels are generic button numbers. DVD registers, timed transitions, resume, subtitles and multi-angle behavior are not emulated.");
         return Result(new() { ["ifoSha256"] = disc.IfoSha256, ["provenance"] = "Bounded static DVD-command analysis; no DVD VM execution.",
-            ["aliases"] = new JsonObject(), ["screens"] = screens }, initial, false, issues);
+            ["aliases"] = new JsonObject(), ["screens"] = screens }, initial, issues);
     }
 
-    internal static NavigationResult Result(JsonObject map, string? initial, bool reviewed, List<string> issues)
+    internal static NavigationResult Result(JsonObject map, string? initial, List<string> issues)
     {
         int supported = 0, unsupported = 0;
         foreach (var screen in map["screens"]!.AsObject())
@@ -213,7 +170,7 @@ public static class MenuNavigationBuilder
             }
             else supported++;
         }
-        string status = reviewed ? "reviewed" : supported == 0 ? "unsupported" : unsupported > 0 || initial is null ? "partial" : "resolved-static";
+        string status = supported == 0 ? "unsupported" : unsupported > 0 || initial is null ? "partial" : "resolved-static";
         return new(Profile, status, initial, map, supported, unsupported, issues);
     }
 }

@@ -1,3 +1,5 @@
+> Historical milestone notes. For current behavior and removed demo paths, see [0.1.18 migration](demo-removal.md). Prepared-map results below are not evidence of generic navigation support.
+
 # ISO inspection proof of concept
 
 Inspected on November 14, 2026 using `X:\090 - The Robots of Death (special edition).iso` (7,798,450,176 bytes). The ISO was opened read-only, without mounting or modifying it.
