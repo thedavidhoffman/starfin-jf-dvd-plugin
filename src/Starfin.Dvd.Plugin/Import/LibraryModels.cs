@@ -42,6 +42,7 @@ public sealed class DiscRecord
     public string? PosterPath { get; set; }
     public Guid? MetadataId { get; set; }
     public int? DiscNumber { get; set; }
+    public int? SideNumber { get; set; }
 }
 
 public sealed record ScanStatus(Guid? JobId, Guid? LibraryId, string State, string Stage,

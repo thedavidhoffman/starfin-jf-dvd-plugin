@@ -52,6 +52,6 @@ public sealed class ServiceRegistrator : IPluginServiceRegistrator
             };
         });
         serviceCollection.AddSingleton<DvdPlaybackSource>();
-        serviceCollection.AddSingleton<DvdPlaybackManager>();
+        serviceCollection.AddSingleton<DvdSessionManager>();
     }
 }

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Starfin.Dvd.Plugin.Import;
@@ -24,23 +25,32 @@ public sealed class MetadataService(LibraryStore libraries, MetadataStore metada
                 { await SavePosterAsync(value, token).ConfigureAwait(false); metadata.Save(value); }
                 return;
             }
-            if (value.AttemptedUtc is not null && value.Status != "error") return;
-            log.Write("INFO", "Matching metadata: " + value.QueryName, libraryId, discId);
+            if (value.AttemptedUtc is not null && value.Status != "error" && value.MatchingVersion >= MetadataMatcher.Version) return;
+            log.Write("INFO", $"Matching metadata v{MetadataMatcher.Version}: query={JsonSerializer.Serialize(value.QueryName)} year={value.QueryYear?.ToString() ?? "unknown"}", libraryId, discId);
             var results = await LookupAsync(value.QueryName, value.QueryYear, token).ConfigureAwait(false);
-            var exact = results.Results.Where(r => value.QueryYear is not null && r.Year == value.QueryYear
-                && MetadataStore.Normalize(r.Name) == MetadataStore.Normalize(value.QueryName)).ToArray();
+            var assessments = results.Results.Select(r => MetadataMatcher.Assess(value.QueryName, value.QueryYear, r)).ToArray();
+            foreach (var assessment in assessments)
+                log.Write("INFO", "Metadata candidate: " + JsonSerializer.Serialize(new {
+                    assessment.Candidate.Name, assessment.Candidate.Year, assessment.Candidate.Type,
+                    assessment.Candidate.ProviderName, assessment.Eligible, assessment.Plausible, assessment.Reason }), libraryId, discId);
+            var plausible = assessments.Where(a => a.Plausible).ToArray();
             value.AttemptedUtc = DateTimeOffset.UtcNow;
+            value.MatchingVersion = MetadataMatcher.Version;
             // Never choose a movie merely because the series provider was unavailable (or vice versa).
-            if (exact.Length == 1 && results.Errors.Count == 0)
-                await ApplyCandidateAsync(value, exact[0], "automatic", token).ConfigureAwait(false);
+            if (plausible.Length == 1 && plausible[0].Eligible && results.Errors.Count == 0)
+                await ApplyCandidateAsync(value, plausible[0].Candidate, "automatic", token).ConfigureAwait(false);
             else
             {
                 value.Status = results.Errors.Count > 0 ? "error" : "unmatched";
                 value.Message = results.Errors.Count > 0 ? string.Join(" ", results.Errors)
-                    : "No unique exact name-and-year match. Use Identify to select metadata.";
+                    : results.Results.Count == 0 ? "Providers returned no candidates. Use Identify to search again."
+                    : plausible.Length > 1 ? $"Ambiguous metadata: {plausible.Length} plausible candidates across movies/series. Use Identify."
+                    : plausible.Length == 1 ? plausible[0].Reason + " Use Identify."
+                    : "No strong title match with a compatible year. Use Identify.";
                 metadata.Save(value);
             }
-            log.Write("INFO", "Metadata " + value.Status + ": " + value.Name, libraryId, discId);
+            log.Write("INFO", "Metadata " + value.Status + ": " + JsonSerializer.Serialize(new {
+                value.Name, candidates = assessments.Length, plausible = plausible.Length, value.Message }), libraryId, discId);
         }
         finally { _gate.Release(); }
     }
@@ -52,13 +62,29 @@ public sealed class MetadataService(LibraryStore libraries, MetadataStore metada
         var disc = library.Discs.FirstOrDefault(d => d.Id == discId) ?? throw new ArgumentException("Unknown disc.");
         var identity = MetadataStore.Identity(libraryId, disc);
         Guid id = disc.MetadataId ?? identity.Id;
+        // Newly recognized folder layouts can replace old per-file identities.
+        // Keep existing identifications intact; only regroup unresolved records.
+        if (id != identity.Id && metadata.Read(id)?.Status != "matched")
+        {
+            id = identity.Id;
+            log.Write("INFO", "Regrouping unresolved metadata under title: " + identity.Name, libraryId, discId);
+        }
         var value = metadata.Read(id) ?? new DvdMetadata { Id = id, Name = identity.Name,
             Year = identity.Year, QueryName = identity.Name, QueryYear = identity.Year };
         if (metadata.Read(id) is null) metadata.Save(value);
+        // A corrected filename/year should retry without changing shared metadata
+        // identity or overwriting an existing manual/automatic identification.
+        if (value.Status != "matched" && (value.QueryName != identity.Name || value.QueryYear != identity.Year))
+        {
+            value.QueryName = identity.Name; value.QueryYear = identity.Year;
+            value.Name = identity.Name; value.Year = identity.Year;
+            value.AttemptedUtc = null;
+            metadata.Save(value);
+        }
         libraries.Update(c =>
         {
             var current = c.Libraries.Single(l => l.Id == libraryId).Discs.Single(d => d.Id == discId);
-            current.MetadataId = id; current.DiscNumber = identity.DiscNumber;
+            current.MetadataId = id; current.DiscNumber = identity.DiscNumber; current.SideNumber = identity.SideNumber;
         });
         return value;
     }

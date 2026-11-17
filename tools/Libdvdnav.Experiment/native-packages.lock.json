@@ -1,0 +1,26 @@
+[
+    {
+        "file":  "mingw-w64-ucrt-x86_64-libdvdcss-1.6.0-1-any.pkg.tar.zst",
+        "url":  "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libdvdcss-1.6.0-1-any.pkg.tar.zst",
+        "sha256":  "7f1ef10e14db4aa96976689540a6742857f3ca62192d4e7e7748d1ee4629df41",
+        "license":  "spdx:GPL-2.0-or-later"
+    },
+    {
+        "file":  "mingw-w64-ucrt-x86_64-libdvdnav-7.0.0-2-any.pkg.tar.zst",
+        "url":  "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libdvdnav-7.0.0-2-any.pkg.tar.zst",
+        "sha256":  "73fe3183674ca63187c9f0b2d40c9f181213e88cb48ddaf8dc4e2a1e9cf13e3f",
+        "license":  "spdx:GPL-2.0-or-later"
+    },
+    {
+        "file":  "mingw-w64-ucrt-x86_64-libdvdread-7.1.1-1-any.pkg.tar.zst",
+        "url":  "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libdvdread-7.1.1-1-any.pkg.tar.zst",
+        "sha256":  "416b316f562fcaea29744a559e446ea9bc490f90085bbc925bc9a9e2767cdd41",
+        "license":  "spdx:GPL-2.0-or-later"
+    },
+    {
+        "file":  "mingw-w64-ucrt-x86_64-libwinpthread-14.0.0.r98.g19f5121a2-1-any.pkg.tar.zst",
+        "url":  "https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-libwinpthread-14.0.0.r98.g19f5121a2-1-any.pkg.tar.zst",
+        "sha256":  "13adabf058d83b01bf504773081cdc9813aa85a9401dad62188cd513d4c56a8a",
+        "license":  "spdx:MIT AND BSD-3-Clause-Clear"
+    }
+]

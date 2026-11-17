@@ -12,7 +12,7 @@ namespace Starfin.Dvd.Plugin.Import;
 [ApiController]
 [Authorize]
 [Route("Starfin/Dvd")]
-public sealed class LibraryController(ScannedDiscProvider provider, DvdPlaybackSource playback, MetadataStore metadata) : ControllerBase
+public sealed class LibraryController(ScannedDiscProvider provider, DvdPlaybackSource playback, MetadataStore metadata, DvdSessionManager? sessions = null) : ControllerBase
 {
     [HttpGet("Libraries")]
     public IActionResult Libraries() => new JsonResult(new
@@ -22,7 +22,7 @@ public sealed class LibraryController(ScannedDiscProvider provider, DvdPlaybackS
         {
             id = l.Id, name = l.Name,
             libraryPath = $"Starfin/Dvd/Libraries/{l.Id:D}",
-            titleCount = l.Discs.Count(d => d.ManifestPath is not null)
+            titleCount = l.Discs.Count(ScannedDiscProvider.IsVisible)
         }).ToArray()
     }, LibraryStore.Json);
 
@@ -34,13 +34,13 @@ public sealed class LibraryController(ScannedDiscProvider provider, DvdPlaybackS
         return new JsonResult(new
         {
             schemaVersion = "starfin-dvd-library/1", id = library.Id, name = library.Name,
-            titles = library.Discs.Where(d => d.ManifestPath is not null).Select(d => new { Disc = d, Metadata = metadata.View(d.MetadataId) }).Select(entry => new
+            titles = library.Discs.Where(ScannedDiscProvider.IsVisible).Select(d => new { Disc = d, Metadata = metadata.View(d.MetadataId) }).Select(entry => new
             {
                 id = entry.Disc.Id, name = entry.Disc.Name, year = entry.Metadata?.Year ?? entry.Disc.Year, posterPath = entry.Metadata?.PosterPath,
-                metadataId = entry.Disc.MetadataId, metadata = entry.Metadata, discNumber = entry.Disc.DiscNumber,
+                metadataId = entry.Disc.MetadataId, metadata = entry.Metadata, discNumber = entry.Disc.DiscNumber, sideNumber = entry.Disc.SideNumber,
                 manifestPath = $"Starfin/Dvd/Discs/{entry.Disc.Id:D}/Manifest",
                 navigationStatus = provider.Find(entry.Disc.Id.ToString("D"))?.Manifest.GetProperty("navigationStatus").GetString() ?? "unavailable", state = entry.Disc.State,
-                playbackAvailable = playback.IsAvailable(entry.Disc.Id.ToString("D"))
+                playbackAvailable = sessions?.Available == true && playback.IsAvailable(entry.Disc.Id.ToString("D"))
             }).ToArray()
         }, LibraryStore.Json);
     }
@@ -55,11 +55,12 @@ public sealed class LibraryController(ScannedDiscProvider provider, DvdPlaybackS
         manifest["metadataId"] = record.MetadataId?.ToString("D");
         manifest["metadata"] = System.Text.Json.JsonSerializer.SerializeToNode(metadata.View(record.MetadataId), LibraryStore.Json);
         manifest["discNumber"] = record.DiscNumber;
-        manifest["playbackAvailable"] = playback.IsAvailable(disc.DiscId);
-        manifest["playback"] = new JsonObject
+        manifest["sideNumber"] = record.SideNumber;
+        manifest["playbackAvailable"] = sessions?.Available == true && playback.IsAvailable(disc.DiscId);
+        manifest["session"] = new JsonObject
         {
-            ["schemaVersion"] = "starfin-dvd-playback/0.1", ["startPath"] = $"{disc.Route}/Playback",
-            ["supportsChapterStart"] = true, ["supportsAudioSelection"] = true,
+            ["schemaVersion"] = "starfin-dvd-session/1", ["startPath"] = $"{disc.Route}/Sessions",
+            ["supportsChapterStart"] = false, ["supportsAudioSelection"] = true,
             ["supportsSeeking"] = false, ["supportsSubtitles"] = false,
             ["supportsInfoText"] = false, ["requiresHeartbeat"] = true
         };
@@ -71,7 +72,7 @@ public sealed class LibraryController(ScannedDiscProvider provider, DvdPlaybackS
     public async Task<IActionResult> Poster(Guid metadataId, [FromQuery, Range(1, 2048)] int? width,
         [FromServices] IServiceProvider services)
     {
-        if (!provider.Catalog().Libraries.Any(l => l.Enabled && l.Discs.Any(d => d.MetadataId == metadataId))) return NotFound();
+        if (!provider.Catalog().Libraries.Any(l => l.Enabled && l.Discs.Any(d => ScannedDiscProvider.IsVisible(d) && d.MetadataId == metadataId))) return NotFound();
         var value = metadata.Read(metadataId);
         var path = value is null ? null : metadata.PosterFile(value);
         if (path is null) return NotFound();
@@ -104,7 +105,9 @@ public sealed class LibraryController(ScannedDiscProvider provider, DvdPlaybackS
     public IActionResult Asset(Guid discId, string generation, string fileName)
     {
         var disc = provider.Find(discId.ToString("D"));
-        if (disc is null || disc.Generation != generation) return NotFound();
+        if (disc is null) return NotFound();
+        if (disc.Generation != generation) disc = DvdGenerationPins.Find(discId.ToString("D"), generation);
+        if (disc is null) return NotFound();
         var stream = disc.OpenAsset(fileName);
         if (stream is null) return NotFound();
         Response.Headers.CacheControl = "private, max-age=3600";

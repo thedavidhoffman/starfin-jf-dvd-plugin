@@ -11,9 +11,24 @@ try {
     }
     dotnet build src/Starfin.Dvd.Plugin -c Release
     if ($LASTEXITCODE -ne 0) { throw 'Plugin build failed.' }
+    & (Join-Path $PSScriptRoot 'Prepare-DvdNavigation.ps1')
+    dotnet build src/Starfin.Dvd.NativeHost -c Release --configfile tools/Libdvdnav.Experiment/NuGet.Config
+    if ($LASTEXITCODE -ne 0) { throw 'Native helper build failed.' }
     # Fresh staging prevents old binaries or other platforms leaking into this package.
     $packageRoot = Join-Path $projectRoot ("artifacts/plugin-package-$Runtime-" + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force $packageRoot | Out-Null
+    $nativeRoot = Join-Path $packageRoot 'dvdnav'
+    New-Item -ItemType Directory -Force $nativeRoot | Out-Null
+    Copy-Item tools/dvdnav/win-x64/* -Destination $nativeRoot -Recurse
+    foreach ($name in @('Starfin.Dvd.NativeHost.exe','Starfin.Dvd.NativeHost.dll','Starfin.Dvd.NativeHost.deps.json','Starfin.Dvd.NativeHost.runtimeconfig.json')) {
+        Copy-Item (Join-Path 'src/Starfin.Dvd.NativeHost/bin/Release/net10.0' $name) $nativeRoot
+    }
+    # Include corresponding helper sources with their original relative project layout.
+    $managed = Join-Path $nativeRoot 'sources/managed/src'
+    New-Item -ItemType Directory -Force (Join-Path $managed 'Starfin.Dvd.NativeHost'), (Join-Path $managed 'Starfin.Dvd.Inspect') | Out-Null
+    Get-ChildItem src/Starfin.Dvd.NativeHost -File | Copy-Item -Destination (Join-Path $managed 'Starfin.Dvd.NativeHost')
+    Copy-Item src/Starfin.Dvd.Inspect/NavReader.cs, src/Starfin.Dvd.Inspect/Models.cs (Join-Path $managed 'Starfin.Dvd.Inspect')
+    Copy-Item src/Starfin.Dvd.Plugin/LICENSE (Join-Path $nativeRoot 'sources/managed')
     Copy-Item -LiteralPath 'src/Starfin.Dvd.Plugin/bin/Release/net10.0/Starfin.Dvd.Plugin.dll' -Destination $packageRoot
     $scannerAssemblies = @('Starfin.Dvd.Core.dll', 'DiscUtils.Core.dll', 'DiscUtils.Iso9660.dll', 'DiscUtils.Streams.dll', 'DiscUtils.Udf.dll', 'LTRData.Extensions.dll')
     foreach ($assembly in $scannerAssemblies) {
@@ -27,18 +42,24 @@ try {
     $upstreamDirectory = [IO.Path]::GetFileNameWithoutExtension($provenance.archive)
     Copy-Item -LiteralPath (Join-Path $bundledRoot "upstream/$upstreamDirectory/LICENSE.txt") -Destination $ffmpegRoot
     $manifest = [ordered]@{
-        category = 'General'; changelog = 'Support proportional poster resizing with an optional width parameter using Jellyfin image processing and caching. Original posters and existing full-size requests remain unchanged.'
+        category = 'General'; changelog = 'Show the FFmpeg release version with its full build identifier in a tooltip, and use a consistent top-right close icon in the Identify dialog.'
         description = 'Play DVD ISO images through the Starfin Roku client for Jellyfin, with interactive original DVD menus, chapter navigation, audio selection, and access to bonus features. Starfin DVD handles DVD processing and streaming on your Jellyfin server.'
         guid = 'ac620b96-557e-44ee-874f-59d66172a67b'
         name = 'Starfin DVD'; overview = 'DVD ISO support for compatible Starfin clients'
-        owner = 'Starfin'; targetAbi = '12.0.0.0'; version = '0.1.21.0'
+        owner = 'Starfin'; targetAbi = '12.0.0.0'; version = '0.1.34.0'
         imagePath = 'plugin-image.png'
+        # Jellyfin recursively loads every DLL unless this list is supplied.
+        # Native libraries and the isolated helper must only load in its process.
+        assemblies = @('Starfin.Dvd.Plugin.dll') + $scannerAssemblies
+    }
+    foreach ($assembly in $manifest.assemblies) {
+        $null = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $packageRoot $assembly))
     }
     # Windows PowerShell's Set-Content -Encoding UTF8 adds a BOM, which Jellyfin rejects.
     [IO.File]::WriteAllText((Join-Path $packageRoot 'meta.json'), ($manifest | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
-    $zip = Join-Path $projectRoot "artifacts/Starfin.Dvd.Plugin-0.1.21-$Runtime.zip"
+    $zip = Join-Path $projectRoot "artifacts/Starfin.Dvd.Plugin-0.1.34-$Runtime.zip"
     # Keep NOTICE.md and WINDOWS-PACKAGE.md in the project, not in distributed ZIPs.
-    $files = (@('Starfin.Dvd.Plugin.dll', 'ffmpeg', 'LICENSE', 'meta.json', 'plugin-image.png') + $scannerAssemblies) | ForEach-Object { Join-Path $packageRoot $_ }
+    $files = (@('Starfin.Dvd.Plugin.dll', 'ffmpeg', 'dvdnav', 'LICENSE', 'meta.json', 'plugin-image.png') + $scannerAssemblies) | ForEach-Object { Join-Path $packageRoot $_ }
     Compress-Archive -LiteralPath $files -DestinationPath $zip -Force
     Get-Item $zip | Select-Object FullName, Length
     Get-FileHash $zip -Algorithm SHA256

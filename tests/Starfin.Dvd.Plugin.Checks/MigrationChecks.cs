@@ -35,15 +35,15 @@ static class MigrationChecks
             {
                 using var response = JsonDocument.Parse(await client.GetStringAsync($"/jellyfin/Starfin/Dvd/Discs/{discId}/Manifest"));
                 var m = response.RootElement;
-                Check(m.GetProperty("navigationStatus").GetString() == "rescan-required", "Old mappings require rescan");
-                Check(m.GetProperty("initialScreen").ValueKind == JsonValueKind.Null && m.GetProperty("defaultSelection").ValueKind == JsonValueKind.Null, "Old entry/default selection suppressed");
-                Check(!m.GetProperty("menuMap").GetProperty("screens").EnumerateObject().Any() && m.GetProperty("playableTitles").GetArrayLength() == 0, "Old actions cannot be served");
+                Check(m.GetProperty("navigationStatus").GetString() == "session-required", "Native sessions replace static mappings");
+                Check(!m.TryGetProperty("initialScreen", out _) && !m.TryGetProperty("defaultSelection", out _), "Old entry/default selection suppressed");
+                Check(!m.TryGetProperty("menuMap", out _) && !m.TryGetProperty("playableTitles", out _), "Old actions cannot be served");
                 Check(!m.GetProperty("playbackAvailable").GetBoolean(), "Old mapped playback unavailable");
                 Check(!m.GetProperty("disc").TryGetProperty("reviewedInterpretation", out _), "Old annotations removed from client contract");
                 using var listing = JsonDocument.Parse(await client.GetStringAsync($"/jellyfin/Starfin/Dvd/Libraries/{libraryId}"));
-                Check(listing.RootElement.GetProperty("titles")[0].GetProperty("navigationStatus").GetString() == "rescan-required", "Catalog exposes rescan requirement");
-                using var start = await client.PostAsJsonAsync($"/jellyfin/Starfin/Dvd/Discs/{discId}/Playback", new StartDvdPlaybackRequest { RequestId = Guid.NewGuid(), TitleNumber = 1 });
-                Check(start.StatusCode == HttpStatusCode.Conflict, "Cached prepared selection requires rescan before playback");
+                Check(listing.RootElement.GetProperty("titles")[0].GetProperty("navigationStatus").GetString() == "session-required", "Catalog exposes native session requirement");
+                using var start = await client.PostAsJsonAsync($"/jellyfin/Starfin/Dvd/Discs/{discId}/Playback", new { requestId = Guid.NewGuid(), titleNumber = 1 });
+                Check(start.StatusCode == HttpStatusCode.NotFound, "Cached prepared selection requires rescan before playback");
             }
             await Verify();
             store.Update(c => c.Libraries.Single(l => l.Id == libraryId).Discs[0].NavigationStatus = "partial");
@@ -53,7 +53,7 @@ static class MigrationChecks
             original["initialScreen"] = null;
             File.WriteAllText(absolute, original.ToJsonString());
             using var refreshed = JsonDocument.Parse(await client.GetStringAsync($"/jellyfin/Starfin/Dvd/Discs/{discId}/Manifest"));
-            Check(refreshed.RootElement.GetProperty("navigationStatus").GetString() == "partial", "Published generic result becomes visible without restart");
+            Check(refreshed.RootElement.GetProperty("navigationStatus").GetString() == "session-required", "Static status does not control native navigation");
             Check((await client.GetAsync("/jellyfin/Starfin/Dvd/Demos")).StatusCode == HttpStatusCode.NotFound, "Demo catalog removed");
             Check(!typeof(Plugin).Assembly.GetManifestResourceNames().Any(n => n.Contains("Demo")), "Plugin contains no embedded demo resources");
             Check(!typeof(Starfin.Dvd.MenuNavigationBuilder).Assembly.GetManifestResourceNames().Any(n => n.EndsWith("menu-map.json")), "Core contains no prepared maps");

@@ -126,7 +126,9 @@ string posterUrl = "/jellyfin/" + view.PosterPath;
 using (var resized = await client.GetAsync(posterUrl + "&width=252"))
 {
     Check(resized.IsSuccessStatusCode && resized.Content.Headers.ContentType!.MediaType == "image/jpeg", "Resized poster is an image response, not a redirect");
-    Check((await resized.Content.ReadAsByteArrayAsync()).SequenceEqual(await File.ReadAllBytesAsync(resizedFile)), "Response serves Jellyfin processor output");
+    var returnedImage = await resized.Content.ReadAsByteArrayAsync();
+    var expectedImage = await File.ReadAllBytesAsync(resizedFile);
+    Check(returnedImage.SequenceEqual(expectedImage), "Response serves Jellyfin processor output");
     Check(processor.Last!.Width == 252 && processor.Last.Height == 378, "Portrait ratio preserved");
     Check(processor.Last.Image.Path == metadata.PosterFile(metadata.Read(movieId)!) && processor.Last.Image.DateModified != default, "Cache receives original identity and modification date");
     Check(processor.Last.Quality == 90 && processor.Last.SupportedOutputFormats.Single() == ImageFormat.Jpg, "JPEG format and quality supplied");

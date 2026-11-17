@@ -6,6 +6,7 @@ tools/ffmpeg/win-x64/
 tools/ffmpeg/linux-x64/
 tools/ffmpeg/linux-arm64/
 tools/ffmpeg/osx-arm64/
+tools/dvdnav/win-x64/
 
 # Logs
 *.log

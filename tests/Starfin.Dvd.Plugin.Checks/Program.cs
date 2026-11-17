@@ -36,8 +36,16 @@ app.UseAuthorization();
 app.MapControllers();
 await app.StartAsync();
 using var client = app.GetTestClient();
-await MigrationChecks.Run(client, app.Services);
-await LibraryChecks.Run(client, app.Services, catalogData is not null, args.Contains("--library-live"));
+try
+{
+    await MigrationChecks.Run(client, app.Services);
+    await LibraryChecks.Run(client, app.Services, catalogData is not null, args.Contains("--library-live"), args.Contains("--startup-only"));
+}
+finally
+{
+    using var shutdown = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+    await app.StopAsync(shutdown.Token);
+}
 
 sealed class TestAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
     : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)

@@ -105,6 +105,7 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
             }
             cancellationToken.ThrowIfCancellationRequested();
             var found = files.Select(f => Path.GetRelativePath(library.Path, f)).ToHashSet(ImportPaths.PathComparer);
+            var newlyMissing = new List<DiscRecord>();
             store.Update(c =>
             {
                 var saved = c.Libraries.Single(x => x.Id == library.Id);
@@ -112,8 +113,14 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
                 // A failed enumeration is not evidence that anything was removed.
                 if (complete)
                     foreach (var disc in saved.Discs.Where(x => !found.Contains(x.RelativePath)))
-                    { disc.State = "missing"; disc.Error = "ISO not found in this scan; generated assets retained."; }
+                    {
+                        if (disc.State != "missing") newlyMissing.Add(disc);
+                        disc.State = "missing"; disc.Error = "ISO not found in this scan; generated assets retained.";
+                    }
             });
+            foreach (var disc in newlyMissing)
+                log.Write("INFO", "ISO missing; removed from client library; generated assets retained: " + disc.RelativePath,
+                    library.Id, disc.Id, disc.Name);
             Set(s => s with { State = s.Failed > 0 || !complete ? "completed-with-errors" : "completed",
                 Stage = complete ? "Scan complete" : "Scan complete; some folders could not be read", FinishedUtc = DateTimeOffset.UtcNow });
             var result = Status;
@@ -180,7 +187,7 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
             var discs = c.Libraries.Single(x => x.Id == library.Id).Discs;
             int index = discs.FindIndex(x => x.Id == disc.Id);
             if (index >= 0 && discs[index].MetadataId is not null)
-            { disc.MetadataId = discs[index].MetadataId; disc.DiscNumber = discs[index].DiscNumber; }
+            { disc.MetadataId = discs[index].MetadataId; disc.DiscNumber = discs[index].DiscNumber; disc.SideNumber = discs[index].SideNumber; }
             if (index < 0) discs.Add(disc); else discs[index] = disc;
         });
         try
@@ -195,6 +202,7 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
                 disc.State = "ready"; disc.Error = null; Persist();
                 Set(s => s with { Processed = s.Processed + 1, Skipped = s.Skipped + 1 });
                 log.Write("INFO", "Disc unchanged; skipping", library.Id, disc.Id, disc.Name);
+                CleanupGenerations(disc);
                 return;
             }
             disc.State = "scanning"; disc.Error = null; Persist();
@@ -231,9 +239,9 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
                 int failures = await MenuAssetProcessor.ExportAsync(inspector, manifest, staging, scratch, ffmpeg, Progress, token).ConfigureAwait(false);
                 if (failures != 0) throw new IOException($"{failures} menu assets failed conversion. Previous results retained; see log.");
             }
-            Progress("Building Starfin menu actions");
+            Progress("Preparing native DVD session assets");
             var navigation = MenuNavigationBuilder.Build(manifest, token);
-            Progress($"Menu actions: {navigation.Status}; {navigation.SupportedButtons} supported, {navigation.UnsupportedButtons} unsupported");
+            Progress($"Navigation: {navigation.Status}; actions are interpreted in the live DVD session");
             foreach (string issue in navigation.Issues) log.Write("WARN", issue, library.Id, disc.Id, disc.Name);
             token.ThrowIfCancellationRequested();
             info.Refresh();
@@ -325,7 +333,8 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
             string? retained = disc.ManifestPath is null ? null : Path.GetDirectoryName(store.ResolveDataFile(disc.ManifestPath));
             if (!Directory.Exists(root)) return;
             foreach (string directory in Directory.EnumerateDirectories(root))
-                if (!string.Equals(directory, retained, ImportPaths.PathComparison)) Clean(directory, paths.Root);
+                lock (DvdGenerationPins.Gate)
+                    if (!string.Equals(directory, retained, ImportPaths.PathComparison) && DvdGenerationPins.Find(disc.Id.ToString("D"), Path.GetFileName(directory)) == null) Clean(directory, paths.Root);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         { log.Write("WARN", "Old generation cleanup deferred: " + e.Message, disc: disc.Id, name: disc.Name); }

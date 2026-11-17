@@ -13,6 +13,105 @@
         #StarfinDvdConfigPage .starfin-identify::backdrop { background:rgba(0,0,0,.65); }
         #StarfinDvdConfigPage .starfin-match { display:flex; gap:1em; padding:1em 0; border-top:1px solid #666; }
         #StarfinDvdConfigPage .starfin-match img { width:90px; height:135px; object-fit:contain; }
+        #StarfinDvdConfigPage [hidden] { display:none !important; }
+        #StarfinDvdConfigPage .content-primary { max-width:none; }
+        #StarfinDvdConfigPage .sf-muted { opacity:.7; font-size:.9em; }
+        #StarfinDvdConfigPage .sf-workspace { display:grid; grid-template-columns:minmax(0,1fr); gap:24px; align-items:start; }
+        #StarfinDvdConfigPage .sf-toolbar { display:flex; gap:12px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
+        #StarfinDvdConfigPage .sf-toolbar h2 { margin:0 0 6px; }
+        #StarfinDvdConfigPage .sf-search { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin:22px 0; }
+        #StarfinDvdConfigPage .sf-search input[type="search"] { width:400px; max-width:100%; min-width:0; box-sizing:border-box; padding:12px; border:1px solid #ffffff30; border-radius:6px; background:#8881; color:inherit; font:inherit; }
+        #StarfinDvdConfigPage .sf-search label { display:flex; gap:8px; align-items:center; }
+        #StarfinDvdConfigPage .sf-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(155px,1fr)); gap:18px; }
+        #StarfinDvdConfigPage .sf-card { display:block; width:100%; padding:0; overflow:hidden; text-align:left; color:inherit; font:inherit; background:#8881; border:2px solid transparent; border-radius:9px; cursor:pointer; }
+        #StarfinDvdConfigPage .sf-card[aria-pressed="true"] { border-color:#00a4dc; }
+        #StarfinDvdConfigPage button:focus-visible, #StarfinDvdConfigPage summary:focus-visible { outline:2px solid #00a4dc; outline-offset:3px; }
+        #StarfinDvdConfigPage .sf-art { display:flex; align-items:center; justify-content:center; position:relative; aspect-ratio:2/3; background:linear-gradient(145deg,#35404b,#20252b); overflow:hidden; }
+        #StarfinDvdConfigPage .sf-art img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+        #StarfinDvdConfigPage .sf-placeholder { text-align:center; color:#ccd5dc; padding:16px; overflow-wrap:anywhere; }
+        #StarfinDvdConfigPage .sf-placeholder b { display:block; font-size:2em; opacity:.5; margin-bottom:12px; }
+        #StarfinDvdConfigPage .sf-card-copy { display:block; padding:12px; }
+        #StarfinDvdConfigPage .sf-card-title { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; min-height:2.6em; line-height:1.3; font-weight:600; }
+        #StarfinDvdConfigPage .sf-card-copy .sf-muted { display:block; margin-top:6px; }
+        #StarfinDvdConfigPage .sf-badge { display:inline-block; font-size:.78em; padding:4px 8px; border-radius:5px; background:#45b87920; color:#7edca1; margin-top:8px; }
+        #StarfinDvdConfigPage .sf-warning { color:#f4ca76; background:#dc9a1520; }
+        #StarfinDvdConfigPage .sf-detail-heading { display:flex; gap:16px; align-items:start; }
+        #StarfinDvdConfigPage .sf-detail-heading .sf-art { width:135px; flex-shrink:0; border-radius:5px; }
+        #StarfinDvdConfigPage .sf-detail-heading h2 { overflow-wrap:anywhere; margin:0; }
+        #StarfinDvdConfigPage .sf-detail-heading > div:last-child { min-width:0; }
+        #StarfinDvdConfigPage .sf-disc { padding:12px; border:1px solid #ffffff20; border-radius:6px; margin:8px 0; }
+        #StarfinDvdConfigPage .sf-disc summary { cursor:pointer; }
+        #StarfinDvdConfigPage .sf-disc p { overflow-wrap:anywhere; font-size:.88em; }
+        #StarfinDvdConfigPage .sf-empty { text-align:center; padding:65px 24px; }
+        #StarfinDvdConfigPage .sf-empty-symbol { font-size:3em; opacity:.4; }
+        #StarfinDvdConfigPage .sf-scan { margin:12px 0 24px; padding:12px 16px; border-radius:7px; background:#8881; }
+        #StarfinDvdConfigPage .sf-scan p { margin:6px 0; }
+        #StarfinDvdConfigPage .sf-scan progress { width:100%; accent-color:#00a4dc; }
+        #StarfinDvdConfigPage #libraryFoldersDialog { width:min(53em,calc(100vw - 64px)); padding:28px; border-radius:10px; }
+        #StarfinDvdConfigPage .sf-folder-header { display:flex; align-items:center; justify-content:space-between; gap:16px; }
+        #StarfinDvdConfigPage .sf-folder-header h2 { margin:0; }
+        #StarfinDvdConfigPage .sf-folder-description { opacity:.7; margin:16px 0 28px; }
+        #StarfinDvdConfigPage #libraryFoldersMessage:empty { display:none; }
+        #StarfinDvdConfigPage .sf-folder { display:flex; align-items:center; gap:20px; padding:18px 20px; margin:12px 0; border:1px solid #ffffff30; border-radius:8px; background:#ffffff03; }
+        #StarfinDvdConfigPage .sf-folder-copy { flex:1; min-width:0; overflow-wrap:anywhere; }
+        #StarfinDvdConfigPage .sf-folder-copy p { opacity:.7; }
+        #StarfinDvdConfigPage .sf-folder-icon { width:30px; height:30px; flex-shrink:0; opacity:.7; }
+        #StarfinDvdConfigPage .sf-folder-icon svg { display:block; width:100%; height:100%; }
+        #StarfinDvdConfigPage .sf-icon-button { display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; width:44px; height:44px; padding:10px; border:0; border-radius:6px; background:transparent; color:inherit; opacity:.65; cursor:pointer; }
+        #StarfinDvdConfigPage .sf-icon-button svg { width:24px; height:24px; }
+        #StarfinDvdConfigPage .sf-icon-button:hover, #StarfinDvdConfigPage .sf-icon-button:focus-visible { opacity:1; background:#ffffff12; }
+        #StarfinDvdConfigPage .sf-icon-button:disabled { opacity:.3; cursor:default; }
+        #StarfinDvdConfigPage #libraryAdd { display:inline-flex; align-items:center; min-height:44px; margin:12px 0 0; padding:8px 0; border:0; background:transparent; color:#00a4dc; font:inherit; cursor:pointer; }
+        #StarfinDvdConfigPage #libraryAdd:disabled { opacity:.4; cursor:default; }
+        #StarfinDvdConfigPage .sf-folder-footer { display:flex; justify-content:flex-end; gap:12px; margin-top:28px; padding-top:22px; border-top:1px solid #ffffff30; }
+        #StarfinDvdConfigPage .sf-folder-footer button { margin:0; min-height:44px; padding:10px 20px; border-radius:6px; }
+        #StarfinDvdConfigPage #libraryFoldersClose { background:transparent; border:1px solid #ffffff60; }
+        @media(max-width:500px) {
+            #StarfinDvdConfigPage #libraryFoldersDialog { width:calc(100vw - 48px); padding:16px; box-sizing:border-box; }
+            #StarfinDvdConfigPage .sf-folder { gap:12px; padding:12px; }
+            #StarfinDvdConfigPage .sf-folder-footer { flex-wrap:wrap; }
+        }
+        @media(max-width:1200px) {
+            #StarfinDvdConfigPage .sf-workspace { grid-template-columns:minmax(0,1fr); }
+        }
+        @media(max-width:700px) {
+            #StarfinDvdConfigPage .sf-workspace { grid-template-columns:minmax(0,1fr); }
+            #StarfinDvdConfigPage .sf-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+        }
+        #StarfinDvdConfigPage .sf-about-fields { display:grid; grid-template-columns:240px minmax(0,1fr); gap:18px 32px; margin:28px 0; }
+        #StarfinDvdConfigPage .sf-about-fields dt { opacity:.7; }
+        #StarfinDvdConfigPage .sf-about-fields dd { margin:0; min-width:0; overflow-wrap:anywhere; user-select:text; }
+        #StarfinDvdConfigPage #starfinAboutPanel a, #StarfinDvdConfigPage .sf-about-licenses summary { color:#00a4dc; }
+        #StarfinDvdConfigPage .sf-about-software { border-top:1px solid #ffffff30; padding-top:20px; margin-top:36px; }
+        #StarfinDvdConfigPage #starfinComponents { width:760px; max-width:100%; }
+        #StarfinDvdConfigPage .sf-about-component { display:grid; grid-template-columns:140px minmax(0,300px) minmax(0,1fr); gap:12px 24px; padding:14px 0; border-bottom:1px solid #ffffff20; }
+        #StarfinDvdConfigPage .sf-about-component > * { min-width:0; overflow-wrap:anywhere; }
+        #StarfinDvdConfigPage .sf-about-component span:last-child { opacity:.7; }
+        #StarfinDvdConfigPage .sf-about-licenses { margin:24px 0; }
+        #StarfinDvdConfigPage .sf-about-licenses summary { cursor:pointer; }
+        @media(max-width:700px) {
+            #StarfinDvdConfigPage .sf-about-fields { grid-template-columns:minmax(0,1fr); gap:8px; }
+            #StarfinDvdConfigPage .sf-about-fields dd { margin-bottom:16px; }
+            #StarfinDvdConfigPage .sf-about-component { grid-template-columns:minmax(0,1fr); gap:8px; }
+        }
+        #StarfinDvdConfigPage .sf-library-controls { display:flex; align-items:center; flex-wrap:wrap; gap:12px; min-width:0; max-width:100%; }
+        #StarfinDvdConfigPage #librarySelect { width:400px; max-width:100%; min-width:0; box-sizing:border-box; min-height:44px; padding:10px 36px 10px 12px; border:1px solid #ffffff50; border-radius:6px; background:#202020; color:#eee; font:inherit; text-overflow:ellipsis; }
+        #StarfinDvdConfigPage #librarySelect:focus-visible { outline:2px solid #00a4dc; outline-offset:3px; }
+        #StarfinDvdConfigPage #libraryCounts { display:block; margin-top:10px; }
+        #StarfinDvdConfigPage .sf-gallery { min-width:0; }
+        #StarfinDvdConfigPage #libraryManage { background:transparent; border:1px solid #ffffff50; border-radius:6px; }
+        #StarfinDvdConfigPage #titleDialog { width:620px; max-width:calc(100vw - 32px); max-height:calc(100dvh - 32px); padding:0; box-sizing:border-box; overflow:hidden; border-radius:10px; }
+        #StarfinDvdConfigPage #titleDialog[open] { display:flex; flex-direction:column; }
+        #StarfinDvdConfigPage .sf-title-header { display:flex; justify-content:flex-end; padding:8px 12px 0; flex-shrink:0; }
+        #StarfinDvdConfigPage #libraryInspector { padding:8px 28px 28px; overflow-y:auto; overscroll-behavior:contain; min-height:0; }
+        #StarfinDvdConfigPage #libraryInspector h3 { border-top:1px solid #ffffff30; padding-top:24px; margin:24px 0 16px; }
+        #StarfinDvdConfigPage .sf-title-identify { display:block; background:transparent; border:1px solid #00a4dc; border-radius:6px; margin-top:18px; }
+        #StarfinDvdConfigPage .sf-disc summary { overflow-wrap:anywhere; }
+        @media(max-width:600px) {
+            #StarfinDvdConfigPage #titleDialog { width:calc(100vw - 16px); max-width:calc(100vw - 16px); height:calc(100dvh - 16px); max-height:calc(100dvh - 16px); }
+            #StarfinDvdConfigPage #libraryInspector { padding:8px 16px 24px; }
+            #StarfinDvdConfigPage .sf-detail-heading .sf-art { width:95px; }
+        }
     </style>
     <div data-role="content">
         <div class="content-primary">
@@ -22,21 +121,64 @@
             <div class="starfin-tabs" role="tablist" aria-label="DVD configuration">
                 <button type="button" id="starfinLibrariesTab" class="starfin-tab" role="tab" aria-selected="true" aria-controls="starfinLibrariesPanel">Libraries</button>
                 <button type="button" id="starfinLogsTab" class="starfin-tab" role="tab" aria-selected="false" aria-controls="starfinLogsPanel" tabindex="-1">Logs</button>
-                <button type="button" id="starfinDiagnosticsTab" class="starfin-tab" role="tab" aria-selected="false" aria-controls="starfinDiagnosticsPanel" tabindex="-1">Diagnostics</button>
+                <button type="button" id="starfinAboutTab" class="starfin-tab" role="tab" aria-selected="false" aria-controls="starfinAboutPanel" tabindex="-1">About</button>
             </div>
             <section id="starfinLibrariesPanel" role="tabpanel" aria-labelledby="starfinLibrariesTab">
-                <h2>DVD libraries</h2>
-                <p>Each saved folder is one library, named after the folder. Scans include ISOs in all subfolders. Menu actions are generated from each DVD; unresolved commands are reported.</p>
                 <p id="libraryMessage" role="status" aria-live="polite"></p>
-                <div id="libraryRows"></div>
-                <button is="emby-button" type="button" id="libraryAdd" class="raised">Add folder</button>
-                <button is="emby-button" type="button" id="librarySave" class="raised button-submit" disabled>Save libraries</button>
-                <h3>Scan progress</h3>
-                <p id="libraryScanStatus" role="status" aria-live="polite">Loading scan status…</p>
-                <button is="emby-button" type="button" id="libraryRefresh" class="raised">Refresh status</button>
-                <button is="emby-button" type="button" id="libraryCancel" class="raised" disabled>Cancel scan</button>
-                <div id="libraryResults"></div>
+                <button is="emby-button" type="button" id="libraryRetry" class="raised" hidden>Retry</button>
+                <div id="libraryScanPanel" class="sf-scan" hidden>
+                    <p id="libraryScanStatus" role="status" aria-live="polite"></p>
+                    <progress id="libraryScanProgress" aria-label="DVD scan progress" hidden></progress>
+                    <p id="libraryScanHint" class="sf-muted" hidden>You can leave this page. Processing continues on the server.</p>
+                    <button is="emby-button" type="button" id="libraryCancel" class="raised" disabled hidden>Cancel scan</button>
+                </div>
+                <div id="libraryEmpty" class="sf-empty" hidden>
+                    <div class="sf-empty-symbol" aria-hidden="true">▱</div>
+                    <h2>Add your first DVD library</h2>
+                    <p>Choose a folder on your Jellyfin server containing DVD ISO files.</p>
+                    <button is="emby-button" type="button" id="libraryEmptyAdd" class="raised button-submit">Add library</button>
+                </div>
+                <div id="libraryWorkspace" class="sf-workspace" hidden>
+                    <section class="sf-gallery" aria-label="Library titles">
+                        <div class="sf-toolbar">
+                            <div class="sf-library-controls">
+                                <select id="librarySelect" aria-label="Library" aria-describedby="libraryCounts"></select>
+                                <button is="emby-button" type="button" id="libraryScan" class="raised button-submit">Scan library</button>
+                                <button is="emby-button" type="button" id="libraryManage" class="raised">Manage folders</button>
+                            </div>
+                        </div>
+                        <span id="libraryCounts" class="sf-muted"></span>
+                        <div class="sf-search"><input id="librarySearch" type="search" placeholder="Search titles" aria-label="Search titles" />
+                            <label><input id="libraryUnmatched" type="checkbox" /> Needs identification</label></div>
+                        <div id="libraryResults" class="sf-grid" aria-label="DVD titles"></div>
+                        <div id="libraryNoTitles" class="sf-empty" hidden><h3 id="libraryNoTitlesHeading"></h3><p id="libraryNoTitlesMessage"></p></div>
+                    </section>
+                </div>
             </section>
+            <dialog id="titleDialog" class="starfin-identify" aria-labelledby="titleDialogHeading">
+                <div class="sf-title-header">
+                    <button type="button" id="titleDialogClose" class="sf-icon-button" aria-label="Close title details" title="Close" autofocus>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg>
+                    </button>
+                </div>
+                <div id="libraryInspector"></div>
+            </dialog>
+            <dialog id="libraryFoldersDialog" class="starfin-identify" aria-labelledby="libraryFoldersHeading">
+                <div class="sf-folder-header">
+                    <h2 id="libraryFoldersHeading">Manage DVD libraries</h2>
+                    <button type="button" id="libraryFoldersDismiss" class="sf-icon-button" aria-label="Close library manager" title="Close">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg>
+                    </button>
+                </div>
+                <p class="sf-folder-description">Each folder is a library. Subfolders are included when scanning.</p>
+                <p id="libraryFoldersMessage" role="status" aria-live="polite"></p>
+                <div id="libraryRows"></div>
+                <button type="button" id="libraryAdd">+ Add library</button>
+                <div class="sf-folder-footer">
+                    <button is="emby-button" type="button" id="libraryFoldersClose" class="raised">Cancel</button>
+                    <button is="emby-button" type="button" id="librarySave" class="raised button-submit" disabled>Save changes</button>
+                </div>
+            </dialog>
             <section id="starfinLogsPanel" role="tabpanel" aria-labelledby="starfinLogsTab" hidden>
                 <h2>Operation log</h2>
                 <p>Review scanning and asset processing activity. Load older entries to view retained history.</p>
@@ -48,27 +190,40 @@
                     <pre id="logContent" tabindex="0" style="max-height:30em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></pre>
                 </section>
             </section>
-            <section id="starfinDiagnosticsPanel" role="tabpanel" aria-labelledby="starfinDiagnosticsTab" hidden>
-                <h2>Diagnostics</h2>
-                <p>Technical information for troubleshooting DVD processing and playback.</p>
-                <h3>Bundled FFmpeg</h3>
-                <p>The plugin uses its bundled FFmpeg to read DVDs and prepare video streams.</p>
-                <p id="starfinReaderStatus" role="status" aria-live="polite">Checking DVD reader...</p>
-                <details><summary>Executable location</summary><p id="starfinReaderPath" style="overflow-wrap:anywhere"></p></details>
-                <button is="emby-button" type="button" id="starfinRefresh" class="raised">Refresh reader status</button>
-                <h3>Processing and stored assets</h3>
-                <p>Scans generate menu navigation and assets from each ISO. Unresolved commands are reported per disc. Assets are stored in Jellyfin's data directory.</p>
-                <p id="libraryStorage" style="overflow-wrap:anywhere"></p>
+            <section id="starfinAboutPanel" role="tabpanel" aria-labelledby="starfinAboutTab" hidden>
+                <h2>About</h2>
+                <p id="starfinAboutStatus" role="status" aria-live="polite"></p>
+                <dl class="sf-about-fields">
+                    <dt>Version</dt><dd id="starfinVersion">Loading...</dd>
+                    <dt>Plugin directory</dt><dd id="starfinPluginDirectory">Loading...</dd>
+                    <dt>Plugin data directory</dt><dd id="starfinDataDirectory">Loading...</dd>
+                    <dt>Project</dt><dd><a href="https://github.com/thedavidhoffman/starfin-jf-dvd-plugin" target="_blank" rel="noopener noreferrer">thedavidhoffman/starfin-jf-dvd-plugin &#8599;</a></dd>
+                </dl>
+                <div class="sf-about-software">
+                    <h2>Third-party software</h2>
+                    <div id="starfinComponents"></div>
+                    <details class="sf-about-licenses">
+                        <summary>Licenses and source information</summary>
+                        <dl class="sf-about-fields">
+                            <dt>FFmpeg</dt><dd>GPL v3 license: <code>ffmpeg/LICENSE.txt</code><br><a href="https://github.com/FFmpeg-Builds/FFmpeg-Builds" target="_blank" rel="noopener noreferrer">Build recipes and source information &#8599;</a></dd>
+                            <dt>DVD libraries</dt><dd>GPL-2.0-or-later licenses: <code>dvdnav/licenses/</code><br>Source archives and build recipes: <code>dvdnav/sources/</code><br>Includes libdvdnav, libdvdread and libdvdcss.<br><a href="https://www.videolan.org/developers/libdvdnav.html" target="_blank" rel="noopener noreferrer">VideoLAN DVD libraries &#8599;</a></dd>
+                        </dl>
+                    </details>
+                </div>
             </section>
             <dialog id="metadataDialog" class="starfin-identify" aria-labelledby="metadataHeading">
-                <h2 id="metadataHeading">Identify DVD</h2>
+                <div class="sf-folder-header">
+                    <h2 id="metadataHeading">Identify title</h2>
+                    <button id="metadataClose" class="sf-icon-button" type="button" aria-label="Close identification" title="Close">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg>
+                    </button>
+                </div>
                 <p id="metadataDisc"></p>
-                <p>For a multidisc folder, this selection applies to all grouped discs.</p>
+                <p>This selection applies to all discs and sides sharing this title's metadata.</p>
                 <form id="metadataSearchForm">
                     <div class="inputContainer"><label class="inputLabel" for="metadataName">Movie or series name</label><input is="emby-input" id="metadataName" required maxlength="250" /></div>
                     <div class="inputContainer"><label class="inputLabel" for="metadataYear">Year (optional)</label><input is="emby-input" id="metadataYear" type="number" min="1800" max="2200" /></div>
                     <button is="emby-button" id="metadataSearch" class="raised button-submit" type="submit">Search movies and TV</button>
-                    <button is="emby-button" id="metadataClose" class="raised" type="button">Close</button>
                 </form>
                 <p id="metadataMessage" role="status" aria-live="polite"></p>
                 <div id="metadataResults"></div>
@@ -108,26 +263,37 @@
     (function () {
         'use strict';
         var page = document.querySelector('#StarfinDvdConfigPage');
-        var generation = 0, active = false, busy = false;
-        var button = page.querySelector('#starfinRefresh');
-        async function refresh(force) {
-            if (busy) return;
-            var ticket = generation;
-            busy = true; button.disabled = true;
+        var generation = 0, active = false;
+        async function loadAbout() {
+            var ticket = ++generation;
+            var status = page.querySelector('#starfinAboutStatus');
+            status.textContent = '';
+            ['starfinVersion', 'starfinPluginDirectory', 'starfinDataDirectory'].forEach(function (id) { page.querySelector('#' + id).textContent = 'Loading...'; });
+            page.querySelector('#starfinComponents').replaceChildren();
             try {
-                var status = await ApiClient.ajax({ type: force ? 'POST' : 'GET', url: ApiClient.getUrl('Starfin/Dvd/Configuration/' + (force ? 'Refresh' : 'Status')), dataType: 'json' });
+                var about = await ApiClient.ajax({ type: 'GET', url: ApiClient.getUrl('Starfin/Dvd/Configuration/About'), dataType: 'json' });
                 if (!active || ticket !== generation) return;
-                page.querySelector('#starfinReaderStatus').textContent = status.reader.message;
-                page.querySelector('#starfinReaderPath').textContent = status.reader.path || 'No compatible reader selected.';
+                page.querySelector('#starfinVersion').textContent = about.version || 'Unavailable';
+                page.querySelector('#starfinPluginDirectory').textContent = about.pluginDirectory || 'Unavailable';
+                page.querySelector('#starfinDataDirectory').textContent = about.dataDirectory || 'Unavailable';
+                about.components.forEach(function (component) {
+                    var row = document.createElement('div'); row.className = 'sf-about-component';
+                    var link = document.createElement('a'); link.href = component.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = component.name + ' \u2197';
+                    var purpose = document.createElement('span'); purpose.textContent = component.purpose;
+                    var version = document.createElement('span');
+                    var release = component.name === 'FFmpeg' && /^n?(\d+\.\d+(?:\.\d+)?)(?:-|$)/.exec(component.version);
+                    version.textContent = release ? release[1] : component.version;
+                    if (release) version.title = component.version;
+                    row.append(link, purpose, version); page.querySelector('#starfinComponents').appendChild(row);
+                });
             } catch (error) {
-                if (active && ticket === generation) page.querySelector('#starfinReaderStatus').textContent = 'Could not check reader status. Try Refresh reader status.';
-            } finally {
-                if (ticket === generation) { busy = false; button.disabled = false; }
+                if (!active || ticket !== generation) return;
+                status.textContent = 'Could not load plugin information. Reopen this page to try again.';
+                ['starfinVersion', 'starfinPluginDirectory', 'starfinDataDirectory'].forEach(function (id) { page.querySelector('#' + id).textContent = 'Unavailable'; });
             }
         }
-        page.addEventListener('pageshow', function () { generation++; active = true; busy = false; refresh(false); });
+        page.addEventListener('pageshow', function () { active = true; loadAbout(); });
         page.addEventListener('pagehide', function () { generation++; active = false; });
-        button.addEventListener('click', function () { refresh(true); });
     }());
     </script>
     <script type="text/javascript">
@@ -138,9 +304,11 @@
         var rows = [], scan = {}, picker = null, pickerTicket = 0, pickerLoading = false;
         var logTicket = 0, logCursor = null, logLines = [];
         var metadataTicket = 0, metadataRoute = null, posterUrls = [], metadataSaving = false;
+        var catalogState = { libraries: [] }, metadataState = {}, selectedLibrary = null, selectedTitle = null, catalogSignature = '';
+        var galleryPosters = new Map(), galleryAbort = null, posterObserver = null, catalogTicket = 0;
         var emptyId = '00000000-0000-0000-0000-000000000000';
         function el(id) { return page.querySelector('#' + id); }
-        function text(id, value) { el(id).textContent = value; }
+        function text(id, value) { el(id).textContent = value; if (id === 'libraryMessage') el('libraryFoldersMessage').textContent = value; }
         function errorMessage(error) { return error && error.responseJSON && (error.responseJSON.message || error.responseJSON.title) || error && error.message || (error && error.status ? 'Request failed (HTTP ' + error.status + '). Try Refresh status.' : 'Request failed. Try Refresh status.'); }
         function api(method, route, data) {
             var options = { type: method, url: ApiClient.getUrl('Starfin/Dvd/Configuration/' + route) };
@@ -153,11 +321,13 @@
             el('libraryAdd').disabled = !loaded || busy || pickerLoading || running();
             el('librarySave').disabled = !loaded || !dirty || busy || pickerLoading || running();
             el('libraryCancel').disabled = !running() || busy || scan.state === 'cancelling';
-            el('libraryRefresh').disabled = busy;
+            el('libraryRetry').disabled = busy;
+            ['libraryEmptyAdd', 'libraryManage'].forEach(function (id) { el(id).disabled = !loaded || busy || pickerLoading || running(); });
+            el('libraryScan').disabled = !loaded || !selectedLibrary || busy || dirty || running();
+            el('libraryFoldersClose').disabled = busy;
+            el('libraryFoldersDismiss').disabled = busy;
             rows.forEach(function (row) {
-                row.browse.disabled = busy || pickerLoading || running();
                 row.remove.disabled = busy || running();
-                row.start.disabled = busy || running() || dirty || row.id === emptyId;
             });
         }
         function button(label, action) {
@@ -166,17 +336,21 @@
         }
         function markDirty() { dirty = true; text('libraryMessage', 'Save library changes before scanning.'); controls(); }
         function addRow(id, path) {
-            var box = document.createElement('div'); box.style.marginBottom = '1em';
+            var box = document.createElement('div'); box.className = 'sf-folder';
             var name = document.createElement('strong');
             var location = document.createElement('p'); location.style.overflowWrap = 'anywhere'; location.style.margin = '.4em 0';
             var row = { id: id, path: path, name: name, location: location };
             updateRow(row, path);
-            row.browse = button('Change', function () { chooseFolder(row); });
             row.remove = button('Remove', function () {
                 rows = rows.filter(function (r) { return r !== row; }); box.remove(); markDirty();
             });
-            row.start = button('Scan', function () { startScan(row.id); });
-            box.append(name, location, row.browse, row.remove, row.start); el('libraryRows').appendChild(box); rows.push(row);
+            var icon = document.createElement('span'); icon.className = 'sf-folder-icon'; icon.setAttribute('aria-hidden', 'true');
+            icon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" focusable="false"><path d="M3 6a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/></svg>';
+            var copy = document.createElement('div'); copy.className = 'sf-folder-copy'; copy.append(name, location);
+            row.remove.className = 'sf-icon-button'; row.remove.title = 'Remove library';
+            row.remove.setAttribute('aria-label', 'Remove library ' + name.textContent);
+            row.remove.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true" focusable="false"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg>';
+            box.append(icon, copy, row.remove); el('libraryRows').appendChild(box); rows.push(row);
         }
         function updateRow(row, path) {
             row.path = path;
@@ -185,39 +359,204 @@
         }
         function renderStatus(value) {
             scan = value;
-            text('libraryScanStatus', (scan.stage || scan.state || 'Idle') +
-                (scan.discName ? ' — ' + scan.discName : '') +
-                ' | ' + (scan.processed || 0) + '/' + (scan.total || 0) + ' discs; ' +
-                (scan.imported || 0) + ' imported, ' + (scan.skipped || 0) + ' skipped, ' + (scan.failed || 0) + ' failed');
+            var scanLibrary = catalogState.libraries.find(function (lib) { return lib.id === scan.libraryId; });
+            el('libraryScanPanel').hidden = !scan.jobId && !running();
+            text('libraryScanStatus', (scanLibrary ? scanLibrary.name + ' · ' : '') + (scan.stage || scan.state || 'Ready') +
+                (running() && scan.discName ? ' — ' + scan.discName : '') +
+                ' · ' + (scan.processed || 0) + '/' + (scan.total || 0) + ' ISO files · ' + (scan.failed || 0) + ' failed');
+            el('libraryScanProgress').hidden = !running();
+            el('libraryScanHint').hidden = !running(); el('libraryCancel').hidden = !running();
+            el('libraryScanProgress').max = scan.total || 1;
+            if (scan.total) el('libraryScanProgress').value = scan.processed || 0;
+            else el('libraryScanProgress').removeAttribute('value');
             controls();
         }
-        function renderResults(catalog, metadata) {
-            el('libraryResults').replaceChildren();
-            catalog.libraries.filter(function (lib) { return lib.enabled; }).forEach(function (lib) {
-                var section = document.createElement('details'); var heading = document.createElement('summary');
-                heading.textContent = lib.name + ' — ' + lib.discs.length + ' DVDs'; section.appendChild(heading);
-                lib.discs.forEach(function (disc) {
-                    var p = document.createElement('p'); p.style.overflowWrap = 'anywhere';
-                    p.textContent = disc.name + ': ' + disc.state + (disc.error ? ' — ' + disc.error : '') + ' (' + disc.relativePath + ')' + (disc.navigationStatus ? ' | Menus: ' + disc.navigationStatus + ', ' + disc.supportedButtons + ' supported / ' + disc.unsupportedButtons + ' unsupported buttons' : '');
-                    var info = metadata && metadata[disc.metadataId];
-                    var description = document.createElement('p');
-                    description.textContent = info ? 'Metadata: ' + info.name + (info.year ? ' (' + info.year + ')' : '') + ' — ' + (info.type || 'Unidentified') + ', ' + info.status + (info.message ? '. ' + info.message : '') : 'Metadata: not identified';
-                    var identify = button('Identify', function () { openIdentify(lib.id, disc); });
-                    section.append(p, description, identify);
-                }); el('libraryResults').appendChild(section);
+        function node(tag, className, content) {
+            var item = document.createElement(tag); if (className) item.className = className;
+            if (content !== undefined) item.textContent = content; return item;
+        }
+        function groupsFor(lib) {
+            var groups = new Map();
+            (lib.discs || []).filter(function (disc) { return disc.state !== 'missing'; }).forEach(function (disc) {
+                var key = disc.metadataId || disc.id;
+                if (!groups.has(key)) groups.set(key, { id: key, info: metadataState[disc.metadataId], discs: [] });
+                groups.get(key).discs.push(disc);
+            });
+            return Array.from(groups.values()).map(function (group) {
+                group.discs.sort(function (a, b) { return (a.discNumber || 0) - (b.discNumber || 0) || (a.sideNumber || 0) - (b.sideNumber || 0) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id); });
+                group.name = group.info && group.info.name || group.discs[0].name;
+                group.matched = !!(group.info && group.info.status === 'matched');
+                return group;
+            }).sort(function (a, b) { return a.name.localeCompare(b.name) || a.id.localeCompare(b.id); });
+        }
+        function countLabel(group) {
+            var discs = group.discs;
+            if (discs.every(function (disc) { return disc.sideNumber != null; })) {
+                var numbered = new Set(discs.map(function (disc) { return disc.discNumber; }).filter(function (value) { return value != null; }));
+                return (numbered.size ? numbered.size + (numbered.size === 1 ? ' disc · ' : ' discs · ') : '') + discs.length + (discs.length === 1 ? ' side' : ' sides');
+            }
+            if (discs.some(function (disc) { return disc.sideNumber != null; })) return discs.length + ' ISO files';
+            return discs.length + (discs.length === 1 ? ' disc' : ' discs');
+        }
+        function discLabel(disc) {
+            return [disc.discNumber != null ? 'Disc ' + disc.discNumber : '', disc.sideNumber != null ? 'Side ' + disc.sideNumber : ''].filter(Boolean).join(', ') || disc.name;
+        }
+        function clearGallery() {
+            if (posterObserver) posterObserver.disconnect();
+            if (galleryAbort) galleryAbort.abort();
+            galleryPosters.forEach(function (entry) { if (entry.url) URL.revokeObjectURL(entry.url); });
+            galleryPosters.clear(); galleryAbort = new AbortController();
+        }
+        function fetchGalleryPoster(image) {
+            var path = image.dataset.posterPath, life = epoch;
+            if (!path) return;
+            var cached = galleryPosters.get(path);
+            if (!cached) {
+                cached = { url: null }; galleryPosters.set(path, cached);
+                var entry = cached;
+                entry.promise = fetch(ApiClient.getUrl(path), { signal: galleryAbort.signal,
+                    headers: { Authorization: 'MediaBrowser Token="' + ApiClient.accessToken() + '"' } })
+                    .then(function (response) { if (!response.ok) throw new Error('Poster unavailable'); return response.blob(); })
+                    .then(function (blob) {
+                        if (!active || life !== epoch) return null;
+                        entry.url = URL.createObjectURL(blob); return entry.url;
+                    }).catch(function () { return null; });
+            }
+            cached.promise.then(function (url) { if (url && active && life === epoch && image.isConnected) { image.src = url; image.hidden = false; } });
+        }
+        function poster(group) {
+            var art = node('span', 'sf-art'), placeholder = node('span', 'sf-placeholder');
+            placeholder.append(node('b', '', 'DVD'), node('span', '', group.name)); art.appendChild(placeholder);
+            if (group.info && group.info.posterPath) {
+                var image = document.createElement('img'); image.alt = ''; image.hidden = true;
+                image.dataset.posterPath = group.info.posterPath + (group.info.posterPath.indexOf('?') >= 0 ? '&' : '?') + 'width=320';
+                image.addEventListener('error', function () { image.hidden = true; });
+                art.appendChild(image);
+                // Observe the visible container, not the hidden image.
+                art.dataset.hasPoster = 'true';
+            }
+            return art;
+        }
+        function observePosters() {
+            if (posterObserver) posterObserver.disconnect();
+            var arts = page.querySelectorAll('#libraryWorkspace [data-has-poster], #titleDialog [data-has-poster]');
+            if (typeof IntersectionObserver === 'undefined') { arts.forEach(function (art) { fetchGalleryPoster(art.querySelector('img')); }); return; }
+            posterObserver = new IntersectionObserver(function (entries) {
+                entries.forEach(function (entry) { if (entry.isIntersecting) { posterObserver.unobserve(entry.target); fetchGalleryPoster(entry.target.querySelector('img')); } });
+            }, { rootMargin: '250px' });
+            arts.forEach(function (art) { posterObserver.observe(art); });
+        }
+        var titleScroll = [], titleBodyOverflow = null;
+        function openTitle(lib, group) {
+            selectedTitle = group.id;
+            titleScroll = [];
+            for (var parent = el('libraryResults'); parent; parent = parent.parentElement) {
+                titleScroll.push({ element: parent, top: parent.scrollTop, left: parent.scrollLeft });
+            }
+            el('libraryResults').querySelectorAll('[data-focus-key]').forEach(function (card) {
+                card.setAttribute('aria-pressed', String(card.dataset.focusKey === 'title-' + selectedTitle));
+            });
+            renderInspector(lib, group);
+            titleBodyOverflow = document.body.style.overflow; document.body.style.overflow = 'hidden';
+            el('titleDialog').showModal(); observePosters();
+        }
+        function closeTitle() { if (el('titleDialog').open) el('titleDialog').close(); }
+        el('titleDialogClose').addEventListener('click', closeTitle);
+        el('titleDialog').addEventListener('cancel', function (event) { event.preventDefault(); closeTitle(); });
+        el('titleDialog').addEventListener('close', function () {
+            if (titleBodyOverflow !== null) { document.body.style.overflow = titleBodyOverflow; titleBodyOverflow = null; }
+            if (!active) return;
+            var card = Array.from(el('libraryResults').querySelectorAll('[data-focus-key]')).find(function (item) { return item.dataset.focusKey === 'title-' + selectedTitle; });
+            (card || el('librarySelect')).focus({ preventScroll: true });
+            titleScroll.forEach(function (position) { position.element.scrollTop = position.top; position.element.scrollLeft = position.left; });
+            titleScroll = [];
+        });
+        function renderInspector(lib, group) {
+            var panel = el('libraryInspector'); panel.replaceChildren(); panel.hidden = !group;
+            if (!group) { closeTitle(); return; }
+            var heading = node('div', 'sf-detail-heading'), info = node('div');
+            var titleHeading = node('h2', '', group.name); titleHeading.id = 'titleDialogHeading';
+            info.append(titleHeading, node('p', 'sf-muted', group.info && group.info.year ? String(group.info.year) : 'Year unknown'),
+                node('span', 'sf-badge' + (group.matched ? '' : ' sf-warning'), group.matched ? 'Identified' : 'Needs identification'));
+            heading.append(poster(group), info); panel.appendChild(heading);
+            var identify = button('Identify title', function () { openIdentify(lib.id, group.discs[0]); });
+            identify.classList.add('sf-title-identify'); identify.dataset.focusKey = 'identify-title';
+            info.appendChild(identify);
+            if (group.info && group.info.message) panel.appendChild(node('p', 'sf-muted', group.info.message));
+            panel.appendChild(node('h3', '', 'Discs & sides'));
+            group.discs.forEach(function (disc) {
+                var detail = node('details', 'sf-disc'), summary = node('summary', '', discLabel(disc) + ' · ' + (disc.state || 'pending'));
+                detail.dataset.discId = disc.id;
+                summary.dataset.focusKey = 'disc-' + disc.id;
+                detail.append(summary, node('p', 'sf-muted', disc.relativePath));
+                if (disc.error) detail.appendChild(node('p', 'sf-warning', disc.error));
+                panel.appendChild(detail);
             });
         }
+        function renderResults(catalog, metadata) {
+            catalogState = catalog; metadataState = metadata || {};
+            var signature = JSON.stringify([catalog, metadata]);
+            if (signature === catalogSignature) return;
+            catalogSignature = signature; renderWorkspace();
+        }
+        function renderWorkspace() {
+            var focusKey = document.activeElement && document.activeElement.dataset.focusKey;
+            var detailScroll = el('libraryInspector').scrollTop;
+            var openDiscs = Array.from(el('libraryInspector').querySelectorAll('details[open]')).map(function (detail) { return detail.dataset.discId; });
+            var libraries = catalogState.libraries.filter(function (lib) { return lib.enabled; });
+            var lib = libraries.find(function (item) { return item.id === selectedLibrary; }) || libraries[0];
+            selectedLibrary = lib ? lib.id : null;
+            el('libraryEmpty').hidden = libraries.length !== 0;
+            el('libraryWorkspace').hidden = libraries.length === 0;
+            el('librarySelect').replaceChildren(); el('libraryResults').replaceChildren();
+            if (!lib) { renderInspector(null, null); controls(); return; }
+            libraries.forEach(function (item) {
+                var option = document.createElement('option'); option.value = item.id; option.textContent = item.name;
+                el('librarySelect').appendChild(option);
+            });
+            el('librarySelect').value = lib.id;
+            el('librarySelect').title = lib.name;
+            var groups = groupsFor(lib), query = el('librarySearch').value.trim().toLocaleLowerCase();
+            var visible = groups.filter(function (group) { return (!el('libraryUnmatched').checked || !group.matched) && (!query || group.name.toLocaleLowerCase().indexOf(query) >= 0); });
+            var selected = groups.find(function (group) { return group.id === selectedTitle; });
+            if (!selected) selectedTitle = null;
+            text('libraryCounts', groups.length + (groups.length === 1 ? ' title · ' : ' titles · ') + groups.reduce(function (sum, group) { return sum + group.discs.length; }, 0) + ' ISO files');
+            visible.forEach(function (group) {
+                var card = button('', function () { openTitle(lib, group); }); card.className = 'sf-card';
+                card.dataset.focusKey = 'title-' + group.id; card.setAttribute('aria-pressed', String(group.id === selectedTitle));
+                card.setAttribute('aria-label', group.name + ', ' + countLabel(group));
+                var copy = node('span', 'sf-card-copy'), title = node('span', 'sf-card-title', group.name); title.title = group.name;
+                copy.append(title, node('span', 'sf-muted', (group.info && group.info.year ? group.info.year + ' · ' : '') + countLabel(group)));
+                if (!group.matched) copy.appendChild(node('span', 'sf-badge sf-warning', 'Needs identification'));
+                if (group.discs.some(function (disc) { return disc.state === 'failed'; })) copy.appendChild(node('span', 'sf-badge sf-warning', 'Scan error'));
+                card.append(poster(group), copy); el('libraryResults').appendChild(card);
+            });
+            el('libraryNoTitles').hidden = visible.length !== 0;
+            text('libraryNoTitlesHeading', groups.length ? 'No matching titles' : running() ? 'Scanning your library' : lib.lastScanUtc ? 'No DVDs found' : 'Ready to scan');
+            text('libraryNoTitlesMessage', groups.length ? 'Try another search or clear the identification filter.' : running() ? 'Titles will appear here as they are processed.' : lib.lastScanUtc ? 'Add DVD ISO files to this folder, then scan again.' : 'Select Scan library to discover your DVDs and prepare their menus.');
+            renderInspector(lib, selected);
+            el('libraryInspector').querySelectorAll('details').forEach(function (detail) { detail.open = openDiscs.indexOf(detail.dataset.discId) >= 0; });
+            el('libraryInspector').scrollTop = detailScroll;
+            observePosters(); controls();
+            if (focusKey && !el('metadataDialog').open) Array.from((el('titleDialog').open ? el('titleDialog') : el('libraryWorkspace')).querySelectorAll('[data-focus-key]')).some(function (item) { if (item.dataset.focusKey !== focusKey) return false; item.focus({ preventScroll: true }); return true; });
+        }
         async function refreshCatalog(replaceRows) {
-            var ticket = epoch;
-            var result = await api('GET', 'Libraries');
-            if (!active || ticket !== epoch) return;
+            var ticket = epoch, request = ++catalogTicket;
+            var result;
+            try { result = await api('GET', 'Libraries'); }
+            catch (error) {
+                if (active && ticket === epoch && request === catalogTicket) el('libraryRetry').hidden = false;
+                throw error;
+            }
+            if (!active || ticket !== epoch || request !== catalogTicket) return;
+            if (!el('libraryRetry').hidden) text('libraryMessage', '');
+            el('libraryRetry').hidden = true;
             if (replaceRows || !loaded) {
                 el('libraryRows').replaceChildren(); rows = [];
                 result.catalog.libraries.filter(function (lib) { return lib.enabled; }).forEach(function (lib) { addRow(lib.id, lib.path); });
                 dirty = false; loaded = true;
             }
-            text('libraryStorage', 'Generated data: ' + result.dataPath);
-            renderResults(result.catalog, result.metadata); renderStatus(result.scan); schedulePoll();
+            renderStatus(result.scan); renderResults(result.catalog, result.metadata); schedulePoll();
         }
         function schedulePoll() {
             clearTimeout(timer);
@@ -226,10 +565,7 @@
         async function poll() {
             var ticket = epoch;
             try {
-                var status = await api('GET', 'Scan');
-                if (!active || ticket !== epoch) return;
-                renderStatus(status);
-                if (!running()) await refreshCatalog(false);
+                await refreshCatalog(false);
             } catch (error) { if (active && ticket === epoch) text('libraryMessage', errorMessage(error)); }
             finally { if (active && ticket === epoch) schedulePoll(); }
         }
@@ -242,17 +578,39 @@
             } catch (error) { if (ticket === epoch) text('libraryMessage', errorMessage(error)); }
             finally { if (ticket === epoch) { busy = false; controls(); } }
         }
-        el('libraryAdd').addEventListener('click', function () { chooseFolder(null); });
+        function showFolders() {
+            text('libraryFoldersMessage', dirty ? 'Review the folders, then save your changes.' : '');
+            if (!el('libraryFoldersDialog').open) el('libraryFoldersDialog').showModal();
+        }
+        function closeFolders() {
+            if (busy) return;
+            el('libraryFoldersDialog').close();
+            el('libraryRows').replaceChildren(); rows = [];
+            catalogState.libraries.filter(function (lib) { return lib.enabled; }).forEach(function (lib) { addRow(lib.id, lib.path); });
+            dirty = false; text('libraryMessage', ''); controls();
+        }
+        el('libraryManage').addEventListener('click', showFolders);
+        el('libraryFoldersClose').addEventListener('click', closeFolders);
+        el('libraryFoldersDismiss').addEventListener('click', closeFolders);
+        el('libraryFoldersDialog').addEventListener('cancel', function (event) { event.preventDefault(); closeFolders(); });
+        el('libraryEmptyAdd').addEventListener('click', function () { if (dirty) showFolders(); else chooseFolder(); });
+        el('libraryAdd').addEventListener('click', function () { chooseFolder(); });
+        el('libraryScan').addEventListener('click', function () { if (selectedLibrary) startScan(selectedLibrary); });
+        el('librarySearch').addEventListener('input', renderWorkspace);
+        el('libraryUnmatched').addEventListener('change', renderWorkspace);
         el('librarySave').addEventListener('click', async function () {
             var ticket = epoch; busy = true; controls();
             try {
                 await api('PUT', 'Libraries', rows.map(function (row) { return { id: row.id, path: row.path }; }));
                 if (!active || ticket !== epoch) return;
-                await refreshCatalog(true); text('libraryMessage', 'Libraries saved. Select Scan to process a library.');
-            } catch (error) { if (ticket === epoch) text('libraryMessage', errorMessage(error)); }
+                await refreshCatalog(true); el('libraryFoldersDialog').close(); text('libraryMessage', 'Libraries saved. Select Scan library to process a library.');
+            } catch (error) { if (ticket === epoch) text('libraryFoldersMessage', errorMessage(error)); }
             finally { if (ticket === epoch) { busy = false; controls(); } }
         });
-        el('libraryRefresh').addEventListener('click', async function () {
+        el('librarySelect').addEventListener('change', function () {
+            selectedLibrary = el('librarySelect').value; selectedTitle = null; el('librarySearch').value = ''; renderWorkspace();
+        });
+        el('libraryRetry').addEventListener('click', async function () {
             try { await refreshCatalog(false); } catch (error) { if (active) text('libraryMessage', errorMessage(error)); }
         });
         el('libraryCancel').addEventListener('click', async function () {
@@ -260,7 +618,7 @@
             try { var status = await api('POST', 'Scan/' + encodeURIComponent(scan.jobId) + '/Cancel'); if (ticket === epoch) { renderStatus(status); schedulePoll(); } }
             catch (error) { if (ticket === epoch) text('libraryMessage', errorMessage(error)); }
         });
-        async function chooseFolder(row) {
+        async function chooseFolder() {
             if (!loaded || busy || pickerLoading || running()) return;
             var ticket = ++pickerTicket, life = epoch;
             if (picker) { picker.close(); picker = null; }
@@ -268,8 +626,9 @@
                 text('libraryMessage', 'This Jellyfin web client does not provide the server folder picker.'); return;
             }
             pickerLoading = true; controls();
+            if (el('libraryFoldersDialog').open) el('libraryFoldersDialog').close();
             try {
-                var path = row ? row.path : '';
+                var path = '';
                 // Resolve the initial path before showing the dialog, so a late response cannot
                 // open a new dialog after this plugin page has been left.
                 if (!path) {
@@ -284,15 +643,14 @@
                 if (!active || life !== epoch || ticket !== pickerTicket) return;
                 var dialog = new Dashboard.DirectoryBrowser(); picker = dialog;
                 dialog.show({
-                    header: row ? 'Change library folder' : 'Add library folder',
+                    header: 'Add library folder',
                     path: path, includeDirectories: true, includeFiles: false, validateWriteable: false,
                     callback: function (selected) {
                         if (!active || life !== epoch || ticket !== pickerTicket || busy || running()) { dialog.close(); return; }
                         if (typeof selected !== 'string' || !selected.trim()) return;
-                        if (row) { if (rows.indexOf(row) < 0) return; updateRow(row, selected.trim()); }
-                        else addRow(emptyId, selected.trim());
+                        addRow(emptyId, selected.trim());
                         // Invalidate the callback before closing so duplicate submissions cannot add two rows.
-                        pickerTicket++; dialog.close(); picker = null; markDirty();
+                        pickerTicket++; dialog.close(); picker = null; markDirty(); showFolders();
                     }
                 });
                 // DirectoryBrowser initializes asynchronously even when a starting path is supplied.
@@ -310,6 +668,10 @@
         function closeIdentify() {
             if (metadataSaving) return;
             metadataTicket++; metadataRoute = null; clearPosters(); el('metadataDialog').close();
+            if (active && el('titleDialog').open) {
+                var identify = el('libraryInspector').querySelector('[data-focus-key="identify-title"]');
+                if (identify) identify.focus({ preventScroll: true });
+            }
         }
         async function openIdentify(libraryId, disc) {
             var ticket = ++metadataTicket, life = epoch;
@@ -409,12 +771,19 @@
         });
         page.addEventListener('pageshow', async function () {
             var ticket = ++epoch; active = true; loaded = false; busy = false; dirty = false; scan = {};
+            catalogSignature = ''; clearGallery();
+            el('libraryWorkspace').hidden = true; el('libraryEmpty').hidden = true; el('libraryScanPanel').hidden = true;
             pickerLoading = false; el('logClear').disabled = false;
             text('libraryMessage', 'Loading libraries…'); controls();
             try { await refreshCatalog(true); if (ticket === epoch) text('libraryMessage', ''); }
             catch (error) { if (ticket === epoch) text('libraryMessage', errorMessage(error)); }
         });
-        page.addEventListener('pagehide', function () { active = false; epoch++; metadataSaving = false; closeIdentify(); pickerTicket++; pickerLoading = false; if (picker) { picker.close(); picker = null; } logTicket++; clearTimeout(timer); });
+        page.addEventListener('pagehide', function () {
+            active = false; epoch++; catalogTicket++; metadataSaving = false; closeIdentify(); closeTitle();
+            el('libraryFoldersDialog').close(); clearGallery();
+            pickerTicket++; pickerLoading = false; if (picker) { picker.close(); picker = null; }
+            logTicket++; clearTimeout(timer);
+        });
     }());
     </script>
 </div>

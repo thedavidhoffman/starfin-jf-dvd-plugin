@@ -9,5 +9,5 @@ public class TestPaths : DispatchProxy
 public class TestEncoder : DispatchProxy
 {
     protected override object? Invoke(MethodInfo? method, object?[]? args) => method?.Name == "get_EncoderPath"
-        ? @"C:\Program Files\Jellyfin\Server\ffmpeg.exe" : throw new NotSupportedException(method?.Name);
+        ? Path.GetFullPath("tools/ffmpeg/win-x64/ffmpeg.exe") : throw new NotSupportedException(method?.Name);
 }

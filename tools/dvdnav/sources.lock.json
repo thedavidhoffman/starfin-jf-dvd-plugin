@@ -1,0 +1,37 @@
+[
+    {
+        "file":  "libdvdnav.PKGBUILD",
+        "url":  "https://raw.githubusercontent.com/msys2/MINGW-packages/adfe681c7788a2bca192287f9d47a000e62bebcb/mingw-w64-libdvdnav/PKGBUILD",
+        "sha256":  "33e19c13a76e362a82408d17fff3bbb7e07bbfd9105e82462a10351f7abb91f5"
+    },
+    {
+        "file":  "libdvdread.PKGBUILD",
+        "url":  "https://raw.githubusercontent.com/msys2/MINGW-packages/3deedcc21a2b50f165dfc9004f5316a96fa611ca/mingw-w64-libdvdread/PKGBUILD",
+        "sha256":  "44880a127196c76b439bcb304d9817a2a032d321de39c017d729279f0cee126c"
+    },
+    {
+        "file":  "libdvdcss.PKGBUILD",
+        "url":  "https://raw.githubusercontent.com/msys2/MINGW-packages/105deb339ab7e2d7fe3c6ecc3db2cf77f19cc146/mingw-w64-libdvdcss/PKGBUILD",
+        "sha256":  "9c73facd3c9912f63877824d66c91aa1fd79d625a98de9c7bb18b64a156ddd78"
+    },
+    {
+        "file":  "libdvdnav-7.0.0.tar.gz",
+        "url":  "https://code.videolan.org/videolan/libdvdnav/-/archive/7.0.0/libdvdnav-7.0.0.tar.gz",
+        "sha256":  "15d28086937647a95c3d6b083f0a86678cd4dd428914e319c64adf52cadec786"
+    },
+    {
+        "file":  "libdvdread-7.1.1.tar.gz",
+        "url":  "https://code.videolan.org/videolan/libdvdread/-/archive/7.1.1/libdvdread-7.1.1.tar.gz",
+        "sha256":  "01a690d1b442dfbbf66e5bbe58604ddc42d5aba4334b7c9680d9d4dbd116c74d"
+    },
+    {
+        "file":  "libdvdcss-1.6.0.tar.gz",
+        "url":  "https://code.videolan.org/videolan/libdvdcss/-/archive/1.6.0/libdvdcss-1.6.0.tar.gz",
+        "sha256":  "3c5596b845c867095bee3fe693f643d95278c1a1d0c49be61aff950e3fafa81a"
+    },
+    {
+        "file":  "64.patch",
+        "url":  "https://code.videolan.org/videolan/libdvdnav/-/merge_requests/64.patch",
+        "sha256":  "cd632fcde3f65e41c698541c9fb19bf38cc14008c8c53ec0b14ce2a5d402df91"
+    }
+]

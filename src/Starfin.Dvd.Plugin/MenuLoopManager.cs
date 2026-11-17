@@ -55,6 +55,9 @@ public sealed class MenuLoopManager : IDisposable
         var disc = _provider.Find(key[..separator]);
         if (disc is null) return null;
         string id = key[(separator + 1)..];
+        int marker = id.IndexOf('~');
+        if (marker > 0 && disc.Generation != id[..marker]) disc = DvdGenerationPins.Find(disc.DiscId, id[..marker]);
+        if (disc is null) return null;
         if (disc.Generation is not null)
         {
             string prefix = disc.Generation + "~";

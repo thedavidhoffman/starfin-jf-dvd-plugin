@@ -9,6 +9,10 @@ public sealed class ScannedDiscProvider(LibraryStore store, ILogger<ScannedDiscP
 {
     public LibraryCatalog Catalog() => store.Read();
 
+    // Retain missing records/assets internally for recovery, but withdraw them
+    // from the client catalog and direct disc lookup after a complete scan.
+    public static bool IsVisible(DiscRecord disc) => disc.ManifestPath is not null && disc.State != "missing";
+
     public DvdDisc? Find(string discId)
     {
         if (!Guid.TryParse(discId, out Guid id)) return null;
@@ -16,7 +20,7 @@ public sealed class ScannedDiscProvider(LibraryStore store, ILogger<ScannedDiscP
         {
             var match = store.Read().Libraries.Where(l => l.Enabled).SelectMany(l => l.Discs.Select(d => (Library: l, Disc: d)))
                 .FirstOrDefault(x => x.Disc.Id == id);
-            if (match.Disc is null || match.Disc.ManifestPath is null) return null;
+            if (match.Disc is null || !IsVisible(match.Disc)) return null;
             return Load(match.Library, match.Disc);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or KeyNotFoundException or ArgumentException)
@@ -64,44 +68,13 @@ public sealed class ScannedDiscProvider(LibraryStore store, ILogger<ScannedDiscP
                 asset["previewLoop"] = $"{route}/Loops/{generation}~{asset["id"]!.GetValue<string>()}/index.m3u8";
             }
         }
-        bool rescan = record.NavigationStatus == "reviewed" || imported["navigationStatus"]?.GetValue<string>() == "reviewed";
-        if (rescan)
-        {
-            imported["menuMap"] = new JsonObject { ["screens"] = new JsonObject(), ["aliases"] = new JsonObject() };
-            imported["initialScreen"] = null;
-            imported["navigationStatus"] = "rescan-required";
-            imported["navigation"] = new JsonObject { ["supportedButtons"] = 0, ["unsupportedButtons"] = 0,
-                ["issues"] = new JsonArray("Rescan this library to replace retired prepared mappings with automatic navigation.") };
-        }
         disc.AsObject().Remove("reviewedInterpretation");
         var playable = new HashSet<int>();
-        var map = imported["menuMap"]?.DeepClone();
-        if (map?["screens"] is JsonObject screens)
-            foreach (var screen in screens)
-            foreach (var button in screen.Value!["buttons"]!.AsObject())
-                if (button.Value!["action"]!.GetValue<string>() == "select") playable.Add(button.Value["title"]!.GetValue<int>());
-        int? defaultTitle = null;
-        string? initial = imported["initialScreen"]?.GetValue<string>();
-        if (initial is not null && map?["screens"]?[initial]?["buttons"] is JsonObject homeButtons)
-            defaultTitle = homeButtons.FirstOrDefault(b => b.Value?["action"]?.GetValue<string>() == "select").Value?["title"]?.GetValue<int>();
-        defaultTitle ??= playable.Order().Cast<int?>().FirstOrDefault();
-        int? audio = null;
-        if (defaultTitle is int selected)
-        {
-            var title = disc["titles"]!.AsArray().First(t => t!["number"]!.GetValue<int>() == selected)!;
-            var set = disc["titleSets"]!.AsArray().First(t => t!["number"]!.GetValue<int>() == title["titleSet"]!.GetValue<int>())!;
-            int pgc = title["chapters"]![0]!["pgc"]!.GetValue<int>();
-            var mappings = set["programChains"]!.AsArray().First(p => p!["number"]!.GetValue<int>() == pgc)!["audioMappings"]!.AsArray();
-            audio = mappings.FirstOrDefault()?["trackNumber"]?.GetValue<int>();
-        }
         var manifest = new JsonObject
         {
-            ["schemaVersion"] = "starfin-dvd-disc/1", ["id"] = id, ["libraryId"] = library.Id.ToString("D"), ["name"] = record.Name,
-            ["mode"] = "scanned-disc", ["generation"] = generation, ["initialScreen"] = initial,
-            ["navigationStatus"] = imported["navigationStatus"]?.DeepClone() ?? JsonValue.Create("uninterpreted"),
-            ["navigation"] = imported["navigation"]?.DeepClone(), ["menuMap"] = map,
-            ["defaultSelection"] = defaultTitle is null ? null : new JsonObject { ["titleNumber"] = defaultTitle, ["chapterNumber"] = 1, ["audioTrackNumber"] = audio },
-            ["playableTitles"] = JsonSerializer.SerializeToNode(playable.Order()), ["disc"] = disc, ["assets"] = assets
+            ["schemaVersion"] = "starfin-dvd-disc/2", ["id"] = id, ["libraryId"] = library.Id.ToString("D"), ["name"] = record.Name,
+            ["mode"] = "native-session", ["generation"] = generation,
+            ["navigationStatus"] = "session-required", ["disc"] = disc, ["assets"] = assets
         };
         Stream? Open(string name)
         {
@@ -110,7 +83,7 @@ public sealed class ScannedDiscProvider(LibraryStore store, ILogger<ScannedDiscP
             catch (IOException) { return null; }
             catch (UnauthorizedAccessException) { return null; }
         }
-        return new(id, record.Name, source, record.SourceModifiedUtc, !rescan && record.State is not ("missing" or "unverified"), generation,
+        return new(id, record.Name, source, record.SourceModifiedUtc, record.State is not ("missing" or "unverified"), generation,
             JsonSerializer.SerializeToElement(manifest), playable, Open);
     }
 }
