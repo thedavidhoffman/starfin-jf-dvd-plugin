@@ -302,8 +302,6 @@
         var page = document.querySelector('#StarfinDvdConfigPage');
         var epoch = 0, active = false, timer = null, busy = false, dirty = false, loaded = false;
         var rows = [], scan = {}, picker = null, pickerTicket = 0, pickerLoading = false;
-        var logTicket = 0, logCursor = null, logLines = [];
-        var metadataTicket = 0, metadataRoute = null, posterUrls = [], metadataSaving = false;
         var catalogState = { libraries: [] }, metadataState = {}, selectedLibrary = null, selectedTitle = null, catalogSignature = '';
         var galleryPosters = new Map(), galleryAbort = null, posterObserver = null, catalogTicket = 0;
         var emptyId = '00000000-0000-0000-0000-000000000000';
@@ -446,6 +444,7 @@
             }, { rootMargin: '250px' });
             arts.forEach(function (art) { posterObserver.observe(art); });
         }
+        function createTitleDialogController() {
         var titleScroll = [], titleBodyOverflow = null;
         function openTitle(lib, group) {
             selectedTitle = group.id;
@@ -460,7 +459,10 @@
             titleBodyOverflow = document.body.style.overflow; document.body.style.overflow = 'hidden';
             el('titleDialog').showModal(); observePosters();
         }
-        function closeTitle() { if (el('titleDialog').open) el('titleDialog').close(); }
+        function closeTitle() {
+            if (el('titleDialog').open) el('titleDialog').close();
+            if (titleBodyOverflow !== null) { document.body.style.overflow = titleBodyOverflow; titleBodyOverflow = null; }
+        }
         el('titleDialogClose').addEventListener('click', closeTitle);
         el('titleDialog').addEventListener('cancel', function (event) { event.preventDefault(); closeTitle(); });
         el('titleDialog').addEventListener('close', function () {
@@ -493,6 +495,12 @@
                 panel.appendChild(detail);
             });
         }
+            return { open: openTitle, close: closeTitle, render: renderInspector };
+        }
+        var titleController = createTitleDialogController();
+        function openTitle(lib, group) { titleController.open(lib, group); }
+        function closeTitle() { titleController.close(); }
+        function renderInspector(lib, group) { titleController.render(lib, group); }
         function renderResults(catalog, metadata) {
             catalogState = catalog; metadataState = metadata || {};
             var signature = JSON.stringify([catalog, metadata]);
@@ -662,6 +670,8 @@
                 if (life === epoch) { pickerLoading = false; controls(); }
             }
         }
+        function createIdentifyController() {
+            var metadataTicket = 0, metadataRoute = null, posterUrls = [], metadataSaving = false;
         function clearPosters() {
             posterUrls.forEach(function (url) { URL.revokeObjectURL(url); }); posterUrls = [];
         }
@@ -740,6 +750,12 @@
             } catch (error) { if (life === epoch && ticket === metadataTicket) text('metadataMessage', errorMessage(error)); }
             finally { if (life === epoch && ticket === metadataTicket) el('metadataSearch').disabled = false; }
         });
+            return { open: openIdentify, dispose: function () { metadataSaving = false; closeIdentify(); } };
+        }
+        var identifyController = createIdentifyController();
+        function openIdentify(libraryId, disc) { return identifyController.open(libraryId, disc); }
+        function createLogController() {
+            var logTicket = 0, logCursor = null, logLines = [];
         async function readLog(older) {
             var ticket = ++logTicket, life = epoch;
             el('logOlder').disabled = true; text('logMessage', 'Loading log…');
@@ -769,20 +785,23 @@
             } catch (error) { if (life === epoch) text('logMessage', errorMessage(error)); }
             finally { if (life === epoch) el('logClear').disabled = false; }
         });
+            return { dispose: function () { logTicket++; }, reset: function () { el('logClear').disabled = false; } };
+        }
+        var logController = createLogController();
         page.addEventListener('pageshow', async function () {
             var ticket = ++epoch; active = true; loaded = false; busy = false; dirty = false; scan = {};
             catalogSignature = ''; clearGallery();
             el('libraryWorkspace').hidden = true; el('libraryEmpty').hidden = true; el('libraryScanPanel').hidden = true;
-            pickerLoading = false; el('logClear').disabled = false;
+            pickerLoading = false; logController.reset();
             text('libraryMessage', 'Loading libraries…'); controls();
             try { await refreshCatalog(true); if (ticket === epoch) text('libraryMessage', ''); }
             catch (error) { if (ticket === epoch) text('libraryMessage', errorMessage(error)); }
         });
         page.addEventListener('pagehide', function () {
-            active = false; epoch++; catalogTicket++; metadataSaving = false; closeIdentify(); closeTitle();
+            active = false; epoch++; catalogTicket++; identifyController.dispose(); closeTitle();
             el('libraryFoldersDialog').close(); clearGallery();
             pickerTicket++; pickerLoading = false; if (picker) { picker.close(); picker = null; }
-            logTicket++; clearTimeout(timer);
+            logController.dispose(); clearTimeout(timer);
         });
     }());
     </script>

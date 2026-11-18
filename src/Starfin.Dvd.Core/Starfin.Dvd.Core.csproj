@@ -7,10 +7,5 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="LTRData.DiscUtils.Udf" Version="1.0.90" />
-    <Compile Include="../Starfin.Dvd.Inspect/Models.cs" Link="Models.cs" />
-    <Compile Include="../Starfin.Dvd.Inspect/IfoReader.cs" Link="IfoReader.cs" />
-    <Compile Include="../Starfin.Dvd.Inspect/NavReader.cs" Link="NavReader.cs" />
-    <Compile Include="../Starfin.Dvd.Inspect/DiscInspector.cs" Link="DiscInspector.cs" />
-    <Compile Include="../Starfin.Dvd.Inspect/AssetExporter.cs" Link="AssetExporter.cs" />
   </ItemGroup>
 </Project>

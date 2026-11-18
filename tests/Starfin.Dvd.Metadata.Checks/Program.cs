@@ -76,7 +76,7 @@ await service.EnsureAsync(lib, movie.Id, default);
 Check(lookup.Calls == calls, "Unresolved record not repeatedly searched");
 lookup.Result = new([Match("Movie", "Example Disc 1", 2000, "4")], []);
 await service.EnsureAsync(lib, rootDisc.Id, default);
-Check(metadata.Read(MetadataStore.Identity(lib, rootDisc).Id)!.Status == "unmatched", "Missing year requires identification");
+Check(metadata.Read(MetadataStore.Identity(lib, rootDisc).Id)!.Status == "matched", "Unique exact title without year matches under matcher v2");
 lookup.Result = new([Match("Movie", "Offline", 2000, "5")], ["Series unavailable"]);
 await service.EnsureAsync(lib, failed.Id, default);
 Check(metadata.Read(MetadataStore.Identity(lib, failed).Id)!.Status == "error", "Partial search failure prevents automatic match");
@@ -111,6 +111,10 @@ var wrongRoute = route.Replace(movie.Id.ToString("D"), other.Id.ToString("D"));
 Check((await client.PostAsJsonAsync(wrongRoute + "/Apply", new { candidateId = choice })).StatusCode == HttpStatusCode.BadRequest, "Candidate cannot apply to unrelated title");
 Check((await client.PostAsJsonAsync(route + "/Apply", new { candidateId = Guid.NewGuid() })).StatusCode == HttpStatusCode.BadRequest, "Unknown candidate rejected");
 Check((await client.PostAsJsonAsync(route + "/Search", new { name = "", year = 1981 })).StatusCode == HttpStatusCode.BadRequest, "Empty query rejected");
+string generation = Guid.NewGuid().ToString("N");
+string manifestPath = $"discs/{movie.Id:N}/{generation}/manifest.json";
+LibraryStore.AtomicJson(Path.Combine(root, manifestPath), new { disc = new { menuAssets = Array.Empty<object>(), titles = Array.Empty<object>(), titleSets = Array.Empty<object>(), sourceBytes = 0 }, assets = Array.Empty<object>(), menuMap = new { screens = new { }, aliases = new { } }, initialScreen = (string?)null, navigationStatus = "uninterpreted" });
+store.Update(c => c.Libraries[0].Discs.Single(d => d.Id == movie.Id).ManifestPath = manifestPath);
 var view = metadata.View(movieId)!;
 Check(view.PosterPath!.StartsWith("Starfin/Dvd/Metadata/"), "Poster path relative to server base");
 Check((await client.GetAsync("/jellyfin/" + view.PosterPath)).IsSuccessStatusCode, "Published poster accessible");
@@ -160,10 +164,6 @@ await File.WriteAllBytesAsync(Path.Combine(metadata.DirectoryFor(movieId), repla
 metadata.Save(replaced);
 await client.GetAsync("/jellyfin/" + metadata.View(movieId)!.PosterPath + "&width=252");
 Check(processor.Last!.Image.Path != originalPoster && processor.Last.SupportedOutputFormats.Single() == ImageFormat.Png, "Replacement uses new cache source and preserves PNG format");
-string generation = Guid.NewGuid().ToString("N");
-string manifestPath = $"discs/{movie.Id:N}/{generation}/manifest.json";
-LibraryStore.AtomicJson(Path.Combine(root, manifestPath), new { disc = new { menuAssets = Array.Empty<object>(), titles = Array.Empty<object>(), titleSets = Array.Empty<object>(), sourceBytes = 0 }, assets = Array.Empty<object>(), menuMap = new { screens = new { }, aliases = new { } }, initialScreen = (string?)null, navigationStatus = "uninterpreted" });
-store.Update(c => c.Libraries[0].Discs.Single(d => d.Id == movie.Id).ManifestPath = manifestPath);
 using (var catalog = JsonDocument.Parse(await client.GetStringAsync($"/jellyfin/Starfin/Dvd/Libraries/{lib:D}")))
 {
     var entry = catalog.RootElement.GetProperty("titles")[0];

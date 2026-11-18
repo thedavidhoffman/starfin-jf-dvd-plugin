@@ -1,7 +1,7 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using MediaBrowser.Common.Configuration;
 using Microsoft.Extensions.Hosting;
 using Starfin.Dvd.Plugin.Import;
@@ -22,15 +22,16 @@ public sealed class DvdSessionCommand
 public sealed class DvdSessionManager : IDisposable
 {
     private readonly object gate = new();
-    private readonly Dictionary<Guid, Session> sessions = [];
-    private readonly Dictionary<Guid, DateTimeOffset> retired = [];
+    private readonly ConcurrentDictionary<Guid, Session> sessions = new();
+    private readonly ConcurrentDictionary<Guid, DateTimeOffset> retired = new();
+    private readonly ConcurrentDictionary<Guid, Task> cleanups = new();
     private readonly IDvdDiscProvider provider;
     private readonly DvdPlaybackSource source;
     private readonly OperationLog log;
     private readonly string root;
     private readonly Timer timer;
     private readonly CancellationTokenRegistration stopping;
-    private bool disposed;
+    private volatile bool disposed;
     public string HelperPath { get; } = Path.Combine(Path.GetDirectoryName(typeof(DvdSessionManager).Assembly.Location)!, "dvdnav", "Starfin.Dvd.NativeHost.exe");
     public bool Available => OperatingSystem.IsWindows() && File.Exists(HelperPath);
 
@@ -44,65 +45,74 @@ public sealed class DvdSessionManager : IDisposable
             try { using (new FileStream(Path.Combine(directory, ".owner"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)) { } ImportPaths.DeleteOwnedDirectory(directory, root); }
             catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
-        timer = new Timer(_ => Sweep(), null, 10000, 10000);
+        timer = new Timer(_ => SafeSweep(), null, 10000, 10000);
         stopping = lifetime.ApplicationStopping.Register(Dispose);
     }
     public object Start(string owner, string discId, Guid requestId)
     {
         if (requestId == Guid.Empty) throw Error(400, "request-id-required", "A new requestId is required.");
+        Session session;
+        bool created;
         lock (gate)
         {
             if (disposed) throw Error(503, "server-stopping", "Server is stopping.");
+            // Terminal snapshots are short-lived and cannot grow without bound.
+            foreach (var ended in sessions.Values.Where(x => x.ResourcesReleased).OrderByDescending(x => x.TerminalSince).Skip(16)) Retire(ended);
             if (retired.ContainsKey(requestId)) throw Error(410, "session-expired", "Use a new requestId to open a DVD.");
-            if (sessions.TryGetValue(requestId, out var existing))
-            { if (existing.Owner != owner || existing.Disc.DiscId != discId) throw Missing(); return Snapshot(existing); }
-            if (!Available) throw Error(503, "native-unavailable", "Native DVD helper is unavailable.");
-            if (sessions.Count >= 2) throw Error(429, "session-limit", "At most two DVD sessions may be open.");
-            DvdDisc disc;
-            lock (DvdGenerationPins.Gate)
+            created = !sessions.TryGetValue(requestId, out session!);
+            if (created)
             {
-                disc = provider.Find(discId) ?? throw Missing();
-                source.RequireAvailable(discId);
-                DvdGenerationPins.Add(disc);
-            }
-            string directory = Path.Combine(root, requestId.ToString("N"));
-            Session? session = null;
-            try
-            {
-                Directory.CreateDirectory(directory);
-                var lease = new FileStream(Path.Combine(directory, ".owner"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
-                session = new(requestId, owner, disc, directory, lease);
-                string configuration = Path.Combine(directory, "host.json");
-                File.WriteAllText(configuration, JsonSerializer.Serialize(new { iso = disc.SourcePath, ffmpeg = source.FfmpegPath, output = directory }));
-                var start = new ProcessStartInfo(HelperPath) { WorkingDirectory = Path.GetDirectoryName(HelperPath)!, UseShellExecute = false, CreateNoWindow = true,
-                    RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
-                start.ArgumentList.Add(configuration);
-                session.Process = Process.Start(start) ?? throw new IOException("Native helper did not start.");
-                sessions.Add(session.Id, session);
-                _ = Task.WhenAll(Observe(session), DrainErrors(session)).ContinueWith(_ => session.Process.Dispose(), TaskScheduler.Default);
-                Send(session, new { action = "start", generation = session.NativeGeneration });
-                log.Write("INFO", $"DVD session {session.Id} started", disc: Guid.Parse(discId), name: disc.Name);
-                return Snapshot(session);
-            }
-            catch
-            {
-                if (session != null) Retire(session); else DvdGenerationPins.Release(disc);
-                throw;
+                if (!Available) throw Error(503, "native-unavailable", "Native DVD helper is unavailable.");
+                if (sessions.Values.Count(x => !x.ResourcesReleased) >= 2) throw Error(429, "session-limit", "At most two DVD sessions may be open.");
+                session = new(requestId, owner, discId, Path.Combine(root, requestId.ToString("N")));
+                // Reserve capacity without doing disk/process work under the registry lock.
+                Monitor.Enter(session.Sync);
+                sessions[requestId] = session;
             }
         }
+        if (!created) { lock (session.Sync) { ValidateOwner(session, owner, discId); Touch(session); return Snapshot(session); } }
+        try
+        {
+            lock (DvdGenerationPins.Gate)
+            {
+                session.Disc = provider.Find(discId) ?? throw Missing();
+                var selected = source.RequireAvailable(session.Disc);
+                session.Ffmpeg = selected.FfmpegPath;
+                DvdGenerationPins.Add(session.Disc); session.Pinned = true;
+            }
+            Directory.CreateDirectory(session.Directory);
+            session.Lease = new FileStream(Path.Combine(session.Directory, ".owner"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+            string configuration = Path.Combine(session.Directory, "host.json");
+            File.WriteAllText(configuration, JsonSerializer.Serialize(new { iso = session.Disc.SourcePath, ffmpeg = session.Ffmpeg, output = session.Directory }));
+            var start = new ProcessStartInfo(HelperPath) { WorkingDirectory = Path.GetDirectoryName(HelperPath)!, UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            start.ArgumentList.Add(configuration);
+            session.Process = Process.Start(start) ?? throw new IOException("Native helper did not start.");
+            session.Observers = Task.WhenAll(Observe(session), DrainErrors(session));
+            Send(session, new { action = "start", generation = session.NativeGeneration });
+            log.Write("INFO", $"DVD session {session.Id} started", disc: Guid.Parse(discId), name: session.Disc.Name);
+            return Snapshot(session);
+        }
+        catch { Retire(session); throw; }
+        finally { Monitor.Exit(session.Sync); }
     }
     public object Status(string owner, string discId, Guid id)
-    { lock (gate) return Snapshot(Find(owner, discId, id)); }
+    { var s = Lookup(owner, discId, id); lock (s.Sync) { Touch(s); return Snapshot(s); } }
     public void Heartbeat(string owner, string discId, Guid id)
-    { lock (gate) Find(owner, discId, id).LastAccess = DateTimeOffset.UtcNow; }
+    { var s = Lookup(owner, discId, id); lock (s.Sync) Touch(s); }
     public void Stop(string owner, string discId, Guid id)
-    { lock (gate) { if (!sessions.ContainsKey(id)) return; Retire(Find(owner, discId, id)); } }
+    {
+        if (!sessions.TryGetValue(id, out var s)) return;
+        lock (s.Sync) { ValidateOwner(s, owner, discId); Retire(s); }
+    }
 
     public object Command(string owner, string discId, Guid id, DvdSessionCommand command)
     {
-        lock (gate)
+        var s = Lookup(owner, discId, id);
+        lock (s.Sync)
         {
-            var s = Find(owner, discId, id);
+            Touch(s);
+            if (s.ResourcesReleased) throw Error(410, "session-ended", "Open a new DVD session.");
             if (command.RequestId == Guid.Empty) throw Error(400, "request-id-required", "A command requestId is required.");
             string fingerprint = JsonSerializer.Serialize(command);
             if (s.Commands.TryGetValue(command.RequestId, out var prior))
@@ -160,8 +170,12 @@ public sealed class DvdSessionManager : IDisposable
     }
     private void Send(Session s, object command)
     {
-        try { s.Process!.StandardInput.WriteLine(JsonSerializer.Serialize(command)); s.Process.StandardInput.Flush(); }
-        catch (IOException) { Fail(s, "Native helper connection closed."); throw Error(503, "helper-failed", "Native DVD helper stopped."); }
+        try
+        {
+            s.Process!.StandardInput.WriteLineAsync(JsonSerializer.Serialize(command)).WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
+            s.Process.StandardInput.FlushAsync().WaitAsync(TimeSpan.FromSeconds(2)).GetAwaiter().GetResult();
+        }
+        catch (Exception e) when (e is IOException or InvalidOperationException or TimeoutException) { Fail(s, "Native helper connection closed."); throw Error(503, "helper-failed", "Native DVD helper stopped."); }
     }
     private async Task Observe(Session s)
     {
@@ -170,9 +184,9 @@ public sealed class DvdSessionManager : IDisposable
             while (await s.Process!.StandardOutput.ReadLineAsync() is string line)
             {
                 using var json = JsonDocument.Parse(line);
-                lock (gate)
+                lock (s.Sync)
                 {
-                    if (!sessions.ContainsKey(s.Id) || s.State == "failed") return;
+                    if (!sessions.ContainsKey(s.Id) || s.ResourcesReleased) return;
                     var value = json.RootElement;
                     if (!value.TryGetProperty("state", out var state)) continue;
                     // Queued events from the interrupted encoder must never restore
@@ -188,17 +202,28 @@ public sealed class DvdSessionManager : IDisposable
                     if (value.TryGetProperty("menu", out var menu)) s.Menu = BuildMenu(s, menu);
                     if (s.State == "still")
                     { s.StillSeconds = value.GetProperty("seconds").GetInt32(); s.StillUntil = value.GetProperty("expiresUtc").ValueKind == JsonValueKind.Null ? null : value.GetProperty("expiresUtc").GetDateTimeOffset(); }
+                    if (s.State is "failed" or "stopped") ReleaseResources(s);
                     log.Write("INFO", $"DVD session {s.Id}: {s.State}", disc: Guid.Parse(s.Disc.DiscId));
                 }
             }
-            lock (gate) if (sessions.ContainsKey(s.Id) && s.State is not ("stopped" or "failed")) Fail(s, "Native DVD helper exited.");
+            lock (s.Sync) if (sessions.ContainsKey(s.Id) && s.State is not ("stopped" or "failed")) Fail(s, "Native DVD helper exited.");
         }
-        catch (Exception e) when (e is IOException or JsonException or InvalidOperationException or KeyNotFoundException)
-        { lock (gate) if (sessions.ContainsKey(s.Id)) Fail(s, "Native DVD session failed: " + e.Message); }
+        catch (Exception e) when (e is IOException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException or OverflowException)
+        { lock (s.Sync) if (sessions.ContainsKey(s.Id)) Fail(s, "Native DVD session failed: " + e.Message); }
     }
     private async Task DrainErrors(Session s)
     {
-        try { while (await s.Process!.StandardError.ReadLineAsync() is string line) { lock (gate) { s.LastDiagnostic = line.Length > 1024 ? line[..1024] : line; } } }
+        var buffer = new char[1024];
+        try
+        {
+            int count;
+            while ((count = await s.Process!.StandardError.ReadAsync(buffer.AsMemory())) > 0)
+                lock (s.Sync)
+                {
+                    string tail = s.LastDiagnostic + new string(buffer, 0, count);
+                    s.LastDiagnostic = tail.Length > 1024 ? tail[^1024..] : tail;
+                }
+        }
         catch (IOException) { }
     }
     private static JsonObject BuildMenu(Session s, JsonElement menu)
@@ -240,61 +265,133 @@ public sealed class DvdSessionManager : IDisposable
     }
     public (byte[] Data, string Mime) Media(string owner, string discId, Guid id, Guid playbackId, string file)
     {
-        lock (gate)
+        var s = Lookup(owner, discId, id);
+        string directory;
+        lock (s.Sync)
         {
-            var s = Find(owner, discId, id);
-            if (s.Playback != playbackId) throw Missing();
-            if (file != "index.m3u8" && !Regex.IsMatch(file, "\\Asegment-[0-9]+\\.ts\\z")) throw Missing();
-            string path = Path.Combine(s.Directory, playbackId.ToString("N"), file);
-            if (!File.Exists(path)) throw Error(503, "media-not-ready", "Media is not ready; retry shortly.");
-            try
-            {
-                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                using var data = new MemoryStream(); stream.CopyTo(data);
-                return (data.ToArray(), file == "index.m3u8" ? "application/vnd.apple.mpegurl" : "video/mp2t");
-            }
-            catch (IOException) { throw Error(503, "media-not-ready", "Media is being published; retry shortly."); }
+            Touch(s);
+            if (s.ResourcesReleased || s.Playback != playbackId) throw Missing();
+            directory = Path.Combine(s.Directory, playbackId.ToString("N"));
         }
+        return DvdSessionMedia.Read(directory, file);
     }
-    private Session Find(string owner, string discId, Guid id)
+    private Session Lookup(string owner, string discId, Guid id)
     {
-        if (disposed || !sessions.TryGetValue(id, out var s) || s.Owner != owner || s.Disc.DiscId != discId) throw Missing();
-        if (provider.Find(discId) == null) { Retire(s); throw Missing(); }
-        s.LastAccess = DateTimeOffset.UtcNow; return s;
+        if (disposed || !sessions.TryGetValue(id, out var s)) throw Missing();
+        ValidateOwner(s, owner, discId);
+        if (!provider.IsAvailable(discId)) { lock (s.Sync) Retire(s); throw Missing(); }
+        return s;
+    }
+    private static void ValidateOwner(Session s, string owner, string discId)
+    { if (s.Owner != owner || s.DiscId != discId) throw Missing(); }
+    private void Touch(Session s)
+    {
+        if (!sessions.ContainsKey(s.Id)) throw Missing();
+        if (!s.ResourcesReleased) s.LastAccess = DateTimeOffset.UtcNow;
     }
     private void Fail(Session s, string error)
-    { if (s.State == "failed" && s.Error != null) return; s.State = "failed"; s.Error = error; s.Revision++; try { if (s.Process is { HasExited: false }) s.Process.Kill(true); } catch (InvalidOperationException) { } log.Write("ERROR", error, disc: Guid.Parse(s.Disc.DiscId)); }
+    {
+        if (s.ResourcesReleased) return;
+        s.State = "failed"; s.Error = error; s.Revision++;
+        ReleaseResources(s);
+        log.Write("ERROR", error + (s.LastDiagnostic is null ? "" : " | " + s.LastDiagnostic), disc: Guid.Parse(s.DiscId));
+    }
+    private int sweeping;
+    private void SafeSweep()
+    {
+        if (Interlocked.Exchange(ref sweeping, 1) != 0) return;
+        try { Sweep(); }
+        catch (Exception e) { log.Write("ERROR", "Session maintenance failed; will retry: " + e.Message); }
+        finally { Volatile.Write(ref sweeping, 0); }
+    }
     private void Sweep()
     {
-        lock (gate)
+        foreach (var id in retired.Where(x => x.Value < DateTimeOffset.UtcNow.AddHours(-1)).Select(x => x.Key)) retired.TryRemove(id, out _);
+        foreach (var s in sessions.Values)
         {
-            foreach (var id in retired.Where(x => x.Value < DateTimeOffset.UtcNow.AddHours(-1)).Select(x => x.Key).ToArray()) retired.Remove(id);
-            foreach (var s in sessions.Values.ToArray())
+            Guid? playback;
+            // A slow helper must not prevent maintenance of other sessions.
+            if (!Monitor.TryEnter(s.Sync)) continue;
+            try
             {
-                if (DateTimeOffset.UtcNow - s.LastAccess > TimeSpan.FromSeconds(120) || provider.Find(s.Disc.DiscId) == null) Retire(s);
+                if (s.ResourcesReleased)
+                { if (DateTimeOffset.UtcNow - s.TerminalSince > TimeSpan.FromMinutes(2)) Retire(s); }
+                else if (DateTimeOffset.UtcNow - s.LastAccess > TimeSpan.FromSeconds(120) || !provider.IsAvailable(s.DiscId)) Retire(s);
                 else if (s.State is "starting" or "preparingPlayback" && DateTimeOffset.UtcNow - s.Changed > TimeSpan.FromSeconds(45)) Fail(s, "DVD session startup timed out.");
             }
+            catch (Exception e) { log.Write("ERROR", $"Session {s.Id} maintenance failed: {e.Message}"); }
+            finally { playback = s.Playback; Monitor.Exit(s.Sync); }
+            if (!s.ResourcesReleased) DvdSessionMedia.Prune(s.Directory, playback, s.ObsoleteMedia, message => log.Write("WARN", message));
         }
+        foreach (var cleanup in cleanups.Where(x => x.Value.IsCompleted)) cleanups.TryRemove(cleanup.Key, out _);
     }
     private void Retire(Session s)
     {
-        sessions.Remove(s.Id);
+        sessions.TryRemove(s.Id, out _);
         retired[s.Id] = DateTimeOffset.UtcNow;
-        if (retired.Count > 4096) retired.Remove(retired.Keys.First());
-        try { if (s.Process is { HasExited: false }) { s.Process.Kill(true); s.Process.WaitForExit(5000); } } catch (InvalidOperationException) { }
-        s.Lease.Dispose(); DvdGenerationPins.Release(s.Disc);
-        try { ImportPaths.DeleteOwnedDirectory(s.Directory, root); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-        log.Write("INFO", $"DVD session {s.Id} closed", disc: Guid.Parse(s.Disc.DiscId));
+        if (retired.Count > 4096) retired.TryRemove(retired.Keys.First(), out _);
+        ReleaseResources(s);
     }
-    public void Dispose() { lock (gate) { if (disposed) return; disposed = true; timer.Dispose(); foreach (var s in sessions.Values.ToArray()) Retire(s); } stopping.Unregister(); }
+    private void ReleaseResources(Session s)
+    {
+        if (s.ResourcesReleased) return;
+        s.ResourcesReleased = true; s.TerminalSince = DateTimeOffset.UtcNow;
+        s.Playback = null; s.Menu = null; s.Paused = false;
+        if (s.Pinned) { DvdGenerationPins.Release(s.Disc); s.Pinned = false; }
+        // Termination, pipe drains and directory deletion never hold a registry/session lock.
+        cleanups[s.Id] = Task.Run(async () =>
+        {
+            bool exited = s.Process is null;
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                try
+                {
+                    if (s.Process is not null)
+                    {
+                        if (!s.Process.HasExited) s.Process.Kill(true);
+                        await s.Process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                        exited = true;
+                    }
+                    break;
+                }
+                catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or TimeoutException)
+                { log.Write("WARN", $"Session {s.Id} process cleanup deferred: {e.Message}"); await Task.Delay(1000); }
+            }
+            if (!exited) { log.Write("ERROR", $"Session {s.Id} helper could not be stopped; cleanup retained for server restart."); return; }
+            try { if (s.Observers is not null) await s.Observers.WaitAsync(TimeSpan.FromSeconds(5)); }
+            catch (Exception e) { log.Write("WARN", $"Session {s.Id} output drain: {e.Message}"); }
+            s.Process?.Dispose(); s.Lease?.Dispose();
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                try { ImportPaths.DeleteOwnedDirectory(s.Directory, root); break; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                { log.Write("WARN", $"Session {s.Id} file cleanup deferred: {e.Message}"); await Task.Delay(1000); }
+            }
+        });
+    }
+    public void Dispose()
+    {
+        lock (gate) { if (disposed) return; disposed = true; timer.Dispose(); }
+        foreach (var s in sessions.Values) lock (s.Sync) Retire(s);
+        stopping.Unregister();
+        try { Task.WhenAll(cleanups.Values).Wait(TimeSpan.FromSeconds(20)); }
+        catch (Exception e) { log.Write("WARN", "Session shutdown cleanup: " + e.Message); }
+    }
     private static PlaybackException Error(int status, string code, string message) => new(status, code, message);
     private static PlaybackException Missing() => Error(404, "session-not-found", "DVD session not found.");
-    private sealed class Session(Guid id, string owner, DvdDisc disc, string directory, FileStream lease)
+    private sealed class Session(Guid id, string owner, string discId, string directory)
     {
+        public readonly object Sync = new();
+        public Dictionary<string, DateTimeOffset> ObsoleteMedia = [];
+        public volatile bool ResourcesReleased;
+        public bool Pinned;
+        public DateTimeOffset TerminalSince;
+        public string DiscId = discId, Ffmpeg = "";
+        public Task? Observers;
         public Guid Id = id;
         public string Owner = owner, Directory = directory, State = "starting";
-        public DvdDisc Disc = disc;
-        public FileStream Lease = lease;
+        public DvdDisc Disc = null!;
+        public FileStream? Lease;
         public Process? Process;
         public long Revision = 1;
         public long NativeGeneration = 1;

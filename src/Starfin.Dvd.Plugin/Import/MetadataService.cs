@@ -10,49 +10,53 @@ public sealed record IdentifySearch(IReadOnlyList<IdentifyResult> Results, IRead
 public sealed class MetadataService(LibraryStore libraries, MetadataStore metadata, OperationLog log,
     IServiceProvider services, IHttpClientFactory http)
 {
-    private readonly SemaphoreSlim _gate = new(1);
+    private readonly MetadataLocks _locks = new();
     private readonly ConcurrentDictionary<Guid, (Guid MetadataId, MetadataCandidate Candidate, DateTimeOffset Expires)> _candidates = new();
 
     public async Task EnsureAsync(Guid libraryId, Guid discId, CancellationToken token)
     {
-        await _gate.WaitAsync(token).ConfigureAwait(false);
-        try
+        using var lease = await _locks.AcquireAsync(LockKey(libraryId, discId), token).ConfigureAwait(false);
+        var value = EnsureRecord(libraryId, discId);
+        if (value.Status == "matched")
         {
-            var value = EnsureRecord(libraryId, discId);
-            if (value.Status == "matched")
-            {
-                if (value.PosterSourceUrl is not null && metadata.PosterFile(value) is null)
-                { await SavePosterAsync(value, token).ConfigureAwait(false); metadata.Save(value); }
-                return;
-            }
-            if (value.AttemptedUtc is not null && value.Status != "error" && value.MatchingVersion >= MetadataMatcher.Version) return;
-            log.Write("INFO", $"Matching metadata v{MetadataMatcher.Version}: query={JsonSerializer.Serialize(value.QueryName)} year={value.QueryYear?.ToString() ?? "unknown"}", libraryId, discId);
-            var results = await LookupAsync(value.QueryName, value.QueryYear, token).ConfigureAwait(false);
-            var assessments = results.Results.Select(r => MetadataMatcher.Assess(value.QueryName, value.QueryYear, r)).ToArray();
-            foreach (var assessment in assessments)
-                log.Write("INFO", "Metadata candidate: " + JsonSerializer.Serialize(new {
-                    assessment.Candidate.Name, assessment.Candidate.Year, assessment.Candidate.Type,
-                    assessment.Candidate.ProviderName, assessment.Eligible, assessment.Plausible, assessment.Reason }), libraryId, discId);
-            var plausible = assessments.Where(a => a.Plausible).ToArray();
-            value.AttemptedUtc = DateTimeOffset.UtcNow;
-            value.MatchingVersion = MetadataMatcher.Version;
-            // Never choose a movie merely because the series provider was unavailable (or vice versa).
-            if (plausible.Length == 1 && plausible[0].Eligible && results.Errors.Count == 0)
-                await ApplyCandidateAsync(value, plausible[0].Candidate, "automatic", token).ConfigureAwait(false);
-            else
-            {
-                value.Status = results.Errors.Count > 0 ? "error" : "unmatched";
-                value.Message = results.Errors.Count > 0 ? string.Join(" ", results.Errors)
-                    : results.Results.Count == 0 ? "Providers returned no candidates. Use Identify to search again."
-                    : plausible.Length > 1 ? $"Ambiguous metadata: {plausible.Length} plausible candidates across movies/series. Use Identify."
-                    : plausible.Length == 1 ? plausible[0].Reason + " Use Identify."
-                    : "No strong title match with a compatible year. Use Identify.";
-                metadata.Save(value);
-            }
-            log.Write("INFO", "Metadata " + value.Status + ": " + JsonSerializer.Serialize(new {
-                value.Name, candidates = assessments.Length, plausible = plausible.Length, value.Message }), libraryId, discId);
+            if (value.PosterSourceUrl is not null && metadata.PosterFile(value) is null)
+            { await SavePosterAsync(value, token).ConfigureAwait(false); metadata.Save(value); }
+            return;
         }
-        finally { _gate.Release(); }
+        if (value.AttemptedUtc is not null && value.Status != "error" && value.MatchingVersion >= MetadataMatcher.Version) return;
+        log.Write("INFO", $"Matching metadata v{MetadataMatcher.Version}: query={JsonSerializer.Serialize(value.QueryName)} year={value.QueryYear?.ToString() ?? "unknown"}", libraryId, discId);
+        var results = await LookupAsync(value.QueryName, value.QueryYear, token).ConfigureAwait(false);
+        var assessments = results.Results.Select(r => MetadataMatcher.Assess(value.QueryName, value.QueryYear, r)).ToArray();
+        foreach (var assessment in assessments)
+            log.Write("INFO", "Metadata candidate: " + JsonSerializer.Serialize(new {
+                assessment.Candidate.Name, assessment.Candidate.Year, assessment.Candidate.Type,
+                assessment.Candidate.ProviderName, assessment.Eligible, assessment.Plausible, assessment.Reason }), libraryId, discId);
+        var plausible = assessments.Where(a => a.Plausible).ToArray();
+        value.AttemptedUtc = DateTimeOffset.UtcNow;
+        value.MatchingVersion = MetadataMatcher.Version;
+        // Never choose a movie merely because the series provider was unavailable (or vice versa).
+        if (plausible.Length == 1 && plausible[0].Eligible && results.Errors.Count == 0)
+            await ApplyCandidateAsync(value, plausible[0].Candidate, "automatic", token).ConfigureAwait(false);
+        else
+        {
+            value.Status = results.Errors.Count > 0 ? "error" : "unmatched";
+            value.Message = results.Errors.Count > 0 ? string.Join(" ", results.Errors)
+                : results.Results.Count == 0 ? "Providers returned no candidates. Use Identify to search again."
+                : plausible.Length > 1 ? $"Ambiguous metadata: {plausible.Length} plausible candidates across movies/series. Use Identify."
+                : plausible.Length == 1 ? plausible[0].Reason + " Use Identify."
+                : "No strong title match with a compatible year. Use Identify.";
+            metadata.Save(value);
+        }
+        log.Write("INFO", "Metadata " + value.Status + ": " + JsonSerializer.Serialize(new {
+            value.Name, candidates = assessments.Length, plausible = plausible.Length, value.Message }), libraryId, discId);
+    }
+
+    private Guid LockKey(Guid libraryId, Guid discId)
+    {
+        var match = libraries.FindDisc(discId) ?? throw new ArgumentException("Unknown disc.");
+        if (match.Library.Id != libraryId) throw new ArgumentException("Unknown library.");
+        if (match.Disc.MetadataId is Guid existing && metadata.Read(existing)?.Status == "matched") return existing;
+        return MetadataStore.Identity(libraryId, match.Disc).Id;
     }
 
     private DvdMetadata EnsureRecord(Guid libraryId, Guid discId)
@@ -72,6 +76,7 @@ public sealed class MetadataService(LibraryStore libraries, MetadataStore metada
         var value = metadata.Read(id) ?? new DvdMetadata { Id = id, Name = identity.Name,
             Year = identity.Year, QueryName = identity.Name, QueryYear = identity.Year };
         if (metadata.Read(id) is null) metadata.Save(value);
+        metadata.PrunePosters(value);
         // A corrected filename/year should retry without changing shared metadata
         // identity or overwriting an existing manual/automatic identification.
         if (value.Status != "matched" && (value.QueryName != identity.Name || value.QueryYear != identity.Year))
@@ -91,9 +96,8 @@ public sealed class MetadataService(LibraryStore libraries, MetadataStore metada
 
     public async Task<DvdMetadata> GetAsync(Guid libraryId, Guid discId, CancellationToken token)
     {
-        await _gate.WaitAsync(token).ConfigureAwait(false);
-        try { return EnsureRecord(libraryId, discId); }
-        finally { _gate.Release(); }
+        using var lease = await _locks.AcquireAsync(LockKey(libraryId, discId), token).ConfigureAwait(false);
+        return EnsureRecord(libraryId, discId);
     }
 
     private async Task<MetadataSearch> LookupAsync(string name, int? year, CancellationToken token)
@@ -147,17 +151,13 @@ public sealed class MetadataService(LibraryStore libraries, MetadataStore metada
 
     public async Task<DvdMetadata> ApplyAsync(Guid libraryId, Guid discId, Guid candidateId, CancellationToken token)
     {
-        await _gate.WaitAsync(token).ConfigureAwait(false);
-        try
-        {
-            var value = EnsureRecord(libraryId, discId);
-            var choice = Candidate(candidateId);
-            if (choice.MetadataId != value.Id) throw new ArgumentException("Search result belongs to another title.");
-            await ApplyCandidateAsync(value, choice.Candidate, "manual", token).ConfigureAwait(false);
-            log.Write("INFO", "Metadata identified: " + value.Name + " (" + value.Type + ")", libraryId, discId);
-            return value;
-        }
-        finally { _gate.Release(); }
+        using var lease = await _locks.AcquireAsync(LockKey(libraryId, discId), token).ConfigureAwait(false);
+        var value = EnsureRecord(libraryId, discId);
+        var choice = Candidate(candidateId);
+        if (choice.MetadataId != value.Id) throw new ArgumentException("Search result belongs to another title.");
+        await ApplyCandidateAsync(value, choice.Candidate, "manual", token).ConfigureAwait(false);
+        log.Write("INFO", "Metadata identified: " + value.Name + " (" + value.Type + ")", libraryId, discId);
+        return value;
     }
 
     private async Task ApplyCandidateAsync(DvdMetadata value, MetadataCandidate candidate, string source, CancellationToken token)

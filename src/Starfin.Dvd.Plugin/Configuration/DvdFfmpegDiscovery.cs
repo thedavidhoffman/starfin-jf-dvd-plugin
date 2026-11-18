@@ -15,6 +15,8 @@ public sealed class DvdFfmpegDiscovery(IMediaEncoder encoder, IHostApplicationLi
     private readonly object _gate = new();
     private Task<DvdReaderStatus>? _pending;
     private DateTimeOffset _expires;
+    private DvdReaderStatus? _lastReady;
+    private DvdReaderStatus WhileChecking() => _lastReady is { Path: not null } ready && File.Exists(ready.Path) ? ready : Checking();
 
     public void Invalidate()
     {
@@ -25,16 +27,24 @@ public sealed class DvdFfmpegDiscovery(IMediaEncoder encoder, IHostApplicationLi
     {
         lock (_gate)
         {
+            // Preserve a successful completed probe even if nobody read it before expiry.
+            if (_pending is { IsCompletedSuccessfully: true } && _pending.Result.State == "ready"
+                && File.Exists(_pending.Result.Path)) _lastReady = _pending.Result;
+            else if (_pending is { IsCompleted: true }) _lastReady = null;
             // Only one detection job at a time.
-            if (_pending is { IsCompleted: false }) return Checking();
+            if (_pending is { IsCompleted: false }) return WhileChecking();
             if (_pending is { IsCompletedSuccessfully: true } && DateTimeOffset.UtcNow < _expires
                 && (_pending.Result.Path is null || File.Exists(_pending.Result.Path)))
+            {
+                if (_pending.Result.State == "ready") _lastReady = _pending.Result;
+                else _lastReady = null;
                 return _pending.Result;
+            }
             if (lifetime.ApplicationStopping.IsCancellationRequested)
                 return new("unavailable", null, "Jellyfin is stopping.");
             _expires = DateTimeOffset.UtcNow.AddMinutes(5);
             _pending = Task.Run(DetectAsync);
-            return Checking();
+            return WhileChecking();
         }
     }
 

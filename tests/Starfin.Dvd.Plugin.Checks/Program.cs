@@ -38,6 +38,7 @@ await app.StartAsync();
 using var client = app.GetTestClient();
 try
 {
+    await HardeningChecks.Run(app.Services);
     await MigrationChecks.Run(client, app.Services);
     await LibraryChecks.Run(client, app.Services, catalogData is not null, args.Contains("--library-live"), args.Contains("--startup-only"));
 }

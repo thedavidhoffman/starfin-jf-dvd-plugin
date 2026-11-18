@@ -7,10 +7,10 @@ using Starfin.Dvd.Plugin.Import;
 
 namespace Starfin.Dvd.Plugin;
 
-public interface IDvdDiscProvider { DvdDisc? Find(string discId); }
+public interface IDvdDiscProvider { DvdDisc? Find(string discId); bool IsAvailable(string discId) => Find(discId) is not null; }
 
 public sealed class DvdDisc(string id, string name, string sourcePath, DateTime sourceModifiedUtc,
-    bool sourceCurrent, string generation, JsonElement manifest, IReadOnlySet<int> playableTitles, Func<string, Stream?> openAsset)
+    bool sourceCurrent, string generation, JsonElement manifest, Func<string, Stream?> openAsset)
 {
     public string DiscId { get; } = id;
     public string Name { get; } = name;
@@ -19,7 +19,6 @@ public sealed class DvdDisc(string id, string name, string sourcePath, DateTime 
     public bool SourceCurrent { get; } = sourceCurrent;
     public string Generation { get; } = generation;
     public JsonElement Manifest { get; } = manifest;
-    public IReadOnlySet<int> PlayableTitles { get; } = playableTitles;
     public string Route => $"Starfin/Dvd/Discs/{DiscId}";
     public Stream? OpenAsset(string name) => openAsset(name);
 }

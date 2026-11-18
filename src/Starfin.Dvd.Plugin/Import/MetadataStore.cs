@@ -50,6 +50,20 @@ public sealed class MetadataStore(ImportPaths paths)
     {
         value.UpdatedUtc = DateTimeOffset.UtcNow;
         LibraryStore.AtomicJson(Path.Combine(DirectoryFor(value.Id), "metadata.json"), value);
+        PrunePosters(value);
+    }
+    public void PrunePosters(DvdMetadata value)
+    {
+        // A grace period protects readers that resolved the previous poster before replacement.
+        try
+        {
+            string root = DirectoryFor(value.Id);
+            if (!Directory.Exists(root)) return;
+            foreach (var file in new DirectoryInfo(root).EnumerateFiles("poster-*"))
+                if (file.Name != value.PosterFile && file.Extension is ".jpg" or ".png"
+                    && file.LastWriteTimeUtc < DateTime.UtcNow.AddHours(-1)) file.Delete();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* Retry during the next metadata operation. */ }
     }
     public string? PosterFile(DvdMetadata value)
     {

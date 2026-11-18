@@ -4,7 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../Starfin.Dvd.Inspect/NavReader.cs" Link="NavReader.cs" />
-    <Compile Include="../Starfin.Dvd.Inspect/Models.cs" Link="Models.cs" />
+    <Compile Include="../Starfin.Dvd.Core/NavReader.cs" Link="NavReader.cs" />
+    <Compile Include="../Starfin.Dvd.Core/Models.cs" Link="Models.cs" />
   </ItemGroup>
 </Project>

@@ -34,13 +34,13 @@ public sealed class LibraryController(ScannedDiscProvider provider, DvdPlaybackS
         return new JsonResult(new
         {
             schemaVersion = "starfin-dvd-library/1", id = library.Id, name = library.Name,
-            titles = library.Discs.Where(ScannedDiscProvider.IsVisible).Select(d => new { Disc = d, Metadata = metadata.View(d.MetadataId) }).Select(entry => new
+            titles = library.Discs.Where(ScannedDiscProvider.IsVisible).Select(d => new { Disc = d, Metadata = metadata.View(d.MetadataId), Definition = provider.Find(d.Id.ToString("D")) }).Select(entry => new
             {
                 id = entry.Disc.Id, name = entry.Disc.Name, year = entry.Metadata?.Year ?? entry.Disc.Year, posterPath = entry.Metadata?.PosterPath,
                 metadataId = entry.Disc.MetadataId, metadata = entry.Metadata, discNumber = entry.Disc.DiscNumber, sideNumber = entry.Disc.SideNumber,
                 manifestPath = $"Starfin/Dvd/Discs/{entry.Disc.Id:D}/Manifest",
-                navigationStatus = provider.Find(entry.Disc.Id.ToString("D"))?.Manifest.GetProperty("navigationStatus").GetString() ?? "unavailable", state = entry.Disc.State,
-                playbackAvailable = sessions?.Available == true && playback.IsAvailable(entry.Disc.Id.ToString("D"))
+                navigationStatus = entry.Definition?.Manifest.GetProperty("navigationStatus").GetString() ?? "unavailable", state = entry.Disc.State,
+                playbackAvailable = sessions?.Available == true && playback.IsAvailable(entry.Definition)
             }).ToArray()
         }, LibraryStore.Json);
     }
@@ -56,7 +56,7 @@ public sealed class LibraryController(ScannedDiscProvider provider, DvdPlaybackS
         manifest["metadata"] = System.Text.Json.JsonSerializer.SerializeToNode(metadata.View(record.MetadataId), LibraryStore.Json);
         manifest["discNumber"] = record.DiscNumber;
         manifest["sideNumber"] = record.SideNumber;
-        manifest["playbackAvailable"] = sessions?.Available == true && playback.IsAvailable(disc.DiscId);
+        manifest["playbackAvailable"] = sessions?.Available == true && playback.IsAvailable(disc);
         manifest["session"] = new JsonObject
         {
             ["schemaVersion"] = "starfin-dvd-session/1", ["startPath"] = $"{disc.Route}/Sessions",

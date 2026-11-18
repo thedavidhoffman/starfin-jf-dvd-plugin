@@ -7,6 +7,30 @@ public sealed class LibraryStore(ImportPaths paths)
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private readonly object _gate = new();
     private bool _scanning;
+    private LibraryCatalog? _cached;
+    private (DateTime Modified, long Length) _stamp;
+    private Dictionary<Guid, (LibraryRecord Library, DiscRecord Disc)> _index = [];
+    private LibraryCatalog Current()
+    {
+        var info = new FileInfo(CatalogPath);
+        var stamp = info.Exists ? (info.LastWriteTimeUtc, info.Length) : (DateTime.MinValue, 0L);
+        if (_cached is null || stamp != _stamp)
+        {
+            _cached = Load(); _stamp = stamp;
+            _index = _cached.Libraries.Where(l => l.Enabled).SelectMany(l => l.Discs.Select(d => (Library: l, Disc: d))).ToDictionary(x => x.Disc.Id);
+        }
+        return _cached;
+    }
+    public (LibraryRecord Library, DiscRecord Disc)? FindDisc(Guid id)
+    {
+        lock (_gate)
+        {
+            Current();
+            if (!_index.TryGetValue(id, out var match)) return null;
+            // No mutable cached objects escape the store; omit unrelated disc records.
+            return (new LibraryRecord { Id = match.Library.Id, Path = match.Library.Path, Name = match.Library.Name, Enabled = true }, match.Disc.Copy());
+        }
+    }
     private string CatalogPath => Path.Combine(paths.Root, "libraries.json");
 
     private LibraryCatalog Load()
@@ -20,15 +44,16 @@ public sealed class LibraryStore(ImportPaths paths)
         return catalog;
     }
 
-    public LibraryCatalog Read() { lock (_gate) return Load(); }
+    public LibraryCatalog Read() { lock (_gate) return Current().Copy(); }
 
     public void Update(Action<LibraryCatalog> change)
     {
         lock (_gate)
         {
-            var catalog = Load();
+            var catalog = Current().Copy();
             change(catalog);
             AtomicJson(CatalogPath, catalog);
+            _cached = null;
         }
     }
 
@@ -39,7 +64,7 @@ public sealed class LibraryStore(ImportPaths paths)
             if (_scanning) throw new InvalidOperationException("Wait for the scan to finish or cancel it before changing libraries.");
             if (definitions.Count > 100) throw new ArgumentException("At most 100 library folders are supported.");
             var saved = new List<LibraryDefinition>();
-            var catalog = Load();
+            var catalog = Current().Copy();
             foreach (var definition in definitions)
             {
                 if (definition is null) throw new ArgumentException("A library entry cannot be null.");
@@ -72,6 +97,7 @@ public sealed class LibraryStore(ImportPaths paths)
                 library.Enabled = true;
             }
             AtomicJson(CatalogPath, catalog);
+            _cached = null;
             return saved;
         }
     }
@@ -81,7 +107,7 @@ public sealed class LibraryStore(ImportPaths paths)
         lock (_gate)
         {
             if (_scanning) throw new InvalidOperationException("Another scan is already running.");
-            var library = Load().Libraries.FirstOrDefault(x => x.Id == libraryId && x.Enabled)
+            var library = Current().Copy().Libraries.FirstOrDefault(x => x.Id == libraryId && x.Enabled)
                 ?? throw new ArgumentException("Save the library before scanning it.");
             _scanning = true;
             return library;

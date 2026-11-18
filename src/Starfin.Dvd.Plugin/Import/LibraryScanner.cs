@@ -197,7 +197,7 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
             DateTime modified = info.LastWriteTimeUtc;
             bool reuseMedia = disc.State is "ready" or "missing" && disc.SourceBytes == size && disc.SourceModifiedUtc == modified
                 && disc.ProcessingProfile == MenuAssetProcessor.Profile && HasPublishedAssets(disc);
-            if (reuseMedia && disc.NavigationProfile == MenuNavigationBuilder.Profile)
+            if (reuseMedia && disc.NavigationProfile == NativeNavigationProfile.Profile)
             {
                 disc.State = "ready"; disc.Error = null; Persist();
                 Set(s => s with { Processed = s.Processed + 1, Skipped = s.Skipped + 1 });
@@ -240,9 +240,6 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
                 if (failures != 0) throw new IOException($"{failures} menu assets failed conversion. Previous results retained; see log.");
             }
             Progress("Preparing native DVD session assets");
-            var navigation = MenuNavigationBuilder.Build(manifest, token);
-            Progress($"Navigation: {navigation.Status}; actions are interpreted in the live DVD session");
-            foreach (string issue in navigation.Issues) log.Write("WARN", issue, library.Id, disc.Id, disc.Name);
             token.ThrowIfCancellationRequested();
             info.Refresh();
             if (info.Length != size || info.LastWriteTimeUtc != modified) throw new IOException("ISO changed during processing; scan again once copying is complete.");
@@ -258,10 +255,7 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
             {
                 schemaVersion = "starfin-dvd-import/1", id = disc.Id, libraryId = library.Id, name = disc.Name,
                 processingProfile = MenuAssetProcessor.Profile, generatedUtc = DateTimeOffset.UtcNow,
-                navigationProfile = navigation.Profile, navigationStatus = navigation.Status, playbackAvailable = false,
-                initialScreen = navigation.InitialScreen, menuMap = navigation.MenuMap,
-                navigation = new { supportedButtons = navigation.SupportedButtons, unsupportedButtons = navigation.UnsupportedButtons,
-                    menuScreens = navigation.MenuScreens, uniqueMenuAssets = navigation.UniqueMenuAssets, limitReached = navigation.LimitReached, issues = navigation.Issues },
+                navigationProfile = NativeNavigationProfile.Profile, navigationStatus = "session-required", playbackAvailable = false,
                 disc = manifest, assets
             });
             token.ThrowIfCancellationRequested();
@@ -270,8 +264,7 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
             disc.ManifestPath = Path.GetRelativePath(paths.Root, Path.Combine(published, "manifest.json")).Replace('\\', '/');
             disc.SourceBytes = size; disc.SourceModifiedUtc = modified; disc.IfoSha256 = manifest.IfoSha256;
             disc.ProcessingProfile = MenuAssetProcessor.Profile;
-            disc.NavigationProfile = navigation.Profile; disc.NavigationStatus = navigation.Status;
-            disc.SupportedButtons = navigation.SupportedButtons; disc.UnsupportedButtons = navigation.UnsupportedButtons;
+            disc.NavigationProfile = NativeNavigationProfile.Profile; disc.NavigationStatus = "session-required";
             disc.State = "ready"; disc.Error = null; disc.CompletedUtc = DateTimeOffset.UtcNow;
             Persist(); // Atomic catalog switch is the publication point.
             committed = true;

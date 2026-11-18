@@ -56,7 +56,7 @@ static class MigrationChecks
             Check(refreshed.RootElement.GetProperty("navigationStatus").GetString() == "session-required", "Static status does not control native navigation");
             Check((await client.GetAsync("/jellyfin/Starfin/Dvd/Demos")).StatusCode == HttpStatusCode.NotFound, "Demo catalog removed");
             Check(!typeof(Plugin).Assembly.GetManifestResourceNames().Any(n => n.Contains("Demo")), "Plugin contains no embedded demo resources");
-            Check(!typeof(Starfin.Dvd.MenuNavigationBuilder).Assembly.GetManifestResourceNames().Any(n => n.EndsWith("menu-map.json")), "Core contains no prepared maps");
+            Check(!typeof(Starfin.Dvd.NativeNavigationProfile).Assembly.GetManifestResourceNames().Any(n => n.EndsWith("menu-map.json")), "Core contains no prepared maps");
         }
         finally
         {

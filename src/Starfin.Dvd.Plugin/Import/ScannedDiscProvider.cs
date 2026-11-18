@@ -7,6 +7,9 @@ namespace Starfin.Dvd.Plugin.Import;
 /// <summary>Projects persisted imports into a path-free client contract. Catalog records are always read fresh.</summary>
 public sealed class ScannedDiscProvider(LibraryStore store, ILogger<ScannedDiscProvider> logger) : IDvdDiscProvider
 {
+    private readonly object _cacheGate = new();
+    private readonly Dictionary<Guid, (string Key, DvdDisc Disc)> _cache = [];
+    public bool IsAvailable(string discId) => Guid.TryParse(discId, out var id) && store.FindDisc(id) is { } match && IsVisible(match.Disc);
     public LibraryCatalog Catalog() => store.Read();
 
     // Retain missing records/assets internally for recovery, but withdraw them
@@ -18,10 +21,21 @@ public sealed class ScannedDiscProvider(LibraryStore store, ILogger<ScannedDiscP
         if (!Guid.TryParse(discId, out Guid id)) return null;
         try
         {
-            var match = store.Read().Libraries.Where(l => l.Enabled).SelectMany(l => l.Discs.Select(d => (Library: l, Disc: d)))
-                .FirstOrDefault(x => x.Disc.Id == id);
-            if (match.Disc is null || !IsVisible(match.Disc)) return null;
-            return Load(match.Library, match.Disc);
+            var found = store.FindDisc(id);
+            if (found is not { } match || !IsVisible(match.Disc)) { lock (_cacheGate) _cache.Remove(id); return null; }
+            string key = JsonSerializer.Serialize(new { match.Library.Path, match.Disc.RelativePath, match.Disc.Name,
+                match.Disc.ManifestPath, match.Disc.SourceModifiedUtc, Current = match.Disc.State is not ("missing" or "unverified") });
+            lock (_cacheGate)
+            {
+                if (_cache.TryGetValue(id, out var cached) && cached.Key == key) return cached.Disc;
+            }
+            var disc = Load(match.Library, match.Disc);
+            lock (_cacheGate)
+            {
+                if (_cache.Count >= 128) _cache.Remove(_cache.Keys.First());
+                _cache[id] = (key, disc);
+            }
+            return disc;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or KeyNotFoundException or ArgumentException)
         {
@@ -69,7 +83,6 @@ public sealed class ScannedDiscProvider(LibraryStore store, ILogger<ScannedDiscP
             }
         }
         disc.AsObject().Remove("reviewedInterpretation");
-        var playable = new HashSet<int>();
         var manifest = new JsonObject
         {
             ["schemaVersion"] = "starfin-dvd-disc/2", ["id"] = id, ["libraryId"] = library.Id.ToString("D"), ["name"] = record.Name,
@@ -84,6 +97,6 @@ public sealed class ScannedDiscProvider(LibraryStore store, ILogger<ScannedDiscP
             catch (UnauthorizedAccessException) { return null; }
         }
         return new(id, record.Name, source, record.SourceModifiedUtc, record.State is not ("missing" or "unverified"), generation,
-            JsonSerializer.SerializeToElement(manifest), playable, Open);
+            JsonSerializer.SerializeToElement(manifest), Open);
     }
 }

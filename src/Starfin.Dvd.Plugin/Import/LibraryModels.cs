@@ -9,6 +9,7 @@ public sealed class LibraryCatalog
 {
     public string SchemaVersion { get; set; } = "starfin-dvd-libraries/1";
     public List<LibraryRecord> Libraries { get; set; } = [];
+    internal LibraryCatalog Copy() => new() { SchemaVersion = SchemaVersion, Libraries = Libraries.Select(l => l.Copy()).ToList() };
 }
 
 public sealed class LibraryRecord
@@ -19,10 +20,12 @@ public sealed class LibraryRecord
     public bool Enabled { get; set; } = true;
     public DateTimeOffset? LastScanUtc { get; set; }
     public List<DiscRecord> Discs { get; set; } = [];
+    internal LibraryRecord Copy() { var copy = (LibraryRecord)MemberwiseClone(); copy.Discs = Discs.Select(d => d.Copy()).ToList(); return copy; }
 }
 
 public sealed class DiscRecord
 {
+    internal DiscRecord Copy() => (DiscRecord)MemberwiseClone();
     public Guid Id { get; set; }
     public string Name { get; set; } = "";
     public string RelativePath { get; set; } = "";
@@ -35,8 +38,6 @@ public sealed class DiscRecord
     public string? ProcessingProfile { get; set; }
     public string? NavigationProfile { get; set; }
     public string? NavigationStatus { get; set; }
-    public int SupportedButtons { get; set; }
-    public int UnsupportedButtons { get; set; }
     public DateTimeOffset? CompletedUtc { get; set; }
     public int? Year { get; set; }
     public string? PosterPath { get; set; }

@@ -16,26 +16,27 @@ public sealed class PlaybackException(int statusCode, string code, string messag
 
 public sealed class DvdPlaybackSource(IDvdDiscProvider provider, DvdPlaybackSettings settings)
 {
-    public string IsoPath(string discId) => Disc(discId).SourcePath;
-    public string Route(string discId) => Disc(discId).Route;
     private DvdDisc Disc(string discId) => provider.Find(discId)
         ?? throw new PlaybackException(404, "unknown-disc", "Unknown DVD.");
     public string FfmpegPath => settings.FfmpegPath;
-    public bool IsAvailable(string discId)
+    public bool IsAvailable(string discId) => IsAvailable(provider.Find(discId));
+    public bool IsAvailable(DvdDisc? disc)
     {
-        try { RequireAvailable(discId); return true; }
+        if (disc is null) return false;
+        try { RequireAvailable(disc); return true; }
         catch (Exception e) when (e is PlaybackException or IOException or UnauthorizedAccessException) { return false; }
     }
 
     public (string IsoPath, string FfmpegPath) RequireAvailable(string discId)
+        => RequireAvailable(Disc(discId));
+
+    public (string IsoPath, string FfmpegPath) RequireAvailable(DvdDisc definition)
     {
-        // Capture paths once: saving settings must not switch inputs midway through a start.
-        string isoPath = IsoPath(discId), ffmpegPath = FfmpegPath;
-        var definition = Disc(discId);
+        string isoPath = definition.SourcePath, ffmpegPath = FfmpegPath;
         if (!definition.SourceCurrent) throw new PlaybackException(409, "source-changed", "Scan this DVD again before playback.");
-        if (!File.Exists(isoPath) || !File.Exists(ffmpegPath)) throw new PlaybackException(503, "source-unavailable", "DVD playback is not ready. Check DVD locations and reader status in the Starfin DVD settings page.");
+        if (!File.Exists(isoPath) || !File.Exists(ffmpegPath)) throw new PlaybackException(503, "source-unavailable", "DVD playback is not ready. Check the ISO location and bundled FFmpeg installation.");
         // Only scanned server paths are used. Size/time checks detect changed sources.
-        var expected = Disc(discId).Manifest.GetProperty("disc").GetProperty("sourceBytes").GetInt64();
+        var expected = definition.Manifest.GetProperty("disc").GetProperty("sourceBytes").GetInt64();
         if (new FileInfo(isoPath).Length != expected)
             throw new PlaybackException(409, "source-changed", "The ISO size differs from the scanned DVD.");
         if (definition.SourceModifiedUtc is DateTime modified && new FileInfo(isoPath).LastWriteTimeUtc != modified)

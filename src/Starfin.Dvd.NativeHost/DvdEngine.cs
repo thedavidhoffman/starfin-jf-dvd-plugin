@@ -279,11 +279,8 @@ sealed class DvdEngine : IDisposable
     {
         playback = Guid.NewGuid();
         string directory = Path.Combine(root, playback.ToString("N")); Directory.CreateDirectory(directory);
-        var start = new ProcessStartInfo(ffmpeg) { WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true,
-            RedirectStandardInput = true, RedirectStandardError = true };
-        foreach (string arg in EncoderArguments(first.Audio, first.AudioFormat)) start.ArgumentList.Add(arg);
-        using var process = Process.Start(start) ?? throw new IOException("FFmpeg did not start."); encoder = process;
-        var errors = process.StandardError.ReadToEndAsync(token);
+        using var output = new DvdTranscoder(ffmpeg, directory, first.Audio, first.AudioFormat, token);
+        var process = output.Process; encoder = process;
         state = "preparingPlayback";
         Emit(new { state, playbackId = playback, title = first.Title, chapter = first.Chapter, audio = first.Audio });
         var point = first;
@@ -299,8 +296,7 @@ sealed class DvdEngine : IDisposable
                     await process.StandardInput.BaseStream.WriteAsync(point.Data.AsMemory(0, point.Length), token);
                     eventCount = 0; eventWatch.Restart();
                 }
-                string playlist = Path.Combine(directory, "index.m3u8");
-                if (!ready && PlaylistReady(playlist))
+                if (!ready && output.Ready())
                 { ready = true; state = "playing"; Emit(new { state, playbackId = playback }); }
                 point = Read();
                 // Title video may contain timed button overlays (e.g. Fast Play).
@@ -310,54 +306,11 @@ sealed class DvdEngine : IDisposable
                      point.Audio != first.Audio || point.Domain != 2 && point.Navigation is not null))
                 { pending = point; break; }
             }
-            process.StandardInput.Close();
-            await process.WaitForExitAsync(token).WaitAsync(TimeSpan.FromSeconds(30), token);
-            string diagnostic = await errors;
-            File.WriteAllText(Path.Combine(directory, "ffmpeg.log"), diagnostic);
-            if (process.ExitCode != 0 || !File.Exists(Path.Combine(directory, "index.m3u8"))) throw new IOException("DVD encoding failed.");
-            // Single-frame DVD transition cells can produce a rounded target of zero.
-            // Keep media/timestamps intact while giving HLS clients a positive target.
-            string playlistPath = Path.Combine(directory, "index.m3u8");
-            string playlistText = File.ReadAllText(playlistPath);
-            string compatiblePlaylist = System.Text.RegularExpressions.Regex.Replace(playlistText,
-                @"(?m)^#EXT-X-TARGETDURATION:0\r?$", "#EXT-X-TARGETDURATION:1");
-            if (compatiblePlaylist != playlistText)
-            {
-                File.WriteAllText(playlistPath + ".tmp", compatiblePlaylist);
-                File.Move(playlistPath + ".tmp", playlistPath, overwrite: true);
-            }
+            await output.CompleteAsync(token);
             state = "awaitingCompletion";
             Emit(new { state, playbackId = playback, encodingComplete = true });
         }
-        finally { if (!process.HasExited) process.Kill(true); encoder = null; }
-    }
-
-    private static IEnumerable<string> EncoderArguments(int audio, int format)
-    {
-        string[] arguments = ["-hide_banner", "-loglevel", "warning", "-nostdin", "-y",
-        "-readrate", "1", "-readrate_initial_burst", "8", "-readrate_catchup", "1", "-f", "mpeg", "-i", "pipe:0",
-        "-map", "0:v:0", "-sn", "-dn", "-map_metadata", "-1", "-map_chapters", "-1",
-        "-vf", "bwdif=mode=send_frame", "-c:v", "libx264", "-preset", "fast", "-crf", "16", "-pix_fmt", "yuv420p", "-maxrate", "8000k",
-        "-bufsize", "16000k", "-fps_mode", "passthrough", "-g", "60", "-keyint_min", "1", "-force_key_frames", "expr:gte(t,n_forced*2)",
-        "-bf", "0", "-sc_threshold", "0", "-flags", "+cgop", "-c:a", "aac", "-ac", "2", "-b:a", "192k", "-ar", "48000",
-        "-f", "hls", "-hls_time", "2", "-hls_playlist_type", "event", "-hls_list_size", "0", "-hls_start_number_source", "generic",
-        "-start_number", "0", "-hls_segment_type", "mpegts", "-hls_flags", "independent_segments+temp_file", "-hls_segment_filename", "segment-%d.ts", "index.m3u8"];
-        int index = Array.IndexOf(arguments, "-sn");
-        var list = arguments.ToList();
-        if (audio < 0 || format == 65535) list.Insert(index, "-an");
-        else
-        {
-            int baseId = format switch { 0 => 0x80, 2 or 3 => 0xc0, 4 => 0xa0, 6 => 0x88, _ => throw new IOException("Selected DVD audio format is not supported.") };
-            // DVD attributes may declare a stream absent from a short transition cell.
-            // Preserve the selected physical stream when present; otherwise remain silent.
-            list.InsertRange(index, ["-map", $"0:i:0x{baseId + audio:x}?"]);
-        }
-        return list;
-    }
-    private static bool PlaylistReady(string path)
-    {
-        try { using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); using var reader = new StreamReader(file); return reader.ReadToEnd().Split("#EXTINF:").Length >= 4; }
-        catch (IOException) { return false; }
+        finally { encoder = null; }
     }
 
     private async Task CancelWorker()

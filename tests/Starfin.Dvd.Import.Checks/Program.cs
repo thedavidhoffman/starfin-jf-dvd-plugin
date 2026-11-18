@@ -164,7 +164,7 @@ if (args.Length > 1 && args[0] is "--upgrade-data" or "--metadata-data")
     store.Update(c => { foreach (var l in c.Libraries) l.Enabled = false; c.Libraries.Add(library); });
     scanner.Start(library.Id); await Wait();
     var upgraded = store.Read().Libraries.Single(l => l.Id == library.Id);
-    Check(upgraded.Discs.All(d => d.State == "ready" && d.NavigationProfile == Starfin.Dvd.MenuNavigationBuilder.Profile), "Old import upgrades navigation profile");
+    Check(upgraded.Discs.All(d => d.State == "ready" && d.NavigationProfile == Starfin.Dvd.NativeNavigationProfile.Profile), "Old import upgrades navigation profile");
     if (args[0] == "--upgrade-data") Check(log.Read(null, 500).Lines.Any(l => l.Contains("reusing unchanged images")), "Upgrade reuses extracted media");
     else Check(scanner.Status.Skipped == library.Discs.Count && scanner.Status.Imported == 0, "Metadata-only scan skips all media/navigation processing");
     Check(upgraded.Discs.All(d => d.MetadataId is not null && app.Services.GetRequiredService<MetadataStore>().Read(d.MetadataId) is not null), "Scans create metadata for every ready disc");
@@ -172,7 +172,7 @@ if (args.Length > 1 && args[0] is "--upgrade-data" or "--metadata-data")
     {
         using var manifest = JsonDocument.Parse(File.ReadAllText(store.ResolveDataFile(disc.ManifestPath!)));
         Check(manifest.RootElement.GetProperty("navigationStatus").GetString() != "reviewed", "Upgrade uses only generic navigation");
-        Console.WriteLine($"{disc.Name}: {disc.NavigationStatus}, initial={manifest.RootElement.GetProperty("initialScreen")}, supported={disc.SupportedButtons}, unsupported={disc.UnsupportedButtons}");
+        Console.WriteLine($"{disc.Name}: {disc.NavigationStatus}");
         var previous = library.Discs.Single(d => d.Id == disc.Id);
         if (args[0] == "--metadata-data") Check(previous.ManifestPath == disc.ManifestPath, "Metadata does not replace published asset generation");
         using var before = JsonDocument.Parse(File.ReadAllText(Path.Combine(originalRoot, previous.ManifestPath!)));

@@ -1,0 +1,116 @@
+using System.Reflection;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
+using Starfin.Dvd.Plugin;
+using Starfin.Dvd.Plugin.Configuration;
+using Starfin.Dvd.Plugin.Import;
+
+static class HardeningChecks
+{
+    public static async Task Run(IServiceProvider services)
+    {
+        int count = 0;
+        void Check(bool value, string message) { if (!value) throw new Exception(message); count++; }
+        string root = Path.GetFullPath("artifacts/hardening-checks/" + Guid.NewGuid().ToString("N"));
+        var paths = new ImportPaths(root, root + "-scratch");
+        var store = new LibraryStore(paths);
+        Guid library = Guid.NewGuid(), disc = Guid.NewGuid();
+        string manifest = $"discs/{disc:N}/{Guid.NewGuid():N}/manifest.json";
+        string absolute = store.ResolveDataFile(manifest);
+        Directory.CreateDirectory(Path.GetDirectoryName(absolute)!);
+        File.WriteAllText(absolute, """{"disc":{"menuAssets":[],"sourceBytes":0},"assets":[]}""");
+        store.Update(c => c.Libraries.Add(new() { Id = library, Name = "Test", Path = root,
+            Discs = [new() { Id = disc, Name = "Disc", RelativePath = "disc.iso", State = "ready", ManifestPath = manifest }] }));
+        var detached = store.Read(); detached.Libraries[0].Discs[0].Name = "Changed";
+        Check(store.FindDisc(disc)!.Value.Disc.Name == "Disc", "Catalog snapshots must be detached");
+        var found = store.FindDisc(disc)!.Value; found.Disc.State = "missing";
+        Check(store.FindDisc(disc)!.Value.Disc.State == "ready", "Indexed lookup must be detached");
+        var provider = new ScannedDiscProvider(store, NullLogger<ScannedDiscProvider>.Instance);
+        var first = provider.Find(disc.ToString());
+        Check(first is not null && ReferenceEquals(first, provider.Find(disc.ToString())), "Immutable manifests are reused");
+        store.Update(c => c.Libraries[0].Discs[0].Name = "Renamed");
+        Check(provider.Find(disc.ToString())?.Name == "Renamed", "Catalog writes invalidate cached projections");
+        var external = store.Read(); external.Libraries[0].Discs[0].State = "missing";
+        LibraryStore.AtomicJson(Path.Combine(root, "libraries.json"), external);
+        Check(!provider.IsAvailable(disc.ToString()) && provider.Find(disc.ToString()) is null, "External catalog changes withdraw missing discs");
+
+        var locks = new MetadataLocks();
+        Guid one = Guid.NewGuid();
+        var lease = await locks.AcquireAsync(one, default);
+        var waiting = locks.AcquireAsync(one, default);
+        Check(!waiting.IsCompleted, "Same title waits for current metadata work");
+        using (await locks.AcquireAsync(Guid.NewGuid(), default).WaitAsync(TimeSpan.FromSeconds(2)))
+            Check(!waiting.IsCompleted, "Unrelated title proceeds independently");
+        using (var cancelled = new CancellationTokenSource())
+        {
+            var task = locks.AcquireAsync(one, cancelled.Token); cancelled.Cancel();
+            try { await task; throw new Exception("Cancelled waiter acquired lock"); }
+            catch (OperationCanceledException) { count++; }
+        }
+        lease.Dispose(); lease.Dispose();
+        (await waiting.WaitAsync(TimeSpan.FromSeconds(2))).Dispose();
+        using (await locks.AcquireAsync(one, default).WaitAsync(TimeSpan.FromSeconds(2))) count++;
+
+        var metadata = new MetadataStore(paths);
+        var value = new DvdMetadata { Id = Guid.NewGuid(), PosterFile = "poster-current.jpg" };
+        string posters = metadata.DirectoryFor(value.Id); Directory.CreateDirectory(posters);
+        foreach (string name in new[] { "poster-current.jpg", "poster-old.jpg", "poster-new.jpg", "unrelated.txt" })
+            File.WriteAllText(Path.Combine(posters, name), "fixture");
+        foreach (string name in new[] { "poster-current.jpg", "poster-old.jpg", "unrelated.txt" })
+            File.SetLastWriteTimeUtc(Path.Combine(posters, name), DateTime.UtcNow.AddHours(-2));
+        metadata.Save(value);
+        Check(!File.Exists(Path.Combine(posters, "poster-old.jpg")), "Old superseded posters are collected");
+        Check(File.Exists(Path.Combine(posters, "poster-current.jpg")) && File.Exists(Path.Combine(posters, "poster-new.jpg"))
+            && File.Exists(Path.Combine(posters, "unrelated.txt")), "Current posters, grace period and unrelated files survive");
+
+        string media = Path.Combine(root, "media"); Guid active = Guid.NewGuid(), old = Guid.NewGuid();
+        string activePath = Path.Combine(media, active.ToString("N")), oldPath = Path.Combine(media, old.ToString("N"));
+        Directory.CreateDirectory(activePath); Directory.CreateDirectory(oldPath);
+        var obsolete = new Dictionary<string, DateTimeOffset>();
+        DvdSessionMedia.Prune(media, active, obsolete, _ => throw new Exception("Unexpected cleanup failure"));
+        Check(Directory.Exists(oldPath), "Interrupted media has in-flight grace period");
+        obsolete[oldPath] = DateTimeOffset.UtcNow.AddMinutes(-2);
+        DvdSessionMedia.Prune(media, active, obsolete, _ => throw new Exception("Unexpected cleanup failure"));
+        Check(!Directory.Exists(oldPath) && Directory.Exists(activePath), "Only obsolete playback directories are collected");
+        File.WriteAllText(Path.Combine(activePath, "index.m3u8"), "#EXTM3U");
+        Check(DvdSessionMedia.Read(activePath, "index.m3u8").Mime == "application/vnd.apple.mpegurl", "Playlist remains readable");
+        try { DvdSessionMedia.Read(activePath, "../libraries.json"); throw new Exception("Traversal accepted"); }
+        catch (PlaybackException) { count++; }
+
+        var discovery = new DvdFfmpegDiscovery(services.GetRequiredService<MediaBrowser.Controller.MediaEncoding.IMediaEncoder>(),
+            services.GetRequiredService<IHostApplicationLifetime>());
+        void Set(string name, object value) => typeof(DvdFfmpegDiscovery).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(discovery, value);
+        string reader = Path.Combine(root, "reader.fixture"); File.WriteAllText(reader, "fixture");
+        var ready = new DvdReaderStatus("ready", reader, "fixture");
+        Set("_pending", Task.FromResult(ready)); Set("_expires", DateTimeOffset.MinValue);
+        Check(discovery.GetStatus() == ready, "Expiry starts refresh without losing working reader");
+        // Replace the probe with a controlled in-flight task to exercise warm-cache behavior deterministically.
+        Set("_pending", new TaskCompletionSource<DvdReaderStatus>().Task);
+        Check(discovery.GetStatus() == ready, "Pending refresh retains reader");
+        Set("_pending", Task.FromResult(new DvdReaderStatus("unavailable", null, "fixture")));
+        Set("_expires", DateTimeOffset.UtcNow.AddMinutes(1));
+        Check(discovery.GetStatus().State == "unavailable", "Failed completed refresh withdraws stale reader");
+
+        // Seed session state without launching a DVD/helper: failure and heartbeat cleanup
+        // must not require a playable ISO or keep terminal sessions alive indefinitely.
+        var manager = services.GetRequiredService<DvdSessionManager>();
+        var managerType = typeof(DvdSessionManager);
+        var sessionType = managerType.GetNestedType("Session", BindingFlags.NonPublic)!;
+        var registry = (System.Collections.IDictionary)managerType.GetField("sessions", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(manager)!;
+        Guid sessionId = Guid.NewGuid();
+        string sessionPath = Path.Combine(services.GetRequiredService<MediaBrowser.Common.Configuration.IApplicationPaths>().TempDirectory,
+            "starfin-dvd-sessions", sessionId.ToString("N"));
+        var session = Activator.CreateInstance(sessionType, sessionId, "fixture", disc.ToString(), sessionPath)!;
+        registry.Add(sessionId, session);
+        managerType.GetMethod("Fail", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(manager, [session, "fixture failure"]);
+        Check((bool)sessionType.GetField("ResourcesReleased")!.GetValue(session)!, "Failed session releases active capacity immediately");
+        var expired = DateTimeOffset.UtcNow.AddMinutes(-3);
+        sessionType.GetField("TerminalSince")!.SetValue(session, expired);
+        managerType.GetMethod("Touch", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(manager, [session]);
+        Check((DateTimeOffset)sessionType.GetField("TerminalSince")!.GetValue(session)! == expired, "Heartbeat cannot extend terminal retention");
+        managerType.GetMethod("SafeSweep", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(manager, null);
+        Check(!registry.Contains(sessionId), "Maintenance retires terminal session despite heartbeat");
+        Console.WriteLine($"Passed {count} hardening checks. Isolated data: {root}");
+    }
+}

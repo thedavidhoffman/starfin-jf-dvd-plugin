@@ -42,17 +42,21 @@ window.ApiClient={getUrl:p=>'/'+p,accessToken:()=> 'preview-only',getJSON:async(
  if(p.endsWith('/Libraries'))return JSON.parse(JSON.stringify({...fixture,dataPath:'preview data',scan:previewScan}));
  if(p.endsWith('/Scan'))return previewScan={state:'running',running:true,jobId:'job',libraryId:fixture.catalog.libraries[0].id,stage:'Scanning disc',processed:1,total:9};
  if(p.endsWith('/Cancel'))return previewScan={...previewScan,state:'cancelled',running:false};
+ if(p.endsWith('/Search'))return {results:[{candidateId:'choice',name:'Identified fixture',year:2000,type:'Movie'}],errors:[]};
+ if(p.endsWith('/Apply'))return {message:'Metadata saved'};
  if(p.endsWith('/Metadata'))return {queryName:'Buck Rogers',queryYear:1979,metadata:fixture.metadata['title-0']};
  if(p.endsWith('/Log'))return {lines:[],hasOlder:false};
  throw Error('Unhandled preview request '+p);
 }};
-window.Dashboard={DirectoryBrowser:class {show(o){let d=document.createElement('dialog');d.innerHTML='<h2>Select a server folder</h2><p>Local preview picker</p><input value="X:\\\\New library"><button>Use this folder</button><button>Cancel</button>';document.body.append(d);this.d=d;d.querySelectorAll('button')[0].onclick=()=>o.callback(d.querySelector('input').value);d.querySelectorAll('button')[1].onclick=()=>this.close();d.showModal();}close(){if(this.d){this.d.close();this.d.remove();}}}};
+window.Dashboard={DirectoryBrowser:class {show(o){window.previewPickerOptions=o;let d=document.createElement('dialog');d.innerHTML='<h2>Select a server folder</h2><p>Local preview picker</p><input value="X:\\\\New library"><button>Use this folder</button><button>Cancel</button>';document.body.append(d);this.d=d;d.querySelectorAll('button')[0].onclick=()=>o.callback(d.querySelector('input').value);d.querySelectorAll('button')[1].onclick=()=>this.close();d.showModal();}close(){if(this.d){this.d.close();this.d.remove();}}}};
 addEventListener('DOMContentLoaded',()=>document.querySelector('#StarfinDvdConfigPage').dispatchEvent(new Event('pageshow')));
 `;
 const css = `<style>body{margin:0;background:#141416;color:#eee;font:15px system-ui} .content-primary{padding:24px 30px} h1{font-size:28px}button,input{font:inherit}button.raised{border:0;border-radius:5px;background:#33363a;color:#eee;padding:10px 15px;margin:5px 5px 5px 0;cursor:pointer}button.button-submit{background:#00a4dc;color:#fff}button:disabled{opacity:.45;cursor:default}.inputContainer{margin:15px 0}.inputLabel{display:block}input{background:#282a30;color:#eee;border:1px solid #666;padding:8px}dialog{color:#eee;background:#25262b;border:1px solid #666;border-radius:8px;padding:24px}#previewLabel{padding:8px 30px;background:#222;color:#aaa;font-size:12px}</style>`;
-http.createServer((req,res)=>{
+const server = http.createServer((req,res)=>{
     const match=req.url.match(/^\/poster\/(\d+)/);
     if(match){if(req.headers.authorization!=='MediaBrowser Token="preview-only"'){res.writeHead(401);res.end();return;}const file=posters[names[+match[1]]];if(file&&fs.existsSync(file)){res.setHeader('Content-Type',file.endsWith('.png')?'image/png':'image/jpeg');res.end(fs.readFileSync(file));return;}res.writeHead(404);res.end();return;}
     res.setHeader('Content-Type','text/html; charset=utf-8');
     res.end(fs.readFileSync(source,'utf8').replace('</head>',css+'<script>'+stub+'</script></head>').replace('<body>','<body><div id="previewLabel">LOCAL PREVIEW · Fixture data · Production Jellyfin is untouched</div>'));
-}).listen(8765,'127.0.0.1',()=>console.log('Preview: http://127.0.0.1:8765/ (or /?empty)'));
+});
+module.exports = server;
+if (require.main === module) server.listen(8765,'127.0.0.1',()=>console.log('Preview: http://127.0.0.1:8765/ (or /?empty)'));

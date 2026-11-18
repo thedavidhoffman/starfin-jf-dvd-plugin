@@ -35,3 +35,8 @@ venv/
 # Test output
 TestResults/
 coverage/
+
+# JavaScript development dependencies and browser check output
+**/node_modules/
+tests/test-results/
+tests/playwright-report/
