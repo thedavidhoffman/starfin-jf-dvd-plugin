@@ -296,7 +296,7 @@ public sealed class DvdSessionManager : IDisposable
         return new { schemaVersion = "starfin-dvd-session/1", sessionId = s.Id, revision = s.Revision, state = s.State, error = s.Error,
             statusPath = route, commandPath = route + "/Commands", heartbeatPath = route + "/Heartbeat", stopPath = route,
             heartbeatIntervalSeconds = 30, idleTimeoutSeconds = 120, paused = s.Paused,
-            capabilities = new { canPause = true, canSeek = false, canResume = false, subtitles = false, angleSwitching = false, dvdMenu = true,
+            capabilities = new { canPause = true, canSeek = false, canResume = false, subtitles = true, angleSwitching = false, dvdMenu = true,
                 transportVersion = 1, returnToLastMenu = true, previous = false, next = false, chapterSelection = false, titleTimeline = false },
             transport = new { canPause = s.Playback != null && s.State is ("playing" or "awaitingCompletion"),
                 canRequestMenu = s.State is "menu" or "playing" or "awaitingCompletion" or "still",

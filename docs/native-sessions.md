@@ -119,8 +119,15 @@ events after changing playback IDs. A mismatched ID returns 409.
   patch, licenses and helper source are bundled in `dvdnav/`.
 - Region 1 and English are initial defaults; authored language/audio menu choices
   persist in the native VM. User-configurable defaults remain future work.
-- Pause and authored continuation are supported. Seeking, exact resume, subtitle
-  rendering, angle switching and watched-state updates are not implemented.
+- Pause and authored continuation are supported. Seeking, exact resume,
+  angle switching and watched-state updates are not implemented.
+- DVD-menu-selected subtitles and Info Text are burned into title video by the
+  server. `capabilities.subtitles` is true for this support; it does not advertise
+  a client subtitle picker, separate subtitle URLs, or selectable HLS renditions.
+  Starfin continues playing the returned video normally. Turning subtitles off
+  suppresses ordinary captions while retaining DVD-authored forced displays.
+  Selection/palette changes can end the current playback unit; use the existing
+  EOF/`complete` flow to continue with its replacement. No rescan is required.
 - Core menu presentation freezes navigation at the first interactive NAV packet
   and uses the extracted preview. It is not yet a continuously clocked DVD player:
   changing button layouts, timed/automatic button activation and counter-sensitive

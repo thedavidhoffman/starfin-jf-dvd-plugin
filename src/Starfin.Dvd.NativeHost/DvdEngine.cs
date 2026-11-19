@@ -16,6 +16,7 @@ sealed partial class DvdEngine : IDisposable
     private Point? displayedMenu, savedMenu;
     private long generation;
     private int vts, domain, cell;
+    private string? subpicturePalette;
     private Point? pending;
     private Task? worker;
     private CancellationTokenSource? cancellation;
@@ -45,6 +46,7 @@ sealed partial class DvdEngine : IDisposable
     {
         CloseDisc();
         vts = domain = cell = 0; pending = null;
+        subpicturePalette = null;
         var callbacks = new Native.LogCallbacks { Log = Marshal.GetFunctionPointerForDelegate(logger) };
         Check(Native.dvdnav_open2(out handle, 0, ref callbacks, iso));
         owner = handle;
@@ -91,6 +93,7 @@ sealed partial class DvdEngine : IDisposable
                 if (handle != owner) Native.dvdnav_free_dup(handle);
                 handle = restored;
                 vts = menu.Vts; domain = menu.Domain; cell = menu.Cell;
+                subpicturePalette = menu.Palette;
                 opening = false; eventCount = 0; eventWatch.Restart();
                 // Publish the saved NAV directly; reading ahead could leave this menu.
                 ShowMenu(menu, capture: false);
@@ -183,6 +186,7 @@ sealed partial class DvdEngine : IDisposable
         if (++eventCount > 100000 || eventWatch.Elapsed > TimeSpan.FromSeconds(45)) throw new IOException("DVD navigation exceeded its event/time budget.");
         byte[] block = new byte[2048];
         Check(Native.dvdnav_get_next_block(handle, block, out int ev, out int length));
+        if (ev == 10) subpicturePalette = DvdSubpicture.ReadPalette(block.AsSpan(0, length));
         if (ev == 5) { vts = BitConverter.ToInt32(block, 8); domain = BitConverter.ToInt32(block, 12); }
         if (ev == 6) cell = BitConverter.ToInt32(block, 0);
         if (ev == 7)
@@ -196,7 +200,7 @@ sealed partial class DvdEngine : IDisposable
             var nav = NavReader.ParseSector(block, sector);
             return new(ev, block, length, vts, domain, cell, title, pgc, program, chapter, sector,
                 Native.dvdnav_get_active_audio_stream(handle), Native.dvdnav_get_active_spu_stream(handle), nav,
-                Native.dvdnav_audio_stream_format(handle, unchecked((byte)Native.dvdnav_get_active_audio_stream(handle))));
+                Native.dvdnav_audio_stream_format(handle, unchecked((byte)Native.dvdnav_get_active_audio_stream(handle))), subpicturePalette);
         }
         return new(ev, block, length, vts, domain, cell);
     }
@@ -248,6 +252,7 @@ sealed partial class DvdEngine : IDisposable
         if (Native.dvdnav_dup(out nint probe, handle) != 1) return first;
         nint original = handle;
         var previous = (vts, domain, cell);
+        string? previousPalette = subpicturePalette;
         bool committed = false;
         handle = probe;
         eventCount = 0; eventWatch.Restart();
@@ -304,6 +309,7 @@ sealed partial class DvdEngine : IDisposable
             {
                 handle = original;
                 (vts, domain, cell) = previous;
+                subpicturePalette = previousPalette;
                 Native.dvdnav_free_dup(probe);
             }
             eventCount = 0; eventWatch.Restart();
@@ -364,11 +370,13 @@ sealed partial class DvdEngine : IDisposable
     {
         playback = Guid.NewGuid();
         string directory = Path.Combine(root, playback.ToString("N")); Directory.CreateDirectory(directory);
-        using var output = new DvdTranscoder(ffmpeg, directory, first.Audio, first.AudioFormat, token);
+        var subpicture = DvdSubpicture.Select(first.Subtitle, first.Palette, first.Domain == 2);
+        using var output = new DvdTranscoder(ffmpeg, directory, first.Audio, first.AudioFormat, token, subpicture);
         var process = output.Process; encoder = process;
         state = "preparingPlayback";
         Emit(new { state, playbackId = playback, title = first.Title, titleSet = first.Vts,
-            pgc = first.Pgc, domain = first.Domain, chapter = first.Chapter, audio = first.Audio });
+            pgc = first.Pgc, domain = first.Domain, chapter = first.Chapter, audio = first.Audio,
+            subpictureStream = subpicture?.Stream, forcedSubpicturesOnly = subpicture?.ForcedOnly });
         var point = first;
         bool ready = false;
         try
@@ -380,6 +388,8 @@ sealed partial class DvdEngine : IDisposable
                 if (point.Event is 0 or 7)
                 {
                     await process.StandardInput.BaseStream.WriteAsync(point.Data.AsMemory(0, point.Length), token);
+                    if (ReferenceEquals(point, first) && subpicture is not null)
+                        await process.StandardInput.BaseStream.WriteAsync(subpicture.InitializationPacket(point.Data.AsSpan(0, point.Length)), token);
                     eventCount = 0; eventWatch.Restart();
                 }
                 if (!ready && output.Ready())
@@ -387,9 +397,7 @@ sealed partial class DvdEngine : IDisposable
                 point = Read();
                 // Title video may contain timed button overlays (e.g. Fast Play).
                 // Only menu-domain buttons end playback for our menu presenter.
-                if (point.Event is 2 or 8 or 12 or 13 || point.Event == 7 &&
-                    (point.Vts != first.Vts || point.Domain != first.Domain || point.Title != first.Title || point.Pgc != first.Pgc ||
-                     point.Audio != first.Audio || point.Domain != 2 && point.Navigation is not null))
+                if (EndsPlaybackUnit(first, point))
                 { pending = point; break; }
             }
             await output.CompleteAsync(token);
@@ -398,6 +406,14 @@ sealed partial class DvdEngine : IDisposable
         }
         finally { encoder = null; }
     }
+
+    private static bool EndsPlaybackUnit(Point first, Point next) =>
+        next.Event is 2 or 8 or 12 or 13 || next.Event == 7 &&
+        (next.Vts != first.Vts || next.Domain != first.Domain || next.Title != first.Title || next.Pgc != first.Pgc ||
+         next.Audio != first.Audio || next.AudioFormat != first.AudioFormat ||
+         DvdSubpicture.Select(next.Subtitle, next.Palette, next.Domain == 2) !=
+             DvdSubpicture.Select(first.Subtitle, first.Palette, first.Domain == 2) ||
+         next.Domain != 2 && next.Navigation is not null);
 
     private async Task CancelWorker()
     {
@@ -412,5 +428,5 @@ sealed partial class DvdEngine : IDisposable
         GC.KeepAlive(logger);
     }
     private sealed record Point(int Event, byte[] Data, int Length, int Vts, int Domain, int Cell,
-        int Title = 0, int Pgc = 0, int Program = 0, int Chapter = 0, uint Sector = 0, int Audio = 0, int Subtitle = 0, NavigationSnapshot? Navigation = null, int AudioFormat = 65535);
+        int Title = 0, int Pgc = 0, int Program = 0, int Chapter = 0, uint Sector = 0, int Audio = 0, int Subtitle = 0, NavigationSnapshot? Navigation = null, int AudioFormat = 65535, string? Palette = null);
 }

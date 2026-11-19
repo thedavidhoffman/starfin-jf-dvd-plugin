@@ -63,6 +63,8 @@ Supported functionality includes:
   that experience. Authored transitions remain when they cannot be safely skipped.
 - Streaming selected content, play/pause, DVD main-menu navigation and return to
   the last menu within the same session.
+- DVD-menu-selected subtitles and Info Text, rendered into the streamed video
+  with the disc's colors and timing, including forced-display subpictures.
 - Custom Home and library artwork, image resizing, and configuration/operation logs.
 - Duration-only runtime information for supported linear titles (available in
   package 0.1.42 and later).
@@ -71,7 +73,7 @@ Current limitations:
 
 - Seeking and scrubbing are not supported.
 - Saved playback resume is not supported.
-- Subtitle rendering and angle switching are not supported.
+- Separate client subtitle selection and angle switching are not supported.
 - Jellyfin watched-state updates are not supported.
 - Some dynamic or timed DVD menus are not fully supported; compatibility with
   every DVD is not guaranteed.

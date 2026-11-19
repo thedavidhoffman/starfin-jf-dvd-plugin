@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Starfin.Dvd.NativeHost/*.cs" Exclude="../../src/Starfin.Dvd.NativeHost/Program.cs" Link="NativeHost/%(Filename)%(Extension)" />
+    <Compile Include="../../src/Starfin.Dvd.Core/NavReader.cs" Link="NavReader.cs" />
+    <Compile Include="../../src/Starfin.Dvd.Core/Models.cs" Link="Models.cs" />
+  </ItemGroup>
+</Project>

@@ -7,6 +7,7 @@
   <ItemGroup>
     <Compile Include="../../src/Starfin.Dvd.NativeHost/DvdEngine.cs" Link="DvdEngine.cs" />
     <Compile Include="../../src/Starfin.Dvd.NativeHost/DvdTranscoder.cs" Link="DvdTranscoder.cs" />
+    <Compile Include="../../src/Starfin.Dvd.NativeHost/DvdSubpicture.cs" Link="DvdSubpicture.cs" />
     <Compile Include="../../src/Starfin.Dvd.NativeHost/Native.cs" Link="Native.cs" />
     <Compile Include="../../src/Starfin.Dvd.Core/NavReader.cs" Link="NavReader.cs" />
     <Compile Include="../../src/Starfin.Dvd.Core/Models.cs" Link="Models.cs" />

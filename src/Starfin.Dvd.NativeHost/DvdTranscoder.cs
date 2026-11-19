@@ -8,12 +8,12 @@ sealed class DvdTranscoder : IDisposable
     private readonly string directory;
     private readonly Task<string> errors;
     private long nextProbe;
-    public DvdTranscoder(string ffmpeg, string directory, int audio, int format, CancellationToken token)
+    public DvdTranscoder(string ffmpeg, string directory, int audio, int format, CancellationToken token, DvdSubpicture? subpicture = null)
     {
         this.directory = directory;
         var start = new ProcessStartInfo(ffmpeg) { WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardError = true };
-        foreach (string arg in EncoderArguments(audio, format)) start.ArgumentList.Add(arg);
+        foreach (string arg in EncoderArguments(audio, format, subpicture)) start.ArgumentList.Add(arg);
         Process = Process.Start(start) ?? throw new IOException("FFmpeg did not start.");
         errors = DrainAsync(Process.StandardError, token);
     }
@@ -67,7 +67,7 @@ sealed class DvdTranscoder : IDisposable
         try { errors.Wait(TimeSpan.FromSeconds(2)); } catch (AggregateException e) { Console.Error.WriteLine(e.GetBaseException().Message); }
         Process.Dispose();
     }
-    private static IEnumerable<string> EncoderArguments(int audio, int format)
+    internal static IEnumerable<string> EncoderArguments(int audio, int format, DvdSubpicture? subpicture = null)
     {
         string[] arguments = ["-hide_banner", "-loglevel", "warning", "-nostdin", "-y",
         "-readrate", "1", "-readrate_initial_burst", "8", "-readrate_catchup", "1", "-f", "mpeg", "-i", "pipe:0",
@@ -79,6 +79,17 @@ sealed class DvdTranscoder : IDisposable
         "-start_number", "0", "-hls_segment_type", "mpegts", "-hls_flags", "independent_segments+temp_file+delete_segments", "-hls_segment_filename", "segment-%d.ts", "index.m3u8"];
         int index = Array.IndexOf(arguments, "-sn");
         var list = arguments.ToList();
+        if (subpicture is not null)
+        {
+            int filter = list.IndexOf("-vf");
+            list.RemoveRange(filter, 2);
+            list[list.IndexOf("0:v:0")] = "[dvdVideo]";
+            list.InsertRange(list.IndexOf("-map"), ["-filter_complex",
+                $"[0:v:0]bwdif=mode=send_frame[dvdBase];[dvdBase][0:i:0x{0x20 + subpicture.Stream:x}]overlay=eof_action=pass:repeatlast=0[dvdVideo]"]);
+            list.InsertRange(list.IndexOf("-f"), ["-palette", subpicture.Palette,
+                "-forced_subs_only", subpicture.ForcedOnly ? "1" : "0"]);
+            index = list.IndexOf("-sn");
+        }
         if (audio < 0 || format == 65535) list.Insert(index, "-an");
         else
         {

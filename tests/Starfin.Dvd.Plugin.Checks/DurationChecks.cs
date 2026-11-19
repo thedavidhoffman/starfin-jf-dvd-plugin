@@ -58,6 +58,7 @@ static class DurationChecks
             Event("playing", playback); await Duration(6120, "Playing event retains duration without timing data changes");
             Event("awaitingCompletion", playback); await Duration(6120, "Encoder completion retains runtime until viewer completion");
             var snapshot = await Snapshot();
+            Check(snapshot.GetProperty("capabilities").GetProperty("subtitles").GetBoolean(), "Session advertises DVD-menu-controlled subtitle burn-in");
             Check(!snapshot.GetProperty("capabilities").GetProperty("titleTimeline").GetBoolean()
                 && !snapshot.GetProperty("playback").GetProperty("canSeek").GetBoolean(), "Duration does not enable timeline or seeking");
             Event("preparingPlayback", Guid.NewGuid(), chapter: 4); await Duration(6120, "Chapter entry reports full runtime");

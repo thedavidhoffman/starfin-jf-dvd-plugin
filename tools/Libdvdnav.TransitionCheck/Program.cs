@@ -38,6 +38,7 @@ sealed partial class DvdEngine
                         if (handle != owner) Native.dvdnav_free_dup(handle);
                         handle = Copy(item.Handle);
                         (vts, domain, cell) = (item.Menu.Vts, item.Menu.Domain, item.Menu.Cell);
+                        subpicturePalette = item.Menu.Palette;
                         eventCount = 0; eventWatch.Restart();
                         Check(Native.dvdnav_button_select_and_activate(handle, Native.dvdnav_get_current_nav_pci(handle), button.Number));
                         Point? candidate = NextNav();
@@ -52,22 +53,24 @@ sealed partial class DvdEngine
                             var actualIdentity = Identity();
                             nint result = handle;
                             var resultPosition = (vts, domain, cell);
+                            string? resultPalette = subpicturePalette;
                             string expectedPayload;
                             try
                             {
                             handle = baseline;
                             (vts, domain, cell) = (candidate.Vts, candidate.Domain, candidate.Cell);
+                            subpicturePalette = candidate.Palette;
                             eventCount = 0; eventWatch.Restart();
                             Point? expected = changed ? WalkToDestination() : candidate;
                             if (expected is null || expected.Vts != actual.Vts || expected.Domain != actual.Domain
-                                || expected.Pgc != actual.Pgc || expected.Sector != actual.Sector || Identity() != actualIdentity)
+                                || expected.Pgc != actual.Pgc || expected.Sector != actual.Sector || expected.Palette != actual.Palette || Identity() != actualIdentity)
                                 throw new Exception($"VM destination mismatch: {name}, button {button.Number}");
                             if (!changed && Identity() != originalIdentity) throw new Exception("Fallback altered VM state");
                             nint expectedCopy = Copy(handle);
                             try { handle = expectedCopy; expectedPayload = PayloadHash(); }
                             finally { handle = baseline; Native.dvdnav_free_dup(expectedCopy); }
                             }
-                            finally { handle = result; (vts, domain, cell) = resultPosition; }
+                            finally { handle = result; (vts, domain, cell) = resultPosition; subpicturePalette = resultPalette; }
                             nint verify = Copy(handle);
                             try { handle = verify; if (PayloadHash() != expectedPayload) throw new Exception("Destination payload mismatch"); }
                             finally { handle = result; Native.dvdnav_free_dup(verify); }

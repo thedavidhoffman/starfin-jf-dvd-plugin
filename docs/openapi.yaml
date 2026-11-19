@@ -2609,6 +2609,7 @@ components:
           type: "boolean"
         subtitles:
           type: "boolean"
+          description: "DVD-menu-selected subtitles and Info Text are burned into video by the server, including forced displays. Does not imply a client subtitle picker or separate subtitle tracks."
         angleSwitching:
           type: "boolean"
         dvdMenu:
