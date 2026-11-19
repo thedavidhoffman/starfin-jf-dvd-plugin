@@ -1,4 +1,7 @@
-# Scanned library client contract — 0.1.18
+> Historical working document. For the current contract, see
+> [client integration](../docs/client-integration.md) and [OpenAPI](../docs/openapi.yaml).
+
+# Scanned library client contract â€” 0.1.18
 
 The only discovery path is `Starfin/Dvd/Libraries`. `/Demos` and its media/playback
 routes are removed. All scanned discs use the generic navigation interpreter.
@@ -13,7 +16,7 @@ starting screen means navigation is unavailable, even when the scan completed.
 
 The rest of the scanned-library wire contract below is unchanged.
 
-All endpoints require Jellyfin authentication. Send `Authorization: MediaBrowser …`
+All endpoints require Jellyfin authentication. Send `Authorization: MediaBrowser â€¦`
 for catalogs, manifests, images, MP4 files, HLS playlists and HLS segments.
 Configured libraries are plugin-wide and available to authenticated users; this
 does not implement Jellyfin library-specific user restrictions.

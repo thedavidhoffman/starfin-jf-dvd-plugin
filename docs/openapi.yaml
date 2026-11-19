@@ -1,0 +1,3193 @@
+# Maintained against the current source; see info.description for package status.
+openapi: "3.1.0"
+info:
+  title: "Starfin DVD API"
+  version: "0.1.42"
+  description: "Current contract. Package 0.1.41 introduced /Info and tag URLs; package 0.1.42 adds playback.durationSeconds. Solution builds and isolated HTTP/lifecycle checks pass; real DVD and device verification remain pending. All requests require Jellyfin authentication. Configuration operations require elevated access. No /Version or v aliases. Protocol behavior is documented in transport-controls.md and native-sessions.md. This specification is maintained documentation, not a generated server validation layer. Optional response properties may be omitted; clients must tolerate additional fields. ASP.NET may return application/problem+json ValidationProblem for malformed requests independently of controller-specific error envelopes."
+servers:
+  -
+    url: "{serverBaseUrl}"
+    description: "Include the configured Jellyfin base path and omit a trailing slash."
+    variables:
+      serverBaseUrl:
+        default: "http://localhost:8096"
+        description: "Example: https://media.example.com/jellyfin"
+security:
+  -
+    MediaBrowser: []
+paths:
+  "/Starfin/Dvd/Info":
+    get:
+      operationId: "getInfo"
+      tags:
+        - "Discovery"
+      summary: "Discover the plugin and current Home artwork tag"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Info"
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+              example: "no-store"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+      description: "Call after authentication with a three-second client timeout. No library listing, image extraction, scanning or playback preparation. Availability is not readiness. /Version is removed."
+  "/Starfin/Dvd/Libraries":
+    get:
+      operationId: "getLibraries"
+      tags:
+        - "Libraries"
+      summary: "List enabled DVD libraries"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/LibraryCatalog"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+  "/Starfin/Dvd/Libraries/{libraryId}":
+    parameters:
+      -
+        name: "libraryId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    get:
+      operationId: "getLibrary"
+      tags:
+        - "Libraries"
+      summary: "Read visible disc entries in a library"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Library"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "404":
+          description: "Resource not found."
+  "/Starfin/Dvd/Discs/{discId}/Manifest":
+    parameters:
+      -
+        name: "discId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    get:
+      operationId: "getDiscManifest"
+      tags:
+        - "Libraries"
+      summary: "Read DVD structure and session capabilities"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/DiscManifest"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "404":
+          description: "Resource not found."
+  "/Starfin/Dvd/Images/Home":
+    get:
+      operationId: "getHomeImage"
+      tags:
+        - "Images"
+      summary: "Read HomeImage"
+      responses:
+        "200":
+          description: "Current image."
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+            ETag:
+              description: "Quoted SHA-256 of served Home image bytes, including resized output. Distinct from source artwork tag."
+              schema:
+                type: "string"
+          content:
+            "image/png":
+              schema:
+                type: "string"
+                format: "binary"
+            "image/jpeg":
+              schema:
+                type: "string"
+                format: "binary"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "404":
+          description: "Resource not found."
+        "400":
+          description: "Invalid width."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/ValidationProblem"
+        "503":
+          description: "Service or storage unavailable."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "206":
+          description: "Partial image."
+          content:
+            "application/octet-stream":
+              schema:
+                type: "string"
+                format: "binary"
+          headers:
+            Content-Range:
+              description: "Byte range returned for partial content."
+              schema:
+                type: "string"
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+        "416":
+          description: "Requested range is unsatisfiable."
+        "304":
+          description: "Unchanged. No body; reuse cached image."
+          headers:
+            ETag:
+              description: "Quoted SHA-256 of served Home image bytes, including resized output. Distinct from source artwork tag."
+              schema:
+                type: "string"
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+      description: "Optional width preserves aspect ratio using Jellyfin image cache. Source originals are unchanged. tag is an opaque source-artwork cache key, not a request for historical content. v is not an alias. Nonempty tag: private, max-age=3600. Otherwise private, no-cache. If-None-Match uses weak comparison for GET/HEAD; matching validators return 304."
+      parameters:
+        -
+          name: "tag"
+          in: "query"
+          schema:
+            type: "string"
+          description: "Persistent source artwork identity. Use returned URLs or Info.homeImageTag."
+        -
+          name: "width"
+          in: "query"
+          schema:
+            type: "integer"
+            minimum: 1
+            maximum: 2048
+        -
+          name: "If-None-Match"
+          in: "header"
+          schema:
+            type: "string"
+        -
+          name: "Range"
+          in: "header"
+          schema:
+            type: "string"
+    head:
+      operationId: "headHomeImage"
+      tags:
+        - "Images"
+      summary: "Read HomeImage"
+      responses:
+        "200":
+          description: "Image headers only."
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+            ETag:
+              description: "Quoted SHA-256 of served Home image bytes, including resized output. Distinct from source artwork tag."
+              schema:
+                type: "string"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "404":
+          description: "Resource not found."
+        "400":
+          description: "Invalid width."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/ValidationProblem"
+        "503":
+          description: "Service or storage unavailable."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "304":
+          description: "Unchanged. No body; reuse cached image."
+          headers:
+            ETag:
+              description: "Quoted SHA-256 of served Home image bytes, including resized output. Distinct from source artwork tag."
+              schema:
+                type: "string"
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+      description: "Optional width preserves aspect ratio using Jellyfin image cache. Source originals are unchanged. tag is an opaque source-artwork cache key, not a request for historical content. v is not an alias. Nonempty tag: private, max-age=3600. Otherwise private, no-cache. If-None-Match uses weak comparison for GET/HEAD; matching validators return 304."
+      parameters:
+        -
+          name: "tag"
+          in: "query"
+          schema:
+            type: "string"
+          description: "Persistent source artwork identity. Use returned URLs or Info.homeImageTag."
+        -
+          name: "width"
+          in: "query"
+          schema:
+            type: "integer"
+            minimum: 1
+            maximum: 2048
+        -
+          name: "If-None-Match"
+          in: "header"
+          schema:
+            type: "string"
+  "/Starfin/Dvd/Images/Libraries/{libraryId}":
+    parameters:
+      -
+        name: "libraryId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    get:
+      operationId: "getLibraryImage"
+      tags:
+        - "Images"
+      summary: "Read LibraryImage"
+      responses:
+        "200":
+          description: "Current image."
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+          content:
+            "image/png":
+              schema:
+                type: "string"
+                format: "binary"
+            "image/jpeg":
+              schema:
+                type: "string"
+                format: "binary"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "404":
+          description: "Resource not found."
+        "400":
+          description: "Invalid width."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/ValidationProblem"
+        "503":
+          description: "Service or storage unavailable."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "206":
+          description: "Partial image."
+          content:
+            "application/octet-stream":
+              schema:
+                type: "string"
+                format: "binary"
+          headers:
+            Content-Range:
+              description: "Byte range returned for partial content."
+              schema:
+                type: "string"
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+        "416":
+          description: "Requested range is unsatisfiable."
+      description: "Optional width preserves aspect ratio using Jellyfin image cache. Source originals are unchanged. tag is an opaque source-artwork cache key, not a request for historical content. v is not an alias. Private one-hour caching; no ETag revalidation is currently implemented for this route."
+      parameters:
+        -
+          name: "tag"
+          in: "query"
+          schema:
+            type: "string"
+          description: "Persistent source artwork identity. Use returned URLs or Info.homeImageTag."
+        -
+          name: "width"
+          in: "query"
+          schema:
+            type: "integer"
+            minimum: 1
+            maximum: 2048
+        -
+          name: "Range"
+          in: "header"
+          schema:
+            type: "string"
+    head:
+      operationId: "headLibraryImage"
+      tags:
+        - "Images"
+      summary: "Read LibraryImage"
+      responses:
+        "200":
+          description: "Image headers only."
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "404":
+          description: "Resource not found."
+        "400":
+          description: "Invalid width."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/ValidationProblem"
+        "503":
+          description: "Service or storage unavailable."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+      description: "Optional width preserves aspect ratio using Jellyfin image cache. Source originals are unchanged. tag is an opaque source-artwork cache key, not a request for historical content. v is not an alias. Private one-hour caching; no ETag revalidation is currently implemented for this route."
+      parameters:
+        -
+          name: "tag"
+          in: "query"
+          schema:
+            type: "string"
+          description: "Persistent source artwork identity. Use returned URLs or Info.homeImageTag."
+        -
+          name: "width"
+          in: "query"
+          schema:
+            type: "integer"
+            minimum: 1
+            maximum: 2048
+  "/Starfin/Dvd/Images/Titles/{metadataId}/Poster":
+    parameters:
+      -
+        name: "metadataId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    get:
+      operationId: "getTitlePoster"
+      tags:
+        - "Images"
+      summary: "Read TitlePoster"
+      responses:
+        "200":
+          description: "Current image."
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+          content:
+            "image/png":
+              schema:
+                type: "string"
+                format: "binary"
+            "image/jpeg":
+              schema:
+                type: "string"
+                format: "binary"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "404":
+          description: "Resource not found."
+        "400":
+          description: "Invalid width."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/ValidationProblem"
+        "503":
+          description: "Service or storage unavailable."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "206":
+          description: "Partial image."
+          content:
+            "application/octet-stream":
+              schema:
+                type: "string"
+                format: "binary"
+          headers:
+            Content-Range:
+              description: "Byte range returned for partial content."
+              schema:
+                type: "string"
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+        "416":
+          description: "Requested range is unsatisfiable."
+      description: "Optional width preserves aspect ratio using Jellyfin image cache. Source originals are unchanged. tag is an opaque source-artwork cache key, not a request for historical content. v is not an alias. Private one-hour caching; no ETag revalidation is currently implemented for this route."
+      parameters:
+        -
+          name: "tag"
+          in: "query"
+          schema:
+            type: "string"
+          description: "Persistent source artwork identity. Use returned URLs or Info.homeImageTag."
+        -
+          name: "width"
+          in: "query"
+          schema:
+            type: "integer"
+            minimum: 1
+            maximum: 2048
+        -
+          name: "Range"
+          in: "header"
+          schema:
+            type: "string"
+    head:
+      operationId: "headTitlePoster"
+      tags:
+        - "Images"
+      summary: "Read TitlePoster"
+      responses:
+        "200":
+          description: "Image headers only."
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "404":
+          description: "Resource not found."
+        "400":
+          description: "Invalid width."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/ValidationProblem"
+        "503":
+          description: "Service or storage unavailable."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+      description: "Optional width preserves aspect ratio using Jellyfin image cache. Source originals are unchanged. tag is an opaque source-artwork cache key, not a request for historical content. v is not an alias. Private one-hour caching; no ETag revalidation is currently implemented for this route."
+      parameters:
+        -
+          name: "tag"
+          in: "query"
+          schema:
+            type: "string"
+          description: "Persistent source artwork identity. Use returned URLs or Info.homeImageTag."
+        -
+          name: "width"
+          in: "query"
+          schema:
+            type: "integer"
+            minimum: 1
+            maximum: 2048
+  "/Starfin/Dvd/Discs/{discId}/Assets/{generation}/{fileName}":
+    parameters:
+      -
+        name: "discId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+      -
+        name: "generation"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+      -
+        name: "fileName"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+    get:
+      operationId: "getDiscAsset"
+      tags:
+        - "Images"
+      summary: "Read extracted menu asset"
+      responses:
+        "200":
+          description: "Asset bytes."
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+          content:
+            "image/jpeg":
+              schema:
+                type: "string"
+                format: "binary"
+            "video/mp4":
+              schema:
+                type: "string"
+                format: "binary"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "404":
+          description: "Resource not found."
+        "206":
+          description: "Partial asset."
+          content:
+            "application/octet-stream":
+              schema:
+                type: "string"
+                format: "binary"
+          headers:
+            Content-Range:
+              description: "Byte range returned for partial content."
+              schema:
+                type: "string"
+        "416":
+          description: "Unsatisfiable byte range."
+      description: "Use manifest paths. One-hour private caching. GET supports byte ranges."
+      parameters:
+        -
+          name: "Range"
+          in: "header"
+          schema:
+            type: "string"
+    head:
+      operationId: "headDiscAsset"
+      tags:
+        - "Images"
+      summary: "Read extracted menu asset"
+      responses:
+        "200":
+          description: "Asset headers only."
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "404":
+          description: "Resource not found."
+      description: "Use manifest paths. One-hour private caching. GET supports byte ranges."
+  "/Starfin/Dvd/Discs/{discId}/Sessions":
+    parameters:
+      -
+        name: "discId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    post:
+      operationId: "startSession"
+      tags:
+        - "Sessions"
+      summary: "Start a DVD session"
+      responses:
+        "201":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Session"
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "400":
+          description: "Invalid request or unsupported command."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+        "404":
+          description: "Session/disc/media not found or not owned by this token."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+        "409":
+          description: "Stale revision/playback ID, conflicting request ID or invalid state."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+        "410":
+          description: "Session ended."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+        "503":
+          description: "Helper or media unavailable; Retry-After: 2."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+          headers:
+            Retry-After:
+              description: "Delay in seconds before retrying."
+              schema:
+                type: "string"
+      description: "Token-owned session. Follow capabilities, revisions and playback IDs; keep heartbeats every 30 seconds, including while paused. Send complete only after actual player EOF, not encoding completion. See transport protocol for command guards. Responses use no-store."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/StartSession"
+  "/Starfin/Dvd/Discs/{discId}/Sessions/{sessionId}":
+    parameters:
+      -
+        name: "discId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+      -
+        name: "sessionId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    get:
+      operationId: "getSession"
+      tags:
+        - "Sessions"
+      summary: "Read session state"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Session"
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "400":
+          description: "Invalid request or unsupported command."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+        "404":
+          description: "Session/disc/media not found or not owned by this token."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+        "409":
+          description: "Stale revision/playback ID, conflicting request ID or invalid state."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+        "410":
+          description: "Session ended."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+        "503":
+          description: "Helper or media unavailable; Retry-After: 2."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+          headers:
+            Retry-After:
+              description: "Delay in seconds before retrying."
+              schema:
+                type: "string"
+      description: "Token-owned session. Follow capabilities, revisions and playback IDs; keep heartbeats every 30 seconds, including while paused. Send complete only after actual player EOF, not encoding completion. See transport protocol for command guards. Responses use no-store."
+    delete:
+      operationId: "stopSession"
+      tags:
+        - "Sessions"
+      summary: "Release the session"
+      responses:
+        "204":
+          description: "No content"
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "400":
+          description: "Invalid request or unsupported command."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+        "404":
+          description: "Session/disc/media not found or not owned by this token."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+        "409":
+          description: "Stale revision/playback ID, conflicting request ID or invalid state."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+        "410":
+          description: "Session ended."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+        "503":
+          description: "Helper or media unavailable; Retry-After: 2."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+          headers:
+            Retry-After:
+              description: "Delay in seconds before retrying."
+              schema:
+                type: "string"
+      description: "Token-owned session. Follow capabilities, revisions and playback IDs; keep heartbeats every 30 seconds, including while paused. Send complete only after actual player EOF, not encoding completion. See transport protocol for command guards. Responses use no-store."
+  "/Starfin/Dvd/Discs/{discId}/Sessions/{sessionId}/Commands":
+    parameters:
+      -
+        name: "discId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+      -
+        name: "sessionId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    post:
+      operationId: "commandSession"
+      tags:
+        - "Sessions"
+      summary: "Execute a DVD command"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Session"
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "400":
+          description: "Invalid request or unsupported command."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+        "404":
+          description: "Session/disc/media not found or not owned by this token."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+        "409":
+          description: "Stale revision/playback ID, conflicting request ID or invalid state."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+        "410":
+          description: "Session ended."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+        "503":
+          description: "Helper or media unavailable; Retry-After: 2."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+          headers:
+            Retry-After:
+              description: "Delay in seconds before retrying."
+              schema:
+                type: "string"
+      description: "Token-owned session. Follow capabilities, revisions and playback IDs; keep heartbeats every 30 seconds, including while paused. Send complete only after actual player EOF, not encoding completion. See transport protocol for command guards. Responses use no-store."
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/SessionCommand"
+  "/Starfin/Dvd/Discs/{discId}/Sessions/{sessionId}/Heartbeat":
+    parameters:
+      -
+        name: "discId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+      -
+        name: "sessionId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    post:
+      operationId: "heartbeatSession"
+      tags:
+        - "Sessions"
+      summary: "Keep the session alive"
+      responses:
+        "204":
+          description: "No content"
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "400":
+          description: "Invalid request or unsupported command."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+        "404":
+          description: "Session/disc/media not found or not owned by this token."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+        "409":
+          description: "Stale revision/playback ID, conflicting request ID or invalid state."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+        "410":
+          description: "Session ended."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+        "503":
+          description: "Helper or media unavailable; Retry-After: 2."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+          headers:
+            Retry-After:
+              description: "Delay in seconds before retrying."
+              schema:
+                type: "string"
+      description: "Token-owned session. Follow capabilities, revisions and playback IDs; keep heartbeats every 30 seconds, including while paused. Send complete only after actual player EOF, not encoding completion. See transport protocol for command guards. Responses use no-store."
+  "/Starfin/Dvd/Discs/{discId}/Sessions/{sessionId}/Media/{playbackId}/{file}":
+    parameters:
+      -
+        name: "discId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+      -
+        name: "sessionId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+      -
+        name: "playbackId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+      -
+        name: "file"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+    get:
+      operationId: "getSessionMedia"
+      tags:
+        - "Sessions"
+      summary: "Read current HLS playlist or segment"
+      responses:
+        "200":
+          description: "Current session media."
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+          content:
+            "application/vnd.apple.mpegurl":
+              schema:
+                type: "string"
+            "video/mp2t":
+              schema:
+                type: "string"
+                format: "binary"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "400":
+          description: "Invalid request or unsupported command."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+        "404":
+          description: "Session/disc/media not found or not owned by this token."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+        "409":
+          description: "Stale revision/playback ID, conflicting request ID or invalid state."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+        "410":
+          description: "Session ended."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+        "503":
+          description: "Helper or media unavailable; Retry-After: 2."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/PlaybackError"
+          headers:
+            Retry-After:
+              description: "Delay in seconds before retrying."
+              schema:
+                type: "string"
+      description: "Only index.m3u8 or segment-N.ts. Superseded playback URLs are invalid immediately. Authenticate playlists and segments using the same session token."
+  "/Starfin/Dvd/Discs/{discId}/Loops/{assetId}/index.m3u8":
+    parameters:
+      -
+        name: "discId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+      -
+        name: "assetId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+    get:
+      operationId: "getMenuLoop"
+      tags:
+        - "Menu loops"
+      summary: "Read prepared looping menu preview"
+      responses:
+        "200":
+          description: "Menu preview media."
+          content:
+            "application/vnd.apple.mpegurl":
+              schema:
+                type: "string"
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "404":
+          description: "Resource not found."
+        "503":
+          description: "Menu stream unavailable; use fallback."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/LoopError"
+          headers:
+            Retry-After:
+              description: "Delay in seconds before retrying."
+              schema:
+                type: "string"
+      description: "Use previewLoop and playlist references. assetId is opaque and may include a generation prefix. Responses use no-store; keep still-image/MP4 fallback available."
+  "/Starfin/Dvd/Discs/{discId}/Loops/{assetId}/{generation}/{fileName}":
+    parameters:
+      -
+        name: "discId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+      -
+        name: "assetId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+      -
+        name: "generation"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+      -
+        name: "fileName"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+    get:
+      operationId: "getMenuLoopSegment"
+      tags:
+        - "Menu loops"
+      summary: "Read prepared looping menu preview"
+      responses:
+        "200":
+          description: "Menu preview media."
+          content:
+            "video/mp2t":
+              schema:
+                type: "string"
+                format: "binary"
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "404":
+          description: "Resource not found."
+      description: "Use previewLoop and playlist references. assetId is opaque and may include a generation prefix. Responses use no-store; keep still-image/MP4 fallback available."
+  "/Starfin/Dvd/Configuration/Libraries":
+    get:
+      operationId: "getLibraryConfiguration"
+      tags:
+        - "Administration"
+      summary: "Read configured folders and metadata"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/LibraryConfiguration"
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "403":
+          description: "Administrator/elevated access required."
+        "400":
+          description: "Invalid request."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "409":
+          description: "Operation conflicts with current state."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "503":
+          description: "Service or storage unavailable."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+      x-requires-jellyfin-elevation: true
+    put:
+      operationId: "saveLibraries"
+      tags:
+        - "Administration"
+      summary: "Replace enabled library definitions"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                type: "array"
+                items:
+                  $ref: "#/components/schemas/LibraryDefinition"
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "403":
+          description: "Administrator/elevated access required."
+        "400":
+          description: "Invalid request."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "409":
+          description: "Operation conflicts with current state."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "503":
+          description: "Service or storage unavailable."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+      x-requires-jellyfin-elevation: true
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: "array"
+              items:
+                $ref: "#/components/schemas/LibraryDefinition"
+      description: "Save the full array. Omitted libraries become disabled; related artwork is retired. At most 100 nonoverlapping absolute folders, outside plugin data. Changing definitions is rejected during scans. Empty GUID adds a new folder; returned names derive from paths."
+  "/Starfin/Dvd/Configuration/Libraries/{libraryId}/Scan":
+    parameters:
+      -
+        name: "libraryId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    post:
+      operationId: "startScan"
+      tags:
+        - "Administration"
+      summary: "Start background library scan"
+      responses:
+        "202":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/ScanStatus"
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "403":
+          description: "Administrator/elevated access required."
+        "400":
+          description: "Invalid request."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "409":
+          description: "Operation conflicts with current state."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "503":
+          description: "Service or storage unavailable."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+      x-requires-jellyfin-elevation: true
+      description: "Scan runs on the server after the configuration page closes. Only one scan runs at a time."
+  "/Starfin/Dvd/Configuration/Scan":
+    get:
+      operationId: "getScan"
+      tags:
+        - "Administration"
+      summary: "Read scan progress"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/ScanStatus"
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "403":
+          description: "Administrator/elevated access required."
+      x-requires-jellyfin-elevation: true
+  "/Starfin/Dvd/Configuration/Scan/{jobId}/Cancel":
+    parameters:
+      -
+        name: "jobId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    post:
+      operationId: "cancelScan"
+      tags:
+        - "Administration"
+      summary: "Request scan cancellation"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/ScanStatus"
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "403":
+          description: "Administrator/elevated access required."
+        "400":
+          description: "Invalid request."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "409":
+          description: "Operation conflicts with current state."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "503":
+          description: "Service or storage unavailable."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+      x-requires-jellyfin-elevation: true
+  "/Starfin/Dvd/Configuration/Log":
+    get:
+      operationId: "getLog"
+      tags:
+        - "Administration"
+      summary: "Read operation log page"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/LogPage"
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "403":
+          description: "Administrator/elevated access required."
+        "400":
+          description: "Invalid request."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "409":
+          description: "Operation conflicts with current state."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "503":
+          description: "Service or storage unavailable."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+      x-requires-jellyfin-elevation: true
+      parameters:
+        -
+          name: "before"
+          in: "query"
+          schema:
+            type: "string"
+          description: "Opaque cursor returned by the prior page."
+    delete:
+      operationId: "clearLog"
+      tags:
+        - "Administration"
+      summary: "Clear current and rotated logs"
+      responses:
+        "204":
+          description: "No content"
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "403":
+          description: "Administrator/elevated access required."
+        "400":
+          description: "Invalid request."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "409":
+          description: "Operation conflicts with current state."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "503":
+          description: "Service or storage unavailable."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+      x-requires-jellyfin-elevation: true
+  "/Starfin/Dvd/Configuration/About":
+    get:
+      operationId: "getAbout"
+      tags:
+        - "Administration"
+      summary: "Read plugin paths and component versions"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/About"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "403":
+          description: "Administrator/elevated access required."
+      x-requires-jellyfin-elevation: true
+  "/Starfin/Dvd/Configuration/Status":
+    get:
+      operationId: "getReaderStatus"
+      tags:
+        - "Administration"
+      summary: "Read DVD reader status"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/ReaderStatus"
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "403":
+          description: "Administrator/elevated access required."
+      x-requires-jellyfin-elevation: true
+  "/Starfin/Dvd/Configuration/Refresh":
+    post:
+      operationId: "refreshReaderStatus"
+      tags:
+        - "Administration"
+      summary: "Invalidate and refresh DVD reader discovery"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/ReaderStatus"
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "403":
+          description: "Administrator/elevated access required."
+      x-requires-jellyfin-elevation: true
+  "/Starfin/Dvd/Configuration/Libraries/{libraryId}/Discs/{discId}/Metadata":
+    parameters:
+      -
+        name: "libraryId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+      -
+        name: "discId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    post:
+      operationId: "getIdentification"
+      tags:
+        - "Identification"
+      summary: "Read or initialize shared identification data"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MetadataIdentification"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "403":
+          description: "Administrator/elevated access required."
+        "400":
+          description: "Invalid request."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "503":
+          description: "Service or storage unavailable."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "499":
+          description: "Request cancelled."
+      x-requires-jellyfin-elevation: true
+  "/Starfin/Dvd/Configuration/Libraries/{libraryId}/Discs/{discId}/Metadata/Search":
+    parameters:
+      -
+        name: "libraryId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+      -
+        name: "discId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    post:
+      operationId: "searchMetadata"
+      tags:
+        - "Identification"
+      summary: "Search movie and series providers"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/IdentifySearch"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "403":
+          description: "Administrator/elevated access required."
+        "400":
+          description: "Invalid request."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "503":
+          description: "Service or storage unavailable."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "499":
+          description: "Request cancelled."
+      x-requires-jellyfin-elevation: true
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/MetadataSearch"
+  "/Starfin/Dvd/Configuration/Libraries/{libraryId}/Discs/{discId}/Metadata/Apply":
+    parameters:
+      -
+        name: "libraryId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+      -
+        name: "discId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    post:
+      operationId: "applyMetadata"
+      tags:
+        - "Identification"
+      summary: "Apply candidate to shared title metadata"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/Metadata"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "403":
+          description: "Administrator/elevated access required."
+        "400":
+          description: "Invalid request."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "503":
+          description: "Service or storage unavailable."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "499":
+          description: "Request cancelled."
+      x-requires-jellyfin-elevation: true
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              $ref: "#/components/schemas/MetadataApply"
+  "/Starfin/Dvd/Configuration/Metadata/Candidates/{candidateId}/Poster":
+    parameters:
+      -
+        name: "candidateId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    get:
+      operationId: "previewCandidatePoster"
+      tags:
+        - "Identification"
+      summary: "Read candidate poster preview"
+      responses:
+        "200":
+          description: "Provider poster bytes; actual image MIME type is forwarded."
+          content:
+            "image/*":
+              schema:
+                type: "string"
+                format: "binary"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "403":
+          description: "Administrator/elevated access required."
+        "400":
+          description: "Invalid request."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "503":
+          description: "Service or storage unavailable."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+      x-requires-jellyfin-elevation: true
+  "/Starfin/Dvd/Configuration/Artwork":
+    get:
+      operationId: "getArtwork"
+      tags:
+        - "Artwork administration"
+      summary: "Read Home and library artwork settings"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/ArtworkConfiguration"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "403":
+          description: "Administrator/elevated access required."
+      x-requires-jellyfin-elevation: true
+  "/Starfin/Dvd/Configuration/Artwork/Home":
+    put:
+      operationId: "putHomeArtwork"
+      tags:
+        - "Artwork administration"
+      summary: "Upload artwork"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/ArtworkConfiguration"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "403":
+          description: "Administrator/elevated access required."
+        "400":
+          description: "Invalid request."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "404":
+          description: "Resource not found."
+        "413":
+          description: "Upload exceeds request-size limit."
+      description: "Immediate save. Library artwork is keyed by library ID. Reset restores stable default tag. Responses disable caching. JPEG/PNG only; maximum 10 MiB, 8192 pixels per dimension and 40 million pixels. Validate before publishing; failed uploads retain existing artwork."
+      x-requires-jellyfin-elevation: true
+      requestBody:
+        required: true
+        content:
+          "multipart/form-data":
+            schema:
+              type: "object"
+              properties:
+                image:
+                  type: "string"
+                  format: "binary"
+              required:
+                - "image"
+    delete:
+      operationId: "deleteHomeArtwork"
+      tags:
+        - "Artwork administration"
+      summary: "Reset artwork to bundled default"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/ArtworkConfiguration"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "403":
+          description: "Administrator/elevated access required."
+        "400":
+          description: "Invalid request."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "404":
+          description: "Resource not found."
+      description: "Immediate save. Library artwork is keyed by library ID. Reset restores stable default tag. Responses disable caching."
+      x-requires-jellyfin-elevation: true
+  "/Starfin/Dvd/Configuration/Artwork/Libraries/{libraryId}":
+    parameters:
+      -
+        name: "libraryId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    put:
+      operationId: "putLibraryArtwork"
+      tags:
+        - "Artwork administration"
+      summary: "Upload artwork"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/ArtworkConfiguration"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "403":
+          description: "Administrator/elevated access required."
+        "400":
+          description: "Invalid request."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "404":
+          description: "Resource not found."
+        "413":
+          description: "Upload exceeds request-size limit."
+      description: "Immediate save. Library artwork is keyed by library ID. Reset restores stable default tag. Responses disable caching. JPEG/PNG only; maximum 10 MiB, 8192 pixels per dimension and 40 million pixels. Validate before publishing; failed uploads retain existing artwork."
+      x-requires-jellyfin-elevation: true
+      requestBody:
+        required: true
+        content:
+          "multipart/form-data":
+            schema:
+              type: "object"
+              properties:
+                image:
+                  type: "string"
+                  format: "binary"
+              required:
+                - "image"
+    delete:
+      operationId: "deleteLibraryArtwork"
+      tags:
+        - "Artwork administration"
+      summary: "Reset artwork to bundled default"
+      responses:
+        "200":
+          description: "Success"
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/ArtworkConfiguration"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "403":
+          description: "Administrator/elevated access required."
+        "400":
+          description: "Invalid request."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "404":
+          description: "Resource not found."
+      description: "Immediate save. Library artwork is keyed by library ID. Reset restores stable default tag. Responses disable caching."
+      x-requires-jellyfin-elevation: true
+components:
+  securitySchemes:
+    MediaBrowser:
+      type: "apiKey"
+      in: "header"
+      name: "Authorization"
+      description: "Full Jellyfin header value, e.g. MediaBrowser Client=\"Starfin\", Device=\"Roku\", DeviceId=\"device-id\", Version=\"1.0\", Token=\"<token>\". Preserve on media/image requests. Session ownership is tied to the authenticated token."
+  schemas:
+    Info:
+      type: "object"
+      properties:
+        version:
+          type: "string"
+        homeImageTag:
+          type: "string"
+      required:
+        - "version"
+        - "homeImageTag"
+      example:
+        version: "0.1.41"
+        homeImageTag: "default-<sha256>"
+    Metadata:
+      type: "object"
+      properties:
+        name:
+          type: "string"
+        year:
+          anyOf:
+            -
+              type: "integer"
+            -
+              type: "null"
+        type:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        overview:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        providerIds:
+          type: "object"
+          additionalProperties:
+            type: "string"
+        status:
+          type: "string"
+        matchSource:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        posterPath:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        message:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+    LibrarySummary:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        name:
+          type: "string"
+        artworkPath:
+          type: "string"
+        libraryPath:
+          type: "string"
+        titleCount:
+          type: "integer"
+          description: "Count of visible disc entries, not grouped metadata titles."
+    LibraryCatalog:
+      type: "object"
+      properties:
+        schemaVersion:
+          const: "starfin-dvd-library-catalog/1"
+        artworkPath:
+          type: "string"
+        libraries:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/LibrarySummary"
+    DiscEntry:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        name:
+          type: "string"
+        year:
+          anyOf:
+            -
+              type: "integer"
+            -
+              type: "null"
+        posterPath:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        metadataId:
+          anyOf:
+            -
+              type: "string"
+              format: "uuid"
+            -
+              type: "null"
+        metadata:
+          anyOf:
+            -
+              $ref: "#/components/schemas/Metadata"
+            -
+              type: "null"
+        discNumber:
+          anyOf:
+            -
+              type: "integer"
+            -
+              type: "null"
+        sideNumber:
+          anyOf:
+            -
+              type: "integer"
+            -
+              type: "null"
+        manifestPath:
+          type: "string"
+        navigationStatus:
+          type: "string"
+        state:
+          type: "string"
+        playbackAvailable:
+          type: "boolean"
+      description: "One disc entry. Group by non-null metadataId for shared title cards; retain disc/side identity."
+    Library:
+      type: "object"
+      properties:
+        schemaVersion:
+          const: "starfin-dvd-library/1"
+        id:
+          type: "string"
+          format: "uuid"
+        name:
+          type: "string"
+        artworkPath:
+          type: "string"
+        titles:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/DiscEntry"
+    Asset:
+      type: "object"
+      properties:
+        fileName:
+          type: "string"
+        path:
+          type: "string"
+        contentType:
+          type: "string"
+        bytes:
+          type: "integer"
+          format: "int64"
+        sha256:
+          type: "string"
+    ManifestSession:
+      type: "object"
+      properties:
+        schemaVersion:
+          const: "starfin-dvd-session/1"
+        startPath:
+          type: "string"
+        supportsChapterStart:
+          type: "boolean"
+        supportsAudioSelection:
+          type: "boolean"
+        supportsSeeking:
+          type: "boolean"
+        supportsSubtitles:
+          type: "boolean"
+        supportsInfoText:
+          type: "boolean"
+        requiresHeartbeat:
+          type: "boolean"
+    DiscManifest:
+      type: "object"
+      properties:
+        schemaVersion:
+          const: "starfin-dvd-disc/2"
+        id:
+          type: "string"
+          format: "uuid"
+        libraryId:
+          type: "string"
+          format: "uuid"
+        name:
+          type: "string"
+        mode:
+          const: "native-session"
+        generation:
+          type: "string"
+        navigationStatus:
+          type: "string"
+        disc:
+          $ref: "#/components/schemas/DiscStructure"
+        assets:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/Asset"
+        metadataId:
+          anyOf:
+            -
+              type: "string"
+              format: "uuid"
+            -
+              type: "null"
+        metadata:
+          anyOf:
+            -
+              $ref: "#/components/schemas/Metadata"
+            -
+              type: "null"
+        discNumber:
+          anyOf:
+            -
+              type: "integer"
+            -
+              type: "null"
+        sideNumber:
+          anyOf:
+            -
+              type: "integer"
+            -
+              type: "null"
+        playbackAvailable:
+          type: "boolean"
+        session:
+          $ref: "#/components/schemas/ManifestSession"
+    AudioTrack:
+      type: "object"
+      properties:
+        number:
+          type: "integer"
+        codec:
+          type: "string"
+        language:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        channels:
+          type: "integer"
+        sampleRate:
+          type: "integer"
+        codeExtension:
+          type: "integer"
+        rawAttributes:
+          type: "string"
+    SubtitleTrack:
+      type: "object"
+      properties:
+        number:
+          type: "integer"
+        language:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        codeExtension:
+          type: "integer"
+        rawAttributes:
+          type: "string"
+    VideoInfo:
+      type: "object"
+      properties:
+        standard:
+          type: "string"
+        aspectRatio:
+          type: "string"
+        width:
+          type: "integer"
+        height:
+          type: "integer"
+    Cell:
+      type: "object"
+      properties:
+        number:
+          type: "integer"
+        seconds:
+          type: "number"
+          format: "double"
+        firstSector:
+          type: "integer"
+          minimum: 0
+        lastSector:
+          type: "integer"
+          minimum: 0
+        vobId:
+          type: "integer"
+        cellId:
+          type: "integer"
+        blockType:
+          type: "integer"
+        blockMode:
+          type: "integer"
+        stillSeconds:
+          type: "integer"
+        commandNumber:
+          type: "integer"
+    Chapter:
+      type: "object"
+      properties:
+        number:
+          type: "integer"
+        pgc:
+          type: "integer"
+        program:
+          type: "integer"
+        startCell:
+          type: "integer"
+        startSecondsInPgc:
+          anyOf:
+            -
+              type: "number"
+              format: "double"
+            -
+              type: "null"
+    StreamMapping:
+      type: "object"
+      properties:
+        trackNumber:
+          type: "integer"
+        control:
+          type: "string"
+    MenuLanguage:
+      type: "object"
+      properties:
+        language:
+          type: "string"
+        existsMask:
+          type: "integer"
+        programChains:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/Pgc"
+    TitleSet:
+      type: "object"
+      properties:
+        number:
+          type: "integer"
+        video:
+          $ref: "#/components/schemas/VideoInfo"
+        menuVideo:
+          $ref: "#/components/schemas/VideoInfo"
+        audio:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/AudioTrack"
+        subtitles:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/SubtitleTrack"
+        programChains:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/Pgc"
+        menus:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/MenuLanguage"
+    Button:
+      type: "object"
+      properties:
+        number:
+          type: "integer"
+        group:
+          type: "integer"
+        x:
+          type: "integer"
+        y:
+          type: "integer"
+        width:
+          type: "integer"
+        height:
+          type: "integer"
+        up:
+          type: "integer"
+        down:
+          type: "integer"
+        left:
+          type: "integer"
+        right:
+          type: "integer"
+        autoAction:
+          type: "boolean"
+        colorIndex:
+          type: "integer"
+        commandHex:
+          type: "string"
+    NavigationSnapshot:
+      type: "object"
+      properties:
+        sector:
+          type: "integer"
+          minimum: 0
+        highlightStatus:
+          type: "integer"
+        startPts90k:
+          type: "integer"
+          minimum: 0
+        endPts90k:
+          type: "integer"
+          minimum: 0
+        groupCount:
+          type: "integer"
+        groupDisplayTypesHex:
+          type: "string"
+        buttonOffset:
+          type: "integer"
+        forcedSelect:
+          type: "integer"
+        forcedActivate:
+          type: "integer"
+        highlightColors:
+          type: "array"
+          items:
+            type: "string"
+        buttons:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/Button"
+    Pgc:
+      type: "object"
+      properties:
+        number:
+          type: "integer"
+        entryId:
+          type: "integer"
+        entryMenu:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        seconds:
+          type: "number"
+          format: "double"
+        next:
+          type: "integer"
+        previous:
+          type: "integer"
+        goUp:
+          type: "integer"
+        stillSeconds:
+          type: "integer"
+        playbackMode:
+          type: "integer"
+        programStartCells:
+          type: "array"
+          items:
+            type: "integer"
+        cells:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/Cell"
+        audioMappings:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/StreamMapping"
+        subtitleMappings:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/StreamMapping"
+        paletteYCrCb:
+          type: "array"
+          items:
+            type: "string"
+        preCommands:
+          type: "array"
+          items:
+            type: "string"
+        postCommands:
+          type: "array"
+          items:
+            type: "string"
+        cellCommands:
+          type: "array"
+          items:
+            type: "string"
+    Title:
+      type: "object"
+      properties:
+        number:
+          type: "integer"
+        titleSet:
+          type: "integer"
+        titleWithinSet:
+          type: "integer"
+        angles:
+          type: "integer"
+        playbackFlags:
+          type: "integer"
+        declaredChapterCount:
+          type: "integer"
+        label:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        classification:
+          type: "string"
+        classificationEvidence:
+          type: "string"
+        linearDurationSeconds:
+          anyOf:
+            -
+              type: "number"
+              format: "double"
+            -
+              type: "null"
+        durationBasis:
+          type: "string"
+        chapters:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/Chapter"
+        pgcs:
+          type: "array"
+          items:
+            type: "integer"
+    MenuAsset:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+        titleSet:
+          type: "integer"
+        sourceFile:
+          type: "string"
+        firstSector:
+          type: "integer"
+          minimum: 0
+        lastSector:
+          type: "integer"
+          minimum: 0
+        seconds:
+          type: "number"
+          format: "double"
+        usedBy:
+          type: "array"
+          items:
+            type: "string"
+        navigation:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/NavigationSnapshot"
+        vob:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        image:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        previewVideo:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        warnings:
+          type: "array"
+          items:
+            type: "string"
+        previewLoop:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        previewRemuxVideo:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+    DiscStructure:
+      type: "object"
+      properties:
+        schemaVersion:
+          type: "string"
+        sourceFileName:
+          type: "string"
+        sourceBytes:
+          type: "integer"
+          format: "int64"
+        sourceModifiedUtc:
+          type: "string"
+          format: "date-time"
+        volumeLabel:
+          type: "string"
+        ifoSha256:
+          type: "string"
+        identityBasis:
+          type: "string"
+        titles:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/Title"
+        titleSets:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/TitleSet"
+        videoManagerMenus:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/MenuLanguage"
+        videoManagerMenuVideo:
+          anyOf:
+            -
+              $ref: "#/components/schemas/VideoInfo"
+            -
+              type: "null"
+        firstPlay:
+          anyOf:
+            -
+              $ref: "#/components/schemas/Pgc"
+            -
+              type: "null"
+        menuAssets:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/MenuAsset"
+        warnings:
+          type: "array"
+          items:
+            type: "string"
+      description: "Static DVD structure from the scanner. Commands are raw DVD VM data, not client navigation instructions. Use native sessions for actions."
+    MenuButton:
+      type: "object"
+      properties:
+        id:
+          type: "integer"
+        x:
+          type: "integer"
+        y:
+          type: "integer"
+        width:
+          type: "integer"
+        height:
+          type: "integer"
+        up:
+          type: "integer"
+        down:
+          type: "integer"
+        left:
+          type: "integer"
+        right:
+          type: "integer"
+        autoAction:
+          type: "boolean"
+    Menu:
+      type: "object"
+      properties:
+        assetId:
+          type: "string"
+        imagePath:
+          type: "string"
+        videoPath:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        loopPath:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        sourceWidth:
+          type: "integer"
+        sourceHeight:
+          type: "integer"
+        aspectRatio:
+          type: "string"
+        selectedButton:
+          type: "integer"
+        buttons:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/MenuButton"
+    Playback:
+      type: "object"
+      example:
+        playbackId: "b510cf07-7b87-4d35-b5e2-52955d006ead"
+        playlistPath: "Starfin/Dvd/Discs/11111111-1111-1111-1111-111111111111/Sessions/22222222-2222-2222-2222-222222222222/Media/b510cf07-7b87-4d35-b5e2-52955d006ead/index.m3u8"
+        streamFormat: "hls"
+        loop: false
+        encodingComplete: false
+        canSeek: false
+        canPause: true
+        durationSeconds: 6120
+      properties:
+        playbackId:
+          type: "string"
+          format: "uuid"
+        playlistPath:
+          type: "string"
+        streamFormat:
+          const: "hls"
+        loop:
+          const: false
+        encodingComplete:
+          type: "boolean"
+        canSeek:
+          const: false
+        canPause:
+          const: true
+        durationSeconds:
+          anyOf:
+            -
+              type: "number"
+              format: "double"
+            -
+              type: "null"
+          description: "Packaged in 0.1.42. Positive finite DVD-declared full title runtime, or null for unknown/ambiguous timing. Not elapsed/remaining time. Chapter starts retain full runtime; no progress bar or seeking."
+      required:
+        - "playbackId"
+        - "playlistPath"
+        - "streamFormat"
+        - "loop"
+        - "encodingComplete"
+        - "canSeek"
+        - "canPause"
+        - "durationSeconds"
+    Capabilities:
+      type: "object"
+      properties:
+        canPause:
+          type: "boolean"
+        canSeek:
+          type: "boolean"
+        canResume:
+          type: "boolean"
+        subtitles:
+          type: "boolean"
+        angleSwitching:
+          type: "boolean"
+        dvdMenu:
+          type: "boolean"
+        returnToLastMenu:
+          type: "boolean"
+        previous:
+          type: "boolean"
+        next:
+          type: "boolean"
+        chapterSelection:
+          type: "boolean"
+        titleTimeline:
+          type: "boolean"
+        transportVersion:
+          type: "integer"
+      description: "canResume means saved resume, not unpausing. titleTimeline and canSeek remain false; runtime does not enable either."
+    Transport:
+      type: "object"
+      properties:
+        canPause:
+          type: "boolean"
+        canRequestMenu:
+          type: "boolean"
+        canReturnToLastMenu:
+          type: "boolean"
+        hasMenuCheckpoint:
+          type: "boolean"
+    Still:
+      type: "object"
+      properties:
+        seconds:
+          type: "integer"
+        expiresUtc:
+          anyOf:
+            -
+              type: "string"
+              format: "date-time"
+            -
+              type: "null"
+    Session:
+      type: "object"
+      properties:
+        schemaVersion:
+          const: "starfin-dvd-session/1"
+        sessionId:
+          type: "string"
+          format: "uuid"
+        revision:
+          type: "integer"
+          format: "int64"
+        state:
+          type: "string"
+          enum:
+            - "starting"
+            - "preparingPlayback"
+            - "playing"
+            - "awaitingCompletion"
+            - "menu"
+            - "still"
+            - "stopped"
+            - "failed"
+        error:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        statusPath:
+          type: "string"
+        commandPath:
+          type: "string"
+        heartbeatPath:
+          type: "string"
+        stopPath:
+          type: "string"
+        heartbeatIntervalSeconds:
+          type: "integer"
+        idleTimeoutSeconds:
+          type: "integer"
+        paused:
+          type: "boolean"
+        capabilities:
+          $ref: "#/components/schemas/Capabilities"
+        transport:
+          $ref: "#/components/schemas/Transport"
+        menu:
+          anyOf:
+            -
+              $ref: "#/components/schemas/Menu"
+            -
+              type: "null"
+        playback:
+          anyOf:
+            -
+              $ref: "#/components/schemas/Playback"
+            -
+              type: "null"
+        still:
+          anyOf:
+            -
+              $ref: "#/components/schemas/Still"
+            -
+              type: "null"
+      description: "State-specific nullable fields may be omitted by server serialization. durationSeconds is explicitly nullable when playback is present. Discard older revisions and events for superseded playback IDs."
+    StartSession:
+      type: "object"
+      properties:
+        requestId:
+          type: "string"
+          format: "uuid"
+      required:
+        - "requestId"
+    SessionCommand:
+      type: "object"
+      properties:
+        requestId:
+          type: "string"
+          format: "uuid"
+        revision:
+          type: "integer"
+          format: "int64"
+        action:
+          type: "string"
+          enum:
+            - "button"
+            - "menu"
+            - "returnToLastMenu"
+            - "stillComplete"
+            - "started"
+            - "progress"
+            - "pause"
+            - "resume"
+            - "complete"
+            - "playbackFailed"
+        button:
+          anyOf:
+            -
+              type: "integer"
+            -
+              type: "null"
+        playbackId:
+          anyOf:
+            -
+              type: "string"
+              format: "uuid"
+            -
+              type: "null"
+        positionSeconds:
+          anyOf:
+            -
+              type: "number"
+              format: "double"
+            -
+              type: "null"
+          description: "Required, finite and nonnegative for progress; currently validated only, not a timeline."
+      required:
+        - "requestId"
+        - "action"
+      description: "Use current revision for button/menu/returnToLastMenu/stillComplete; current playbackId for started/progress/pause/resume/complete/playbackFailed. button requires button. Repeat an accepted requestId only with identical fields. See transport protocol for state guards."
+      example:
+        requestId: "a510cf07-7b87-4d35-b5e2-52955d006ead"
+        action: "pause"
+        playbackId: "b510cf07-7b87-4d35-b5e2-52955d006ead"
+    LibraryDefinition:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+          description: "Existing ID, or all-zero UUID for a new server folder."
+        path:
+          type: "string"
+          description: "Absolute server folder path. Names derive from the final folder component."
+        name:
+          type: "string"
+          readOnly: true
+      required:
+        - "id"
+        - "path"
+    LibraryRecord:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        name:
+          type: "string"
+        path:
+          type: "string"
+        enabled:
+          type: "boolean"
+        lastScanUtc:
+          anyOf:
+            -
+              type: "string"
+              format: "date-time"
+            -
+              type: "null"
+        discs:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/DiscRecord"
+    DiscRecord:
+      type: "object"
+      properties:
+        id:
+          type: "string"
+          format: "uuid"
+        name:
+          type: "string"
+        relativePath:
+          type: "string"
+        sourceBytes:
+          type: "integer"
+          format: "int64"
+        sourceModifiedUtc:
+          type: "string"
+          format: "date-time"
+        ifoSha256:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        state:
+          type: "string"
+        error:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        manifestPath:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        processingProfile:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        navigationProfile:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        navigationStatus:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        completedUtc:
+          anyOf:
+            -
+              type: "string"
+              format: "date-time"
+            -
+              type: "null"
+        year:
+          anyOf:
+            -
+              type: "integer"
+            -
+              type: "null"
+        posterPath:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        metadataId:
+          anyOf:
+            -
+              type: "string"
+              format: "uuid"
+            -
+              type: "null"
+        discNumber:
+          anyOf:
+            -
+              type: "integer"
+            -
+              type: "null"
+        sideNumber:
+          anyOf:
+            -
+              type: "integer"
+            -
+              type: "null"
+    StoredCatalog:
+      type: "object"
+      properties:
+        schemaVersion:
+          type: "string"
+        libraries:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/LibraryRecord"
+    ScanStatus:
+      type: "object"
+      properties:
+        jobId:
+          anyOf:
+            -
+              type: "string"
+              format: "uuid"
+            -
+              type: "null"
+        libraryId:
+          anyOf:
+            -
+              type: "string"
+              format: "uuid"
+            -
+              type: "null"
+        state:
+          type: "string"
+        stage:
+          type: "string"
+        total:
+          type: "integer"
+        processed:
+          type: "integer"
+        imported:
+          type: "integer"
+        skipped:
+          type: "integer"
+        failed:
+          type: "integer"
+        discId:
+          anyOf:
+            -
+              type: "string"
+              format: "uuid"
+            -
+              type: "null"
+        discName:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        startedUtc:
+          anyOf:
+            -
+              type: "string"
+              format: "date-time"
+            -
+              type: "null"
+        finishedUtc:
+          anyOf:
+            -
+              type: "string"
+              format: "date-time"
+            -
+              type: "null"
+        running:
+          type: "boolean"
+    LibraryConfiguration:
+      type: "object"
+      properties:
+        catalog:
+          $ref: "#/components/schemas/StoredCatalog"
+        dataPath:
+          type: "string"
+        scan:
+          $ref: "#/components/schemas/ScanStatus"
+        metadata:
+          type: "object"
+          additionalProperties:
+            anyOf:
+              -
+                $ref: "#/components/schemas/Metadata"
+              -
+                type: "null"
+    LogPage:
+      type: "object"
+      properties:
+        lines:
+          type: "array"
+          items:
+            type: "string"
+        before:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        hasOlder:
+          type: "boolean"
+    About:
+      type: "object"
+      properties:
+        version:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        pluginDirectory:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        dataDirectory:
+          type: "string"
+        components:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              name:
+                type: "string"
+              version:
+                type: "string"
+              purpose:
+                type: "string"
+              url:
+                type: "string"
+    ReaderStatus:
+      type: "object"
+      properties:
+        reader:
+          type: "object"
+          properties:
+            state:
+              type: "string"
+            path:
+              type: "string"
+            message:
+              type: "string"
+    MetadataIdentification:
+      type: "object"
+      properties:
+        metadataId:
+          type: "string"
+          format: "uuid"
+        queryName:
+          type: "string"
+        queryYear:
+          anyOf:
+            -
+              type: "integer"
+            -
+              type: "null"
+        metadata:
+          anyOf:
+            -
+              $ref: "#/components/schemas/Metadata"
+            -
+              type: "null"
+    MetadataSearch:
+      type: "object"
+      properties:
+        name:
+          type: "string"
+        year:
+          anyOf:
+            -
+              type: "integer"
+            -
+              type: "null"
+      required:
+        - "name"
+    MetadataApply:
+      type: "object"
+      properties:
+        candidateId:
+          type: "string"
+          format: "uuid"
+      required:
+        - "candidateId"
+    IdentifyCandidate:
+      type: "object"
+      properties:
+        candidateId:
+          type: "string"
+          format: "uuid"
+        type:
+          type: "string"
+        name:
+          type: "string"
+        year:
+          anyOf:
+            -
+              type: "integer"
+            -
+              type: "null"
+        overview:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+        posterPath:
+          anyOf:
+            -
+              type: "string"
+            -
+              type: "null"
+    IdentifySearch:
+      type: "object"
+      properties:
+        results:
+          type: "array"
+          items:
+            $ref: "#/components/schemas/IdentifyCandidate"
+        errors:
+          type: "array"
+          items:
+            type: "string"
+    ArtworkEntry:
+      type: "object"
+      properties:
+        name:
+          type: "string"
+        imagePath:
+          type: "string"
+        canReset:
+          type: "boolean"
+    ArtworkConfiguration:
+      type: "object"
+      properties:
+        home:
+          $ref: "#/components/schemas/ArtworkEntry"
+        libraries:
+          type: "array"
+          items:
+            type: "object"
+            properties:
+              id:
+                type: "string"
+                format: "uuid"
+              artwork:
+                $ref: "#/components/schemas/ArtworkEntry"
+    MessageError:
+      type: "object"
+      properties:
+        message:
+          type: "string"
+    PlaybackError:
+      type: "object"
+      properties:
+        error:
+          type: "string"
+        message:
+          type: "string"
+      required:
+        - "error"
+        - "message"
+    LoopError:
+      type: "object"
+      properties:
+        error:
+          type: "string"
+    ValidationProblem:
+      type: "object"
+      properties:
+        type:
+          type: "string"
+        title:
+          type: "string"
+        status:
+          type: "integer"
+        detail:
+          type: "string"
+        instance:
+          type: "string"
+        errors:
+          type: "object"
+          additionalProperties:
+            type: "array"
+            items:
+              type: "string"
+      description: "ASP.NET validation problem; Jellyfin middleware may add fields such as traceId."

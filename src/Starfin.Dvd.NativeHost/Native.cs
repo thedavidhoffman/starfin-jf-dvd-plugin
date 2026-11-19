@@ -30,6 +30,8 @@ static class Native
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern int dvdnav_get_current_highlight(nint h, out int button);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern int dvdnav_button_select_and_activate(nint h, nint pci, int button);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern sbyte dvdnav_is_domain_vts(nint h);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern sbyte dvdnav_is_domain_vmgm(nint h);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern sbyte dvdnav_is_domain_vtsm(nint h);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern sbyte dvdnav_get_active_audio_stream(nint h);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern sbyte dvdnav_get_active_spu_stream(nint h);
 }

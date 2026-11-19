@@ -14,6 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Starfin.Dvd.Plugin.Configuration;
+using Starfin.Dvd.Plugin;
 using Starfin.Dvd.Plugin.Import;
 
 string root = Path.GetFullPath(Path.Combine("artifacts", "import-checks", Guid.NewGuid().ToString("N")));
@@ -24,6 +25,10 @@ builder.WebHost.UseTestServer(); builder.Logging.ClearProviders();
 builder.Services.AddSingleton(new ImportPaths(Path.Combine(root, "data"), Path.Combine(root, "scratch")));
 builder.Services.AddSingleton<LibraryStore>(); builder.Services.AddSingleton<OperationLog>();
 builder.Services.AddSingleton<MetadataStore>();
+builder.Services.AddSingleton<ArtworkStore>();
+var artworkPaths = DispatchProxy.Create<MediaBrowser.Common.Configuration.IApplicationPaths, ImportArtworkPaths>();
+((ImportArtworkPaths)(object)artworkPaths).Root = root;
+builder.Services.AddSingleton(artworkPaths);
 builder.Services.AddHttpClient(); builder.Services.AddSingleton<MetadataService>();
 builder.Services.AddSingleton<IMetadataLookup, EmptyMetadataLookup>();
 var encoder = DispatchProxy.Create<IMediaEncoder, EncoderProxy>();
@@ -255,4 +260,11 @@ public class Auth(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerF
         var claims = new[] { new Claim(ClaimTypes.NameIdentifier, user), new Claim("admin", user == "admin" ? "true" : "false") };
         return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity(claims, "Test")), "Test")));
     }
+}
+
+public class ImportArtworkPaths : DispatchProxy
+{
+    public string Root = "";
+    protected override object? Invoke(MethodInfo? method, object?[]? args)
+        => method?.Name == "get_CachePath" ? Path.Combine(Root, "cache") : throw new NotSupportedException(method?.Name);
 }

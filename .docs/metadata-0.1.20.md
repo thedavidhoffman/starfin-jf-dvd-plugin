@@ -78,7 +78,7 @@ Every disc entry adds `metadataId`, `discNumber`, and nullable `metadata`:
     "providerIds": { "Tmdb": "..." },
     "status": "matched",
     "matchSource": "manual",
-    "posterPath": "Starfin/Dvd/Metadata/shared-metadata-id/Poster?v=...",
+    "posterPath": "Starfin/Dvd/Images/Titles/shared-metadata-id/Poster?v=...",
     "message": null
   }
 }
@@ -99,7 +99,7 @@ require authentication; disabled libraries are not exposed. No client join neede
 ### Optional poster width (0.1.21)
 
 The poster endpoint accepts `width` from 1 through 2048 pixels, for GET and HEAD:
-`Starfin/Dvd/Metadata/{metadataId}/Poster?v=...&width=252`.
+`Starfin/Dvd/Images/Titles/{metadataId}/Poster?v=...&width=252`.
 Omit width to receive the original image. Invalid/noninteger widths return 400.
 Height is rounded from the source aspect ratio, with a minimum of one pixel;
 there is no cropping or stretching. Larger requested widths may upscale.

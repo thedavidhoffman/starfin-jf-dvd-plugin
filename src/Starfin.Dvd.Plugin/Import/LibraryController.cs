@@ -1,26 +1,22 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Text.Json.Nodes;
-using System.ComponentModel.DataAnnotations;
-using MediaBrowser.Controller.Drawing;
-using MediaBrowser.Controller.Entities;
-using MediaBrowser.Model.Drawing;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Starfin.Dvd.Plugin.Import;
 
 [ApiController]
 [Authorize]
 [Route("Starfin/Dvd")]
-public sealed class LibraryController(ScannedDiscProvider provider, DvdPlaybackSource playback, MetadataStore metadata, DvdSessionManager? sessions = null) : ControllerBase
+public sealed class LibraryController(ScannedDiscProvider provider, DvdPlaybackSource playback, MetadataStore metadata, ArtworkStore artwork, DvdSessionManager? sessions = null) : ControllerBase
 {
     [HttpGet("Libraries")]
     public IActionResult Libraries() => new JsonResult(new
     {
         schemaVersion = "starfin-dvd-library-catalog/1",
+        artworkPath = artwork.Get(null).ImagePath,
         libraries = provider.Catalog().Libraries.Where(l => l.Enabled).Select(l => new
         {
-            id = l.Id, name = l.Name,
+            id = l.Id, name = l.Name, artworkPath = artwork.Get(l.Id).ImagePath,
             libraryPath = $"Starfin/Dvd/Libraries/{l.Id:D}",
             titleCount = l.Discs.Count(ScannedDiscProvider.IsVisible)
         }).ToArray()
@@ -33,7 +29,7 @@ public sealed class LibraryController(ScannedDiscProvider provider, DvdPlaybackS
         if (library is null) return NotFound();
         return new JsonResult(new
         {
-            schemaVersion = "starfin-dvd-library/1", id = library.Id, name = library.Name,
+            schemaVersion = "starfin-dvd-library/1", id = library.Id, name = library.Name, artworkPath = artwork.Get(library.Id).ImagePath,
             titles = library.Discs.Where(ScannedDiscProvider.IsVisible).Select(d => new { Disc = d, Metadata = metadata.View(d.MetadataId), Definition = provider.Find(d.Id.ToString("D")) }).Select(entry => new
             {
                 id = entry.Disc.Id, name = entry.Disc.Name, year = entry.Metadata?.Year ?? entry.Disc.Year, posterPath = entry.Metadata?.PosterPath,
@@ -65,39 +61,6 @@ public sealed class LibraryController(ScannedDiscProvider provider, DvdPlaybackS
             ["supportsInfoText"] = false, ["requiresHeartbeat"] = true
         };
         return new JsonResult(manifest, LibraryStore.Json);
-    }
-
-    [HttpGet("Metadata/{metadataId:guid}/Poster")]
-    [HttpHead("Metadata/{metadataId:guid}/Poster")]
-    public async Task<IActionResult> Poster(Guid metadataId, [FromQuery, Range(1, 2048)] int? width,
-        [FromServices] IServiceProvider services)
-    {
-        if (!provider.Catalog().Libraries.Any(l => l.Enabled && l.Discs.Any(d => ScannedDiscProvider.IsVisible(d) && d.MetadataId == metadataId))) return NotFound();
-        var value = metadata.Read(metadataId);
-        var path = value is null ? null : metadata.PosterFile(value);
-        if (path is null) return NotFound();
-        string contentType = value!.PosterMimeType ?? "image/jpeg";
-        if (width is int requestedWidth)
-        {
-            var images = services.GetRequiredService<IImageProcessor>();
-            var size = images.GetImageDimensions(path);
-            if (size.Width <= 0 || size.Height <= 0) return StatusCode(503, new { message = "Poster dimensions are unavailable." });
-            double scaledHeight = Math.Max(1, Math.Round((double)size.Height * requestedWidth / size.Width));
-            if (scaledHeight > int.MaxValue) return BadRequest(new { message = "Requested poster dimensions are too large." });
-            var result = await images.ProcessImage(new ImageProcessingOptions
-            {
-                // Source identity and modification time are part of Jellyfin's cache key.
-                Image = new ItemImageInfo { Path = path, DateModified = System.IO.File.GetLastWriteTimeUtc(path), Width = size.Width, Height = size.Height },
-                Width = requestedWidth,
-                Height = (int)scaledHeight,
-                Quality = 90,
-                SupportedOutputFormats = [contentType == "image/png" ? ImageFormat.Png : ImageFormat.Jpg]
-            }).ConfigureAwait(false);
-            path = result.Path;
-            contentType = result.MimeType ?? contentType;
-        }
-        Response.Headers.CacheControl = "private, max-age=3600";
-        return PhysicalFile(path, contentType, enableRangeProcessing: true);
     }
 
     [HttpGet("Discs/{discId:guid}/Assets/{generation}/{fileName}")]

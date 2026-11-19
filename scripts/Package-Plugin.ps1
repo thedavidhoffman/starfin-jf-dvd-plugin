@@ -44,11 +44,11 @@ try {
     $upstreamDirectory = [IO.Path]::GetFileNameWithoutExtension($provenance.archive)
     Copy-Item -LiteralPath (Join-Path $bundledRoot "upstream/$upstreamDirectory/LICENSE.txt") -Destination $ffmpegRoot
     $manifest = [ordered]@{
-        category = 'General'; changelog = 'Add authenticated plugin discovery at GET Starfin/Dvd/Version, returning the loaded plugin version without requiring configured libraries.'
+        category = 'General'; changelog = 'Update configuration introduction to name the Starfin Roku client for Jellyfin. Link to the Starfin Roku GitHub project and display promotional links in white.'
         description = 'Play DVD ISO images through the Starfin Roku client for Jellyfin, with interactive original DVD menus, chapter navigation, audio selection, and access to bonus features. Starfin DVD handles DVD processing and streaming on your Jellyfin server.'
         guid = 'ac620b96-557e-44ee-874f-59d66172a67b'
         name = 'Starfin DVD'; overview = 'DVD ISO support for compatible Starfin clients'
-        owner = 'Starfin'; targetAbi = '12.0.0.0'; version = '0.1.36.0'
+        owner = 'Starfin'; targetAbi = '12.0.0.0'; version = '0.1.43.0'
         imagePath = 'plugin-image.png'
         # Jellyfin recursively loads every DLL unless this list is supplied.
         # Native libraries and the isolated helper must only load in its process.
@@ -59,7 +59,7 @@ try {
     }
     # Windows PowerShell's Set-Content -Encoding UTF8 adds a BOM, which Jellyfin rejects.
     [IO.File]::WriteAllText((Join-Path $packageRoot 'meta.json'), ($manifest | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
-    $zip = Join-Path $projectRoot "artifacts/Starfin.Dvd.Plugin-0.1.36-$Runtime.zip"
+    $zip = Join-Path $projectRoot "artifacts/Starfin.Dvd.Plugin-0.1.43-$Runtime.zip"
     # Keep NOTICE.md and WINDOWS-PACKAGE.md in the project, not in distributed ZIPs.
     $files = (@('Starfin.Dvd.Plugin.dll', 'ffmpeg', 'dvdnav', 'LICENSE', 'meta.json', 'plugin-image.png') + $scannerAssemblies) | ForEach-Object { Join-Path $packageRoot $_ }
     Compress-Archive -LiteralPath $files -DestinationPath $zip -Force

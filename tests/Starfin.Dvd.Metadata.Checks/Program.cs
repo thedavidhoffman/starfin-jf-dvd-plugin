@@ -22,6 +22,10 @@ builder.WebHost.UseTestServer(); builder.Logging.ClearProviders();
 string root = Path.GetFullPath("artifacts/metadata-checks/" + Guid.NewGuid().ToString("N"));
 builder.Services.AddSingleton(new ImportPaths(root, root + "-scratch"));
 builder.Services.AddSingleton<LibraryStore>(); builder.Services.AddSingleton<MetadataStore>();
+builder.Services.AddSingleton<ArtworkStore>();
+var artworkPaths = DispatchProxy.Create<MediaBrowser.Common.Configuration.IApplicationPaths, ArtworkPaths>();
+((ArtworkPaths)(object)artworkPaths).Root = root;
+builder.Services.AddSingleton(artworkPaths);
 builder.Services.AddSingleton<OperationLog>(); builder.Services.AddSingleton<MetadataService>();
 var imageProcessor = DispatchProxy.Create<IImageProcessor, PosterProcessor>();
 var processor = (PosterProcessor)(object)imageProcessor;
@@ -116,8 +120,16 @@ string manifestPath = $"discs/{movie.Id:N}/{generation}/manifest.json";
 LibraryStore.AtomicJson(Path.Combine(root, manifestPath), new { disc = new { menuAssets = Array.Empty<object>(), titles = Array.Empty<object>(), titleSets = Array.Empty<object>(), sourceBytes = 0 }, assets = Array.Empty<object>(), menuMap = new { screens = new { }, aliases = new { } }, initialScreen = (string?)null, navigationStatus = "uninterpreted" });
 store.Update(c => c.Libraries[0].Discs.Single(d => d.Id == movie.Id).ManifestPath = manifestPath);
 var view = metadata.View(movieId)!;
-Check(view.PosterPath!.StartsWith("Starfin/Dvd/Metadata/"), "Poster path relative to server base");
+Check(view.PosterPath!.StartsWith("Starfin/Dvd/Images/Titles/"), "Poster path relative to server base");
+Check(view.PosterPath.Contains("?tag=") && !view.PosterPath.Contains("?v="), "Poster URLs emit tag only");
+var timingOnly = metadata.Read(movieId)!;
+timingOnly.UpdatedUtc = timingOnly.UpdatedUtc.AddMinutes(1);
+metadata.Save(timingOnly);
+Check(metadata.View(movieId)!.PosterPath == view.PosterPath, "Unrelated metadata timestamp does not invalidate poster identity");
+Check(new MetadataStore(new ImportPaths(root, root + "-scratch")).View(movieId)!.PosterPath == view.PosterPath,
+    "Poster tag survives metadata store recreation");
 Check((await client.GetAsync("/jellyfin/" + view.PosterPath)).IsSuccessStatusCode, "Published poster accessible");
+Check((await client.GetAsync($"/jellyfin/Starfin/Dvd/Metadata/{movieId}/Poster")).StatusCode == HttpStatusCode.NotFound, "Legacy poster route removed");
 client.DefaultRequestHeaders.Remove("X-User");
 Check((await client.GetAsync("/jellyfin/" + view.PosterPath)).StatusCode == HttpStatusCode.Unauthorized, "Published poster requires authentication");
 client.DefaultRequestHeaders.Add("X-User", "user");
@@ -162,6 +174,7 @@ var replaced = metadata.Read(movieId)!;
 replaced.PosterFile = "replacement.png"; replaced.PosterMimeType = "image/png";
 await File.WriteAllBytesAsync(Path.Combine(metadata.DirectoryFor(movieId), replaced.PosterFile), [137, 80, 78, 71]);
 metadata.Save(replaced);
+Check(metadata.View(movieId)!.PosterPath != view.PosterPath, "Replacing poster changes image tag");
 await client.GetAsync("/jellyfin/" + metadata.View(movieId)!.PosterPath + "&width=252");
 Check(processor.Last!.Image.Path != originalPoster && processor.Last.SupportedOutputFormats.Single() == ImageFormat.Png, "Replacement uses new cache source and preserves PNG format");
 using (var catalog = JsonDocument.Parse(await client.GetStringAsync($"/jellyfin/Starfin/Dvd/Libraries/{lib:D}")))
@@ -218,4 +231,10 @@ sealed class Auth(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerF
     protected override Task<AuthenticateResult> HandleAuthenticateAsync() => Task.FromResult(Request.Headers.TryGetValue("X-User", out var user)
         ? AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity([new Claim("admin", user == "admin" ? "true" : "false")], "Test")), "Test"))
         : AuthenticateResult.NoResult());
+}
+
+public class ArtworkPaths : DispatchProxy
+{
+    public string Root = "";
+    protected override object? Invoke(MethodInfo? method, object?[]? args) => Root;
 }

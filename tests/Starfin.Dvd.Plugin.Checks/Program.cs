@@ -24,10 +24,16 @@ var paths = System.Reflection.DispatchProxy.Create<MediaBrowser.Common.Configura
 ((TestPaths)(object)paths).Root = Path.GetFullPath("artifacts/client-checks-" + Guid.NewGuid().ToString("N"));
 builder.Services.AddSingleton(paths);
 builder.Services.AddSingleton(System.Reflection.DispatchProxy.Create<MediaBrowser.Controller.MediaEncoding.IMediaEncoder, TestEncoder>());
+builder.Services.AddSingleton(System.Reflection.DispatchProxy.Create<MediaBrowser.Controller.Drawing.IImageProcessor, ArtworkProcessor>());
 builder.Services.AddSingleton(new DvdPlaybackSettings { FfmpegPath = Path.GetFullPath("tools/ffmpeg/win-x64/ffmpeg.exe") });
-builder.Services.AddControllers().AddApplicationPart(typeof(Starfin.Dvd.Plugin.Import.LibraryController).Assembly);
+builder.Services.AddControllers().AddApplicationPart(typeof(Starfin.Dvd.Plugin.Import.LibraryController).Assembly)
+    .AddJsonOptions(o =>
+    {
+        o.JsonSerializerOptions.PropertyNamingPolicy = null;
+        o.JsonSerializerOptions.DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull;
+    });
 builder.Services.AddAuthentication("Test").AddScheme<AuthenticationSchemeOptions, TestAuthentication>("Test", _ => { });
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorization(o => o.AddPolicy(MediaBrowser.Common.Api.Policies.RequiresElevation, p => p.RequireClaim("admin", "true")));
 await using var app = builder.Build();
 app.UsePathBase("/jellyfin");
 app.UseRouting();
@@ -38,6 +44,12 @@ await app.StartAsync();
 using var client = app.GetTestClient();
 try
 {
+    if (catalogData is null)
+    {
+        await ArtworkChecks.Run(client, app.Services);
+        await HomeArtworkCacheChecks.Run(client, app.Services);
+        await DurationChecks.Run(client, app.Services);
+    }
     await HardeningChecks.Run(app.Services);
     await MigrationChecks.Run(client, app.Services);
     await LibraryChecks.Run(client, app.Services, catalogData is not null, args.Contains("--library-live"), args.Contains("--startup-only"));
@@ -54,6 +66,6 @@ sealed class TestAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> opt
     protected override Task<AuthenticateResult> HandleAuthenticateAsync() => Task.FromResult(
         Request.Headers.ContainsKey("X-Test-User")
             ? AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity([
-                new Claim(ClaimTypes.Name, "test"), new Claim("Jellyfin-Token", Request.Headers["X-Test-User"].ToString())], "Test")), "Test"))
+                new Claim(ClaimTypes.Name, "test"), new Claim("admin", Request.Headers["X-Test-User"] == "admin" ? "true" : "false"), new Claim("Jellyfin-Token", Request.Headers["X-Test-User"].ToString())], "Test")), "Test"))
             : AuthenticateResult.NoResult());
 }

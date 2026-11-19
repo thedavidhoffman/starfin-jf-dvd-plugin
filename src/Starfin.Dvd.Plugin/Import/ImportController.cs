@@ -8,7 +8,7 @@ namespace Starfin.Dvd.Plugin.Import;
 [Authorize(Policy = Policies.RequiresElevation)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 [Route("Starfin/Dvd/Configuration")]
-public sealed class ImportController(LibraryStore store, LibraryScanner scanner, ImportPaths paths, OperationLog log, MetadataStore metadata) : ControllerBase
+public sealed class ImportController(LibraryStore store, LibraryScanner scanner, ImportPaths paths, OperationLog log, MetadataStore metadata, ArtworkStore artwork) : ControllerBase
 {
     [HttpGet("Libraries")]
     public IActionResult Libraries() => Execute(() =>
@@ -23,6 +23,8 @@ public sealed class ImportController(LibraryStore store, LibraryScanner scanner,
     public IActionResult SaveLibraries([FromBody] List<LibraryDefinition> libraries) => Execute(() =>
     {
         var saved = store.SaveDefinitions(libraries);
+        try { artwork.Reconcile(); }
+        catch (Exception e) { log.Write("WARN", "Library folders saved; artwork cleanup will retry: " + e.Message); }
         log.Write("INFO", $"Saved {saved.Count} library folders.");
         return JsonResponse(saved);
     });

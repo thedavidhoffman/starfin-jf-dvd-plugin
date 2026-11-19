@@ -4,6 +4,8 @@
 <body>
 <div id="StarfinDvdConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button">
     <style>
+        #StarfinDvdConfigPage .sf-project-link,
+        #StarfinDvdConfigPage .sf-project-link:visited { color:#fff; }
         #StarfinDvdConfigPage .starfin-tabs { display:flex; gap:.5em; overflow-x:auto; border-bottom:1px solid rgba(128,128,128,.4); margin:1.5em 0; }
         #StarfinDvdConfigPage .starfin-tab { background:transparent; color:inherit; border:0; border-bottom:3px solid transparent; padding:1em; font:inherit; cursor:pointer; white-space:nowrap; }
         #StarfinDvdConfigPage .starfin-tab[aria-selected="true"] { border-bottom-color:#00a4dc; color:#00a4dc; font-weight:bold; }
@@ -24,7 +26,6 @@
         #StarfinDvdConfigPage .sf-search label { display:flex; gap:8px; align-items:center; }
         #StarfinDvdConfigPage .sf-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(155px,1fr)); gap:18px; }
         #StarfinDvdConfigPage .sf-card { display:block; width:100%; padding:0; overflow:hidden; text-align:left; color:inherit; font:inherit; background:#8881; border:2px solid transparent; border-radius:9px; cursor:pointer; }
-        #StarfinDvdConfigPage .sf-card[aria-pressed="true"] { border-color:#00a4dc; }
         #StarfinDvdConfigPage button:focus-visible, #StarfinDvdConfigPage summary:focus-visible { outline:2px solid #00a4dc; outline-offset:3px; }
         #StarfinDvdConfigPage .sf-art { display:flex; align-items:center; justify-content:center; position:relative; aspect-ratio:2/3; background:linear-gradient(145deg,#35404b,#20252b); overflow:hidden; }
         #StarfinDvdConfigPage .sf-art img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
@@ -112,14 +113,27 @@
             #StarfinDvdConfigPage #libraryInspector { padding:8px 16px 24px; }
             #StarfinDvdConfigPage .sf-detail-heading .sf-art { width:95px; }
         }
+        #StarfinDvdConfigPage .sf-artwork-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:1.5em; max-width:1100px; }
+        #StarfinDvdConfigPage .sf-artwork-home { display:flex; gap:1.5em; align-items:center; margin:1.5em 0 2em; }
+        #StarfinDvdConfigPage .sf-artwork-preview { display:block; width:100%; aspect-ratio:16/9; object-fit:contain; background:#181818; border:1px solid #444; border-radius:5px; }
+        #StarfinDvdConfigPage .sf-artwork-home .sf-artwork-preview { width:300px; }
+        #StarfinDvdConfigPage .sf-artwork-card h3 { margin:.7em 0; overflow-wrap:anywhere; }
+        #StarfinDvdConfigPage .sf-artwork-actions { display:flex; gap:.6em; align-items:center; flex-wrap:wrap; }
+        #StarfinDvdConfigPage .sf-artwork-reset { background:none; border:0; color:inherit; text-decoration:underline; cursor:pointer; padding:.7em 0; }
+        #StarfinDvdConfigPage #starfinArtworkPanel > p { color:#aaa; }
+        #StarfinDvdConfigPage #starfinArtworkLibrarySection > hr { border:0; border-top:1px solid #444; margin:2em 0; }
+        @media(max-width:600px) { #StarfinDvdConfigPage .sf-artwork-home { display:block; } #StarfinDvdConfigPage .sf-artwork-home .sf-artwork-preview { width:100%; max-width:400px; } }
     </style>
     <div data-role="content">
         <div class="content-primary">
             <h1>Starfin DVD</h1>
-            <p>Choose where Jellyfin reads your DVDs. Watch them using a compatible Starfin client.</p>
+            <p>Choose where Jellyfin reads your DVDs. Watch them using the Starfin Roku client for Jellyfin.</p>
+            <p><a class="sf-project-link" href="https://channelstore.roku.com/details/872d97aa0ce8da71a95734f7df45ca30:6de06d71e5e967932ed056d6292bd1ce/starfin" target="_blank" rel="noopener noreferrer">Get Starfin for Roku &#8599;</a></p>
+            <p><a class="sf-project-link" href="https://github.com/thedavidhoffman/starfin-roku" target="_blank" rel="noopener noreferrer">Explore Starfin Roku on GitHub &#8599;</a></p>
             <p id="starfinDvdMessage" role="status" aria-live="polite"></p>
             <div class="starfin-tabs" role="tablist" aria-label="DVD configuration">
                 <button type="button" id="starfinLibrariesTab" class="starfin-tab" role="tab" aria-selected="true" aria-controls="starfinLibrariesPanel">Libraries</button>
+                <button type="button" id="starfinArtworkTab" class="starfin-tab" role="tab" aria-selected="false" aria-controls="starfinArtworkPanel" tabindex="-1">Artwork</button>
                 <button type="button" id="starfinLogsTab" class="starfin-tab" role="tab" aria-selected="false" aria-controls="starfinLogsPanel" tabindex="-1">Logs</button>
                 <button type="button" id="starfinAboutTab" class="starfin-tab" role="tab" aria-selected="false" aria-controls="starfinAboutPanel" tabindex="-1">About</button>
             </div>
@@ -179,6 +193,22 @@
                     <button is="emby-button" type="button" id="librarySave" class="raised button-submit" disabled>Save changes</button>
                 </div>
             </dialog>
+            <section id="starfinArtworkPanel" role="tabpanel" aria-labelledby="starfinArtworkTab" hidden>
+                <h2>Artwork</h2>
+                <p>Choose the images shown in Starfin. Default artwork is used until you add your own.</p>
+                <p>JPEG or PNG, up to 10 MB. Landscape 16:9 images work best.</p>
+                <p id="starfinArtworkStatus" role="status" aria-live="polite"></p>
+                <h3>Starfin home card</h3>
+                <p>Shown in the media row on the Starfin home screen.</p>
+                <div id="starfinArtworkHome"></div>
+                <section id="starfinArtworkLibrarySection" hidden>
+                    <hr />
+                    <h3>Library cards</h3>
+                    <p>Shown when browsing your DVD libraries in Starfin.</p>
+                    <div id="starfinArtworkLibraries" class="sf-artwork-grid"></div>
+                </section>
+                <input id="starfinArtworkFile" type="file" accept="image/jpeg,image/png" hidden />
+            </section>
             <section id="starfinLogsPanel" role="tabpanel" aria-labelledby="starfinLogsTab" hidden>
                 <h2>Operation log</h2>
                 <p>Review scanning and asset processing activity. Load older entries to view retained history.</p>
@@ -230,6 +260,83 @@
             </dialog>
         </div>
     </div>
+    <script type="text/javascript">
+    (function () {
+        'use strict';
+        var page = document.querySelector('#StarfinDvdConfigPage');
+        var active = false, epoch = 0, request = null, urls = [], target = null, busy = false;
+        function el(id) { return page.querySelector('#' + id); }
+        function message(value) { el('starfinArtworkStatus').textContent = value; }
+        function disposeImages() { urls.forEach(function (url) { URL.revokeObjectURL(url); }); urls = []; }
+        function controls() { el('starfinArtworkPanel').querySelectorAll('button').forEach(function (b) { b.disabled = busy; }); }
+        async function api(path, method, body) {
+            var response = await fetch(ApiClient.getUrl(path), { method: method || 'GET', body: body,
+                signal: request.signal, headers: { Authorization: 'MediaBrowser Token="' + ApiClient.accessToken() + '"' } });
+            if (!response.ok) {
+                var text = 'Artwork request failed. Try again.';
+                try { var error = await response.json(); text = error.message || text; } catch (_) { }
+                throw new Error(text);
+            }
+            return response;
+        }
+        function route(id) { return 'Starfin/Dvd/Configuration/Artwork/' + (id ? 'Libraries/' + id : 'Home'); }
+        function card(entry, id, home, ticket) {
+            var row = document.createElement('div'); row.className = home ? 'sf-artwork-home' : 'sf-artwork-card';
+            var image = document.createElement('img'); image.className = 'sf-artwork-preview'; image.alt = entry.name + ' artwork';
+            var details = document.createElement('div'), name = document.createElement('h3'); name.textContent = entry.name;
+            var actions = document.createElement('div'); actions.className = 'sf-artwork-actions';
+            var change = document.createElement('button'); change.type = 'button'; change.className = 'raised button-submit emby-button'; change.textContent = 'Change image';
+            change.addEventListener('click', function () { target = id; el('starfinArtworkFile').value = ''; el('starfinArtworkFile').click(); });
+            actions.appendChild(change);
+            if (entry.canReset) {
+                var reset = document.createElement('button'); reset.type = 'button'; reset.className = 'sf-artwork-reset'; reset.textContent = 'Reset to default';
+                reset.addEventListener('click', function () { update(id, null); }); actions.appendChild(reset);
+            }
+            details.append(name, actions); row.append(image, details);
+            api(entry.imagePath + (entry.imagePath.indexOf('?') < 0 ? '?' : '&') + 'width=600').then(function (r) { return r.blob(); }).then(function (blob) {
+                if (!active || ticket !== epoch) return;
+                var url = URL.createObjectURL(blob); urls.push(url); image.src = url;
+            }).catch(function (error) { if (active && ticket === epoch && error.name !== 'AbortError') message('An artwork preview could not load. Reopen this tab to retry.'); });
+            return row;
+        }
+        function render(data, ticket) {
+            disposeImages();
+            el('starfinArtworkHome').replaceChildren(card(data.home, null, true, ticket));
+            var grid = el('starfinArtworkLibraries'); grid.replaceChildren();
+            var multipleLibraries = data.libraries.length > 1;
+            el('starfinArtworkLibrarySection').hidden = !multipleLibraries;
+            if (multipleLibraries) data.libraries.forEach(function (item) { grid.appendChild(card(item.artwork, item.id, false, ticket)); });
+            controls();
+        }
+        async function load() {
+            if (busy) return;
+            if (request) request.abort(); request = new AbortController();
+            var ticket = ++epoch; message('Loading artwork...');
+            try { var data = await (await api('Starfin/Dvd/Configuration/Artwork')).json(); if (active && ticket === epoch) { render(data, ticket); message(''); } }
+            catch (error) { if (active && ticket === epoch && error.name !== 'AbortError') message(error.message); }
+        }
+        async function update(id, file) {
+            if (busy) return;
+            if (request) request.abort(); request = new AbortController();
+            var ticket = ++epoch; busy = true; controls(); message(file ? 'Uploading image...' : 'Restoring default...');
+            try {
+                var body;
+                if (file) { body = new FormData(); body.append('image', file); }
+                var data = await (await api(route(id), file ? 'PUT' : 'DELETE', body)).json();
+                if (active && ticket === epoch) { render(data, ticket); message(file ? 'Image updated.' : 'Default image restored.'); }
+            } catch (error) { if (active && ticket === epoch && error.name !== 'AbortError') message(error.message); }
+            finally { if (active && ticket === epoch) { busy = false; controls(); } }
+        }
+        el('starfinArtworkFile').addEventListener('change', function () {
+            var file = this.files[0]; if (!file) return;
+            if (file.size > 10 * 1024 * 1024) { message('Choose an image up to 10 MB.'); return; }
+            update(target, file);
+        });
+        page.addEventListener('pageshow', function () { active = true; busy = false; });
+        page.addEventListener('starfin-tabchange', function (event) { if (active && event.detail === 'starfinArtworkTab') load(); });
+        page.addEventListener('pagehide', function () { active = false; busy = false; epoch++; if (request) request.abort(); disposeImages(); });
+    }());
+    </script>
     <script type="text/javascript">
     (function () {
         'use strict';
@@ -452,9 +559,6 @@
             for (var parent = el('libraryResults'); parent; parent = parent.parentElement) {
                 titleScroll.push({ element: parent, top: parent.scrollTop, left: parent.scrollLeft });
             }
-            el('libraryResults').querySelectorAll('[data-focus-key]').forEach(function (card) {
-                card.setAttribute('aria-pressed', String(card.dataset.focusKey === 'title-' + selectedTitle));
-            });
             renderInspector(lib, group);
             titleBodyOverflow = document.body.style.overflow; document.body.style.overflow = 'hidden';
             el('titleDialog').showModal(); observePosters();
@@ -531,7 +635,7 @@
             text('libraryCounts', groups.length + (groups.length === 1 ? ' title · ' : ' titles · ') + groups.reduce(function (sum, group) { return sum + group.discs.length; }, 0) + ' ISO files');
             visible.forEach(function (group) {
                 var card = button('', function () { openTitle(lib, group); }); card.className = 'sf-card';
-                card.dataset.focusKey = 'title-' + group.id; card.setAttribute('aria-pressed', String(group.id === selectedTitle));
+                card.dataset.focusKey = 'title-' + group.id; card.setAttribute('aria-haspopup', 'dialog');
                 card.setAttribute('aria-label', group.name + ', ' + countLabel(group));
                 var copy = node('span', 'sf-card-copy'), title = node('span', 'sf-card-title', group.name); title.title = group.name;
                 copy.append(title, node('span', 'sf-muted', (group.info && group.info.year ? group.info.year + ' · ' : '') + countLabel(group)));

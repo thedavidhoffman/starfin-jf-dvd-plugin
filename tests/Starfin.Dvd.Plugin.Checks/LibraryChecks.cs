@@ -14,18 +14,23 @@ static class LibraryChecks
         void User(string? user) { client.DefaultRequestHeaders.Remove("X-Test-User"); if (user != null) client.DefaultRequestHeaders.Add("X-Test-User", user); }
         const string prefix = "/jellyfin/Starfin/Dvd/";
         User(null);
-        Check((await client.GetAsync(prefix + "Version")).StatusCode == HttpStatusCode.Unauthorized, "Version discovery requires authentication");
+        Check((await client.GetAsync(prefix + "Info")).StatusCode == HttpStatusCode.Unauthorized, "Info discovery requires authentication");
         Check((await client.GetAsync(prefix + "Libraries")).StatusCode == HttpStatusCode.Unauthorized, "Catalog requires authentication");
         User("library-check");
-        using (var response = await client.GetAsync(prefix + "Version"))
+        using (var response = await client.GetAsync(prefix + "Info"))
         {
             Check(response.StatusCode == HttpStatusCode.OK, "Ordinary authenticated user can discover version through server base path");
-            Check(response.Headers.CacheControl?.NoStore == true, "Version discovery is not cached");
+            Check(response.Headers.CacheControl?.NoStore == true, "Info discovery is not cached");
             using var version = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             Check(version.RootElement.GetProperty("version").GetString() == typeof(Plugin).Assembly.GetName().Version!.ToString(3),
                 "Discovery reports loaded assembly version without requiring configured libraries");
-            Check(version.RootElement.EnumerateObject().Count() == 1, "Discovery exposes only version");
+            var artwork = services.GetRequiredService<ArtworkStore>();
+            Check(version.RootElement.GetProperty("homeImageTag").GetString() == artwork.HomeImageTag
+                && artwork.Get(null).ImagePath == "Starfin/Dvd/Images/Home?tag=" + artwork.HomeImageTag,
+                "Discovery tag matches Home artwork without loading libraries");
+            Check(version.RootElement.EnumerateObject().Count() == 2, "Discovery exposes only version and home image tag");
         }
+        Check((await client.GetAsync(prefix + "Version")).StatusCode == HttpStatusCode.NotFound, "Removed Version route has no alias");
         using var catalog = JsonDocument.Parse(await client.GetStringAsync(prefix + "Libraries"));
         foreach (var library in catalog.RootElement.GetProperty("libraries").EnumerateArray())
         {

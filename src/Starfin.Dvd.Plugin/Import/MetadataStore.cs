@@ -75,7 +75,7 @@ public sealed class MetadataStore(ImportPaths paths)
     {
         var value = Read(id);
         if (value is null) return null;
-        string? poster = PosterFile(value) is null ? null : $"Starfin/Dvd/Metadata/{value.Id:D}/Poster?v={value.UpdatedUtc.UtcTicks}";
+        string? poster = PosterFile(value) is null ? null : $"Starfin/Dvd/Images/Titles/{value.Id:D}/Poster?tag={Uri.EscapeDataString(Path.GetFileNameWithoutExtension(value.PosterFile!))}";
         return new(value.Name, value.Year, value.Type, value.Overview, value.ProviderIds,
             value.Status, value.MatchSource, poster, value.Message);
     }

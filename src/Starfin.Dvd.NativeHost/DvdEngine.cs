@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 using Starfin.Dvd;
 
 /// <summary>One isolated native DVD VM. Protocol is JSON lines; media uses FFmpeg stdin.</summary>
-sealed class DvdEngine : IDisposable
+sealed partial class DvdEngine : IDisposable
 {
     private readonly string iso, ffmpeg, root;
     private readonly object outputGate = new();
@@ -26,6 +26,7 @@ sealed class DvdEngine : IDisposable
     private DateTimeOffset? stillDeadline;
     private int eventCount;
     private bool opening = true;
+    private bool skipMenuTransition;
     private Stopwatch eventWatch = Stopwatch.StartNew();
 
     public DvdEngine(JsonElement config)
@@ -82,6 +83,7 @@ sealed class DvdEngine : IDisposable
             try { await CancelWorker(); }
             finally { SetGeneration(command); }
             pending = null; playback = Guid.Empty; paused = false; stillDeadline = null;
+            skipMenuTransition = false;
             if (action == "stop") { state = "stopped"; Emit(new { state }); return; }
             if (action == "returnToLastMenu" && menuCheckpoint != 0 && savedMenu is Point menu)
             {
@@ -97,6 +99,7 @@ sealed class DvdEngine : IDisposable
             // Root is title-local; during first-play it may not exist yet.
             // A generic DVD Menu request falls back to the authored title menu.
             if (Native.dvdnav_menu_call(handle, 3) != 1) Check(Native.dvdnav_menu_call(handle, 2));
+            skipMenuTransition = true;
             Begin(); return;
         }
         if (worker is { IsCompleted: false })
@@ -113,6 +116,7 @@ sealed class DvdEngine : IDisposable
             Check(Native.dvdnav_button_select(handle, Native.dvdnav_get_current_nav_pci(handle), button));
             CaptureMenu(displayedMenu ?? throw new InvalidOperationException("Menu checkpoint is unavailable."));
             Check(Native.dvdnav_button_select_and_activate(handle, Native.dvdnav_get_current_nav_pci(handle), button));
+            skipMenuTransition = true;
             pending = null; Begin();
         }
         else if (action == "complete")
@@ -208,10 +212,16 @@ sealed class DvdEngine : IDisposable
         {
             token.ThrowIfCancellationRequested();
             var point = pending ?? Read(); pending = null;
+            if (point.Event == 7 && skipMenuTransition)
+            {
+                skipMenuTransition = false;
+                point = SkipMenuTransition(point, token);
+            }
             if (point.Event == 8) { state = "stopped"; Emit(new { state }); return; }
             if (point.Event == 13) { Check(Native.dvdnav_wait_skip(handle)); continue; } // Only after previous media completion.
             if (point.Event == 2)
             {
+                skipMenuTransition = false;
                 int seconds = BitConverter.ToInt32(point.Data);
                 stillDeadline = seconds == 255 ? null : DateTimeOffset.UtcNow.AddSeconds(seconds);
                 state = "still"; Emit(new { state, seconds, expiresUtc = stillDeadline }); return;
@@ -225,6 +235,81 @@ sealed class DvdEngine : IDisposable
             }
             await Stream(point, token); return;
         }
+    }
+
+    private bool InMenuDomain() => Native.dvdnav_is_domain_vmgm(handle) != 0 || Native.dvdnav_is_domain_vtsm(handle) != 0;
+
+    private Point SkipMenuTransition(Point first, CancellationToken token)
+    {
+        // Probe a copy of the post-button VM. Commit only on reaching an interactive
+        // menu or the first NAV of title content; otherwise replay the original media.
+        // No button/title guessing, sector seeking or title-specific mappings.
+        if (first.Navigation is not null || !InMenuDomain()) return first;
+        if (Native.dvdnav_dup(out nint probe, handle) != 1) return first;
+        nint original = handle;
+        var previous = (vts, domain, cell);
+        bool committed = false;
+        handle = probe;
+        eventCount = 0; eventWatch.Restart();
+        var watch = Stopwatch.StartNew();
+        var visits = new HashSet<(int Vts, int Domain, int Pgc, uint Sector)>();
+        // A duplicated reader can re-emit the current NAV while reopening its VOB.
+        // Count repetitions within the probe, not against the caller's first packet.
+        try
+        {
+            for (int i = 0; i < 65536 && watch.Elapsed < TimeSpan.FromSeconds(2); i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var point = Read();
+                if (point.Event == 8) break;
+                if (point.Event == 7 && Native.dvdnav_is_domain_vts(handle) != 0)
+                {
+                    committed = true;
+                    Console.Error.WriteLine("Menu transition skipped; preserving title playback.");
+                    return point;
+                }
+                // First-play/unknown domains and indefinite stills are ambiguous.
+                if (!InMenuDomain())
+                {
+                    // Domain/cell/audio events can precede the first title NAV.
+                    // Never consume title payload or acknowledge a title still/wait.
+                    if (Native.dvdnav_is_domain_vts(handle) != 0 && point.Event is not (0 or 2 or 13)) continue;
+                    break;
+                }
+                if (point.Event == 2)
+                {
+                    if (BitConverter.ToInt32(point.Data) == 255) break;
+                    Check(Native.dvdnav_still_skip(handle));
+                }
+                if (point.Event == 13) Check(Native.dvdnav_wait_skip(handle));
+                if (point.Event != 7) continue;
+                if (point.Navigation is not null)
+                {
+                    if (point.Navigation.ForcedActivate != 0) break;
+                    committed = true;
+                    Console.Error.WriteLine("Menu transition skipped; interactive menu reached.");
+                    return point;
+                }
+                if (!visits.Add((point.Vts, point.Domain, point.Pgc, point.Sector))) break;
+            }
+        }
+        catch (IOException e) { Console.Error.WriteLine("Menu transition probe: " + e.Message); }
+        finally
+        {
+            if (committed)
+            {
+                if (original != owner) Native.dvdnav_free_dup(original);
+            }
+            else
+            {
+                handle = original;
+                (vts, domain, cell) = previous;
+                Native.dvdnav_free_dup(probe);
+            }
+            eventCount = 0; eventWatch.Restart();
+        }
+        Console.Error.WriteLine("Menu transition not safely resolved; preserving authored playback.");
+        return first;
     }
 
     private void PrepareOpeningMenu(CancellationToken token)
@@ -282,7 +367,8 @@ sealed class DvdEngine : IDisposable
         using var output = new DvdTranscoder(ffmpeg, directory, first.Audio, first.AudioFormat, token);
         var process = output.Process; encoder = process;
         state = "preparingPlayback";
-        Emit(new { state, playbackId = playback, title = first.Title, chapter = first.Chapter, audio = first.Audio });
+        Emit(new { state, playbackId = playback, title = first.Title, titleSet = first.Vts,
+            pgc = first.Pgc, domain = first.Domain, chapter = first.Chapter, audio = first.Audio });
         var point = first;
         bool ready = false;
         try

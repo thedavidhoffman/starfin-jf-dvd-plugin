@@ -159,7 +159,7 @@ public sealed class DvdSessionManager : IDisposable
                     bool paused = native == "pause";
                     if (s.Paused != paused) { s.Paused = paused; s.Revision++; }
                 }
-                else { s.State = "starting"; s.Menu = null; s.Playback = null; s.Paused = false; s.Revision++; s.Changed = DateTimeOffset.UtcNow; }
+                else { s.State = "starting"; s.Menu = null; s.Playback = null; s.DurationSeconds = null; s.Paused = false; s.Revision++; s.Changed = DateTimeOffset.UtcNow; }
             }
             s.Commands.Add(command.RequestId, fingerprint);
             // Bounded replay storage; old requests still carry revisions/playback identities.
@@ -184,32 +184,40 @@ public sealed class DvdSessionManager : IDisposable
             while (await s.Process!.StandardOutput.ReadLineAsync() is string line)
             {
                 using var json = JsonDocument.Parse(line);
-                lock (s.Sync)
-                {
-                    if (!sessions.ContainsKey(s.Id) || s.ResourcesReleased) return;
-                    var value = json.RootElement;
-                    if (!value.TryGetProperty("state", out var state)) continue;
-                    // Queued events from the interrupted encoder must never restore
-                    // its playback ID or overwrite the replacement menu/state.
-                    if (!value.TryGetProperty("generation", out var generation))
-                        throw new InvalidOperationException("Native helper protocol is outdated. Replace the complete dvdnav folder.");
-                    if (generation.GetInt64() != s.NativeGeneration) continue;
-                    s.State = state.GetString()!; s.Revision++; s.Changed = DateTimeOffset.UtcNow;
-                    s.Playback = value.TryGetProperty("playbackId", out var playback) ? playback.GetGuid() : null;
-                    s.HasMenuCheckpoint = value.TryGetProperty("hasMenuCheckpoint", out var checkpoint) && checkpoint.GetBoolean();
-                    if (s.State is not ("playing" or "awaitingCompletion" or "preparingPlayback")) s.Paused = false;
-                    if (value.TryGetProperty("error", out var error)) s.Error = error.GetString();
-                    if (value.TryGetProperty("menu", out var menu)) s.Menu = BuildMenu(s, menu);
-                    if (s.State == "still")
-                    { s.StillSeconds = value.GetProperty("seconds").GetInt32(); s.StillUntil = value.GetProperty("expiresUtc").ValueKind == JsonValueKind.Null ? null : value.GetProperty("expiresUtc").GetDateTimeOffset(); }
-                    if (s.State is "failed" or "stopped") ReleaseResources(s);
-                    log.Write("INFO", $"DVD session {s.Id}: {s.State}", disc: Guid.Parse(s.Disc.DiscId));
-                }
+                ApplyNativeEvent(s, json.RootElement);
             }
             lock (s.Sync) if (sessions.ContainsKey(s.Id) && s.State is not ("stopped" or "failed")) Fail(s, "Native DVD helper exited.");
         }
         catch (Exception e) when (e is IOException or JsonException or InvalidOperationException or KeyNotFoundException or FormatException or OverflowException)
         { lock (s.Sync) if (sessions.ContainsKey(s.Id)) Fail(s, "Native DVD session failed: " + e.Message); }
+    }
+    // Shared event boundary for helper output and deterministic lifecycle checks.
+    private void ApplyNativeEvent(Session s, JsonElement value)
+    {
+        lock (s.Sync)
+        {
+            if (!sessions.ContainsKey(s.Id) || s.ResourcesReleased) return;
+            if (!value.TryGetProperty("state", out var state)) return;
+            // Queued events from the interrupted encoder must never restore
+            // its playback ID or overwrite the replacement menu/state.
+            if (!value.TryGetProperty("generation", out var generation))
+                throw new InvalidOperationException("Native helper protocol is outdated. Replace the complete dvdnav folder.");
+            if (generation.GetInt64() != s.NativeGeneration) return;
+            s.State = state.GetString()!; s.Revision++; s.Changed = DateTimeOffset.UtcNow;
+            Guid? nextPlayback = value.TryGetProperty("playbackId", out var playback) ? playback.GetGuid() : null;
+            if (nextPlayback != s.Playback || nextPlayback is null) s.DurationSeconds = null;
+            s.Playback = nextPlayback;
+            if (s.State == "preparingPlayback" && s.Playback is not null)
+                s.DurationSeconds = ReadTitleDuration(s.Disc.Manifest, value);
+            s.HasMenuCheckpoint = value.TryGetProperty("hasMenuCheckpoint", out var checkpoint) && checkpoint.GetBoolean();
+            if (s.State is not ("playing" or "awaitingCompletion" or "preparingPlayback")) s.Paused = false;
+            if (value.TryGetProperty("error", out var error)) s.Error = error.GetString();
+            if (value.TryGetProperty("menu", out var menu)) s.Menu = BuildMenu(s, menu);
+            if (s.State == "still")
+            { s.StillSeconds = value.GetProperty("seconds").GetInt32(); s.StillUntil = value.GetProperty("expiresUtc").ValueKind == JsonValueKind.Null ? null : value.GetProperty("expiresUtc").GetDateTimeOffset(); }
+            if (s.State is "failed" or "stopped") ReleaseResources(s);
+            log.Write("INFO", $"DVD session {s.Id}: {s.State}", disc: Guid.Parse(s.Disc.DiscId));
+        }
     }
     private async Task DrainErrors(Session s)
     {
@@ -226,6 +234,41 @@ public sealed class DvdSessionManager : IDisposable
         }
         catch (IOException) { }
     }
+    // Use only the scanner's linear-title estimate and exact native coordinates.
+    // Missing or malformed optional timing data must not prevent DVD playback.
+    private static double? ReadTitleDuration(JsonElement manifest, JsonElement playback)
+    {
+        static bool Integer(JsonElement value, string key, out int number)
+        {
+            number = 0;
+            return value.ValueKind == JsonValueKind.Object && value.TryGetProperty(key, out var field)
+                && field.ValueKind == JsonValueKind.Number && field.TryGetInt32(out number);
+        }
+        if (!Integer(playback, "domain", out int domain) || domain != 2
+            || !Integer(playback, "title", out int title) || title <= 0
+            || !Integer(playback, "titleSet", out int titleSet) || titleSet <= 0
+            || !Integer(playback, "pgc", out int pgc) || pgc <= 0
+            || manifest.ValueKind != JsonValueKind.Object || !manifest.TryGetProperty("disc", out var disc)
+            || disc.ValueKind != JsonValueKind.Object || !disc.TryGetProperty("titles", out var titles)
+            || titles.ValueKind != JsonValueKind.Array) return null;
+        double? duration = null;
+        bool matched = false;
+        foreach (var candidate in titles.EnumerateArray())
+        {
+            if (!Integer(candidate, "number", out int number) || number != title
+                || !Integer(candidate, "titleSet", out int set) || set != titleSet) continue;
+            if (matched) return null; // Ambiguous title identity.
+            matched = true;
+            if (!candidate.TryGetProperty("pgcs", out var pgcs) || pgcs.ValueKind != JsonValueKind.Array
+                || pgcs.GetArrayLength() != 1 || pgcs[0].ValueKind != JsonValueKind.Number
+                || !pgcs[0].TryGetInt32(out int chain) || chain != pgc
+                || !candidate.TryGetProperty("linearDurationSeconds", out var seconds)
+                || seconds.ValueKind != JsonValueKind.Number || !seconds.TryGetDouble(out double value)
+                || !double.IsFinite(value) || value <= 0) return null;
+            duration = value;
+        }
+        return duration;
+    }
     private static JsonObject BuildMenu(Session s, JsonElement menu)
     {
         int vts = menu.GetProperty("Vts").GetInt32(); uint sector = menu.GetProperty("Sector").GetUInt32();
@@ -239,7 +282,8 @@ public sealed class DvdSessionManager : IDisposable
         foreach (var b in menu.GetProperty("navigation").GetProperty("Buttons").EnumerateArray().Where(b => b.GetProperty("Group").GetInt32() == 1))
             buttons.Add(new JsonObject { ["id"] = b.GetProperty("Number").GetInt32(), ["x"] = b.GetProperty("X").GetInt32(), ["y"] = b.GetProperty("Y").GetInt32(),
                 ["width"] = b.GetProperty("Width").GetInt32(), ["height"] = b.GetProperty("Height").GetInt32(), ["up"] = b.GetProperty("Up").GetInt32(),
-                ["down"] = b.GetProperty("Down").GetInt32(), ["left"] = b.GetProperty("Left").GetInt32(), ["right"] = b.GetProperty("Right").GetInt32() });
+                ["down"] = b.GetProperty("Down").GetInt32(), ["left"] = b.GetProperty("Left").GetInt32(), ["right"] = b.GetProperty("Right").GetInt32(),
+                ["autoAction"] = b.GetProperty("AutoAction").GetBoolean() });
         string? Field(string key) => asset.TryGetProperty(key, out var x) && x.ValueKind == JsonValueKind.String ? x.GetString() : null;
         if (Field("image") == null) throw new InvalidOperationException("Menu image was not extracted. Rescan the disc.");
         return new JsonObject { ["assetId"] = Field("id"), ["imagePath"] = Field("image"), ["videoPath"] = Field("previewVideo"), ["loopPath"] = Field("previewLoop"),
@@ -259,8 +303,8 @@ public sealed class DvdSessionManager : IDisposable
                 canReturnToLastMenu = s.State is "menu" or "playing" or "awaitingCompletion" or "still",
                 hasMenuCheckpoint = s.HasMenuCheckpoint },
             menu = s.State == "menu" ? s.Menu?.DeepClone() : null,
-            playback = s.Playback is Guid playback ? new { playbackId = playback, playlistPath = route + $"/Media/{playback:D}/index.m3u8", streamFormat = "hls", loop = false,
-                encodingComplete = s.State == "awaitingCompletion", canSeek = false, canPause = true } : null,
+            playback = s.Playback is Guid playback ? new PlaybackView(playback, route + $"/Media/{playback:D}/index.m3u8",
+                "hls", false, s.State == "awaitingCompletion", false, true, s.DurationSeconds) : null,
             still = s.State == "still" ? new { seconds = s.StillSeconds, expiresUtc = s.StillUntil } : null };
     }
     public (byte[] Data, string Mime) Media(string owner, string discId, Guid id, Guid playbackId, string file)
@@ -336,7 +380,7 @@ public sealed class DvdSessionManager : IDisposable
     {
         if (s.ResourcesReleased) return;
         s.ResourcesReleased = true; s.TerminalSince = DateTimeOffset.UtcNow;
-        s.Playback = null; s.Menu = null; s.Paused = false;
+        s.Playback = null; s.DurationSeconds = null; s.Menu = null; s.Paused = false;
         if (s.Pinned) { DvdGenerationPins.Release(s.Disc); s.Pinned = false; }
         // Termination, pipe drains and directory deletion never hold a registry/session lock.
         cleanups[s.Id] = Task.Run(async () =>
@@ -379,6 +423,10 @@ public sealed class DvdSessionManager : IDisposable
     }
     private static PlaybackException Error(int status, string code, string message) => new(status, code, message);
     private static PlaybackException Missing() => Error(404, "session-not-found", "DVD session not found.");
+    private sealed record PlaybackView(Guid playbackId, string playlistPath, string streamFormat, bool loop,
+        bool encodingComplete, bool canSeek, bool canPause,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.Never)] double? durationSeconds);
+
     private sealed class Session(Guid id, string owner, string discId, string directory)
     {
         public readonly object Sync = new();
@@ -398,6 +446,7 @@ public sealed class DvdSessionManager : IDisposable
         public DateTimeOffset LastAccess = DateTimeOffset.UtcNow, Changed = DateTimeOffset.UtcNow;
         public string? Error, LastDiagnostic;
         public Guid? Playback;
+        public double? DurationSeconds;
         public JsonObject? Menu;
         public bool Paused;
         public bool HasMenuCheckpoint;
