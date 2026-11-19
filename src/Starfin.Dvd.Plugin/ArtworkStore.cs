@@ -114,6 +114,24 @@ public sealed class ArtworkStore(ImportPaths paths, LibraryStore libraries, IApp
             log.Write("INFO", validatedFile is null ? "Artwork reset to default" : "Artwork updated", library: id);
         }
     }
+    internal void DeleteRemovedLibrary(Guid id)
+    {
+        lock (gate)
+        {
+            if (libraries.Read().Libraries.Any(l => l.Id == id)) throw new IOException("Library still exists; artwork cleanup deferred.");
+            string parent = Path.Combine(Root, "libraries");
+            ImportPaths.RejectReparseAncestors(parent, paths.Root);
+            GeneratedTrash.Detach(paths.Root, Path.Combine(parent, id.ToString("D")), "artwork", id);
+            var settings = Read();
+            settings.Libraries.Remove(id);
+            string prefix = $"libraries/{id:D}/";
+            foreach (string key in settings.Retired.Keys.Where(k => k.Replace('\\', '/').StartsWith(prefix, StringComparison.OrdinalIgnoreCase)).ToArray())
+                settings.Retired.Remove(key);
+            Save(settings);
+        }
+        GeneratedTrash.Purge(paths.Root, "artwork", id);
+    }
+
     public void Reconcile()
     {
         lock (gate)

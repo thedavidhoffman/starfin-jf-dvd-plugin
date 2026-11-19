@@ -81,6 +81,9 @@ sealed class DvdTranscoder : IDisposable
         var list = arguments.ToList();
         if (subpicture is not null)
         {
+            // Burn the DVD-selected bitmap onto the original raster. Do not keep
+            // the last subtitle frame after it expires or stretch it separately
+            // from the video; info text uses the same path as ordinary subtitles.
             int filter = list.IndexOf("-vf");
             list.RemoveRange(filter, 2);
             list[list.IndexOf("0:v:0")] = "[dvdVideo]";
@@ -96,6 +99,8 @@ sealed class DvdTranscoder : IDisposable
             int baseId = format switch { 0 => 0x80, 2 or 3 => 0xc0, 4 => 0xa0, 6 => 0x88, _ => throw new IOException("Selected DVD audio format is not supported.") };
             // DVD attributes may declare a stream absent from a short transition cell.
             // Preserve the selected physical stream when present; otherwise remain silent.
+            // Map the codec-specific PES ID, not FFmpeg's audio ordinal: stream
+            // discovery order need not match the DVD's selected commentary track.
             list.InsertRange(index, ["-map", $"0:i:0x{baseId + audio:x}?"]);
         }
         return list;

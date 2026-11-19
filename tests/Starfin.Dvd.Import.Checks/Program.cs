@@ -26,6 +26,7 @@ builder.Services.AddSingleton(new ImportPaths(Path.Combine(root, "data"), Path.C
 builder.Services.AddSingleton<LibraryStore>(); builder.Services.AddSingleton<OperationLog>();
 builder.Services.AddSingleton<MetadataStore>();
 builder.Services.AddSingleton<ArtworkStore>();
+builder.Services.AddSingleton<LibraryCleanup>();
 var artworkPaths = DispatchProxy.Create<MediaBrowser.Common.Configuration.IApplicationPaths, ImportArtworkPaths>();
 ((ImportArtworkPaths)(object)artworkPaths).Root = root;
 builder.Services.AddSingleton(artworkPaths);
@@ -97,10 +98,14 @@ File.Delete(Path.Combine(folder, "nested", "broken.ISO"));
 scanner.Start(libraryId); await Wait();
 Check(store.Read().Libraries.Single().Discs.Single().State == "missing", "Absent source marked missing");
 
-// Removing a library preserves its data; re-adding the same root restores its identity.
+// Removal deletes records; re-adding the source creates a fresh library identity.
 store.SaveDefinitions([]);
-Check(!store.Read().Libraries.Single().Enabled && store.Read().Libraries.Single().Discs.Count == 1, "Remove retains catalog history");
-Check(store.SaveDefinitions([new(Guid.Empty, folder)]).Single().Id == libraryId, "Re-add root restores library ID");
+Check(store.Read().Libraries.Count == 0 && store.Read().PendingDeletions.Count == 1, "Remove queues generated-data cleanup and removes catalog entry");
+app.Services.GetRequiredService<LibraryCleanup>().Reconcile();
+Guid removedLibraryId = libraryId;
+libraryId = store.SaveDefinitions([new(Guid.Empty, folder)]).Single().Id;
+Check(libraryId != removedLibraryId && store.Read().PendingDeletions.Count == 0, "Re-add root creates fresh identity after cleanup");
+store.Update(c => c.Libraries.Single().Discs.Add(broken)); // Existing generation-recovery fixture below.
 string unavailable = Path.Combine(root, "offline");
 var offline = store.SaveDefinitions([new(libraryId, folder), new(Guid.Empty, unavailable)]).Last();
 scanner.Start(offline.Id); await Wait();
@@ -136,7 +141,9 @@ await Task.WhenAll(Task.Run(() => { for (int i = 0; i < 50; i++) log.Write("INFO
 log.Write("INFO", "after-clear");
 Check(log.Read(null).Lines.Last().Contains("after-clear"), "Logging continues safely after concurrent clear");
 
-if (args.Length > 1 && args[0] is "--upgrade-data" or "--metadata-data")
+if (args.Length == 2 && args[0] == "--native-extraction")
+    await NativeExtractionChecks.Run(Path.GetFullPath(args[1]), Path.Combine(root, "native-extraction"), Check);
+else if (args.Length > 1 && args[0] is "--upgrade-data" or "--metadata-data")
 {
     // Copy only into this test's freshly created workspace. Never modify installed data.
     string originalRoot = Path.GetFullPath(args[1]);
@@ -194,6 +201,7 @@ else if (args.Length > 0)
     var discs = store.Read().Libraries.Single(x => x.Id == real.Id).Discs;
     foreach (var disc in discs) Console.WriteLine($"{disc.Name}: {disc.State} {disc.Error}");
     Check(discs.Count > 0 && discs.All(d => d.State == "ready"), "Test ISOs imported successfully");
+    await NativeExtractionChecks.Run(Path.Combine(isoFolder, discs[0].RelativePath), Path.Combine(root, "native-extraction"), Check);
     foreach (var disc in discs)
     {
         using var manifest = JsonDocument.Parse(File.ReadAllText(store.ResolveDataFile(disc.ManifestPath!)));
@@ -249,6 +257,8 @@ public class EncoderProxy : DispatchProxy
 public sealed class EmptyMetadataLookup : IMetadataLookup
 {
     public Task<MetadataSearch> SearchAsync(string name, int? year, CancellationToken token) => Task.FromResult(new MetadataSearch([], []));
+    public Task<MetadataDetailsResult> DetailsAsync(MetadataCandidate identity, CancellationToken token) => Task.FromResult(new MetadataDetailsResult(null, null, false, "Not matched"));
+    public Task<MetadataArtworkResult> ArtworkAsync(MetadataCandidate identity, CancellationToken token) => Task.FromResult(new MetadataArtworkResult([], true, null));
 }
 public class Auth(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
     : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)

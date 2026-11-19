@@ -23,6 +23,13 @@ as separate discs. The catalog's `titleCount` counts visible discs, not grouped 
 
 Use metadata name/year when present and supplied `posterPath` values for posters.
 Metadata and posters may be unavailable; retain a disc-name and placeholder fallback.
+Library entries expose nullable `premiereDate` for release-date sorting (series
+premiere for TV, not DVD edition release). Fall back to `year` when missing without
+inventing a displayed month/day. The nested `metadata` is a lightweight summary.
+Fetch the entry's `metadataPath` only when full title information is needed; its
+response includes `details` and an `artwork` map of tagged relative title-image URLs.
+See [title metadata and artwork](title-metadata.md).
+Use supplied paths rather than constructing image tags; append `width` when needed.
 Use each library's `artworkPath` for a multi-library chooser. A single-library client
 can open its contents directly. See [artwork](artwork.md) for resizing and cache tags.
 
@@ -37,6 +44,17 @@ Follow the [session lifecycle](native-sessions.md), [transport controls](transpo
 Keep heartbeats running while paused or on menus. Start media once per playback ID,
 discard stale events, and release the session when leaving the DVD.
 
+Continue refreshing session status while a menu is displayed: a timed DVD prompt
+can advance without a button press. The server follows the authored continuation
+after the menu's presentation interval; clients must not synthesize a button press
+or send playback completion for a menu preview. Looping menus and indefinite
+choices remain displayed. Button requests retain the normal session revision checks.
+Use the snapshot's `automaticContinuation.timerId` and `expiresUtc`, together with
+`serverTimeUtc`, for a display-only countdown. The descriptor is explicitly null
+when inactive. Timing may arrive in a later revision of the same menu; update the
+countdown without restarting its media. See [session timing](native-sessions.md#state-and-rendering)
+for deadline semantics and the distinction from finite/indefinite still screens.
+
 ## Administration and access
 
 Folder configuration, scans, identification, uploads and logs require elevated
@@ -47,3 +65,12 @@ Jellyfin's ordinary per-library user restrictions to these separate DVD librarie
 Metadata identification applies to the shared title group. Scans run on the server
 and continue after the configuration page closes. Artwork uploads are independent
 of ISO scans and use stable library IDs.
+
+Saving folder removal deletes the library/disc records and queues deletion of
+generated disc assets, unshared title metadata/images and custom library artwork.
+Source folders/ISOs and Home artwork are preserved. The library is immediately
+absent from discovery; locked-file cleanup retries at startup and every five
+minutes. Removal returns 409 while any scan is active, or while that library has
+an active DVD session or title metadata write. Re-adding the folder creates a new
+library ID and requires scanning. Previously disabled legacy records are not
+automatically purged by this change.

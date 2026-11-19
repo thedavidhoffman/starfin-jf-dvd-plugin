@@ -16,6 +16,30 @@ security:
   -
     MediaBrowser: []
 paths:
+  "/Starfin/Dvd/Titles/{metadataId}/Metadata":
+    get:
+      operationId: getTitleMetadata
+      tags: [Libraries]
+      summary: Read full stored title metadata
+      description: Reads stored details and artwork without provider calls. Requires a visible disc in an enabled library. Follow the library entry's metadataPath.
+      parameters:
+        - name: metadataId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Full title metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Metadata"
+        "401":
+          description: Authentication required
+        "404":
+          description: Unknown metadata or no visible disc in an enabled library
   "/Starfin/Dvd/Info":
     get:
       operationId: "getInfo"
@@ -483,6 +507,141 @@ paths:
       tags:
         - "Images"
       summary: "Read TitlePoster"
+      responses:
+        "200":
+          description: "Image headers only."
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "404":
+          description: "Resource not found."
+        "400":
+          description: "Invalid width."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/ValidationProblem"
+        "503":
+          description: "Service or storage unavailable."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+      description: "Optional width preserves aspect ratio using Jellyfin image cache. Source originals are unchanged. tag is an opaque source-artwork cache key, not a request for historical content. v is not an alias. Private one-hour caching; no ETag revalidation is currently implemented for this route."
+      parameters:
+        -
+          name: "tag"
+          in: "query"
+          schema:
+            type: "string"
+          description: "Persistent source artwork identity. Use returned URLs or Info.homeImageTag."
+        -
+          name: "width"
+          in: "query"
+          schema:
+            type: "integer"
+            minimum: 1
+            maximum: 2048
+  "/Starfin/Dvd/Images/Titles/{metadataId}/{imageType}":
+    parameters:
+      - name: imageType
+        in: path
+        required: true
+        schema:
+          type: string
+          enum: [Backdrop, Logo, Banner, Thumb, Art, Disc, Box, BoxRear]
+      -
+        name: "metadataId"
+        in: "path"
+        required: true
+        schema:
+          type: "string"
+          format: "uuid"
+    get:
+      operationId: "getTitleArtwork"
+      tags:
+        - "Images"
+      summary: "Read title artwork"
+      responses:
+        "200":
+          description: "Current image."
+          headers:
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+          content:
+            "image/png":
+              schema:
+                type: "string"
+                format: "binary"
+            "image/jpeg":
+              schema:
+                type: "string"
+                format: "binary"
+        "401":
+          description: "Authentication required; body is supplied by Jellyfin middleware."
+        "404":
+          description: "Resource not found."
+        "400":
+          description: "Invalid width."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/ValidationProblem"
+        "503":
+          description: "Service or storage unavailable."
+          content:
+            "application/json":
+              schema:
+                $ref: "#/components/schemas/MessageError"
+        "206":
+          description: "Partial image."
+          content:
+            "application/octet-stream":
+              schema:
+                type: "string"
+                format: "binary"
+          headers:
+            Content-Range:
+              description: "Byte range returned for partial content."
+              schema:
+                type: "string"
+            Cache-Control:
+              description: "Response cache policy."
+              schema:
+                type: "string"
+        "416":
+          description: "Requested range is unsatisfiable."
+      description: "Optional width preserves aspect ratio using Jellyfin image cache. Source originals are unchanged. tag is an opaque source-artwork cache key, not a request for historical content. v is not an alias. Private one-hour caching; no ETag revalidation is currently implemented for this route."
+      parameters:
+        -
+          name: "tag"
+          in: "query"
+          schema:
+            type: "string"
+          description: "Persistent source artwork identity. Use returned URLs or Info.homeImageTag."
+        -
+          name: "width"
+          in: "query"
+          schema:
+            type: "integer"
+            minimum: 1
+            maximum: 2048
+        -
+          name: "Range"
+          in: "header"
+          schema:
+            type: "string"
+    head:
+      operationId: "headTitleArtwork"
+      tags:
+        - "Images"
+      summary: "Read title artwork"
       responses:
         "200":
           description: "Image headers only."
@@ -1219,7 +1378,7 @@ paths:
               type: "array"
               items:
                 $ref: "#/components/schemas/LibraryDefinition"
-      description: "Save the full array. Omitted libraries become disabled; related artwork is retired. At most 100 nonoverlapping absolute folders, outside plugin data. Changing definitions is rejected during scans. Empty GUID adds a new folder; returned names derive from paths."
+      description: "Save the full array. Omitted enabled libraries are deleted from the catalog; generated disc assets, unshared metadata/images and library artwork are cleaned up immediately or retried at startup/every five minutes after failures. Source folders/ISOs and Home artwork are preserved. Existing legacy disabled records are not automatically purged. At most 100 nonoverlapping absolute folders, outside plugin data. Changing definitions is rejected during scans; removing a library with active playback or metadata writes returns 409. Empty GUID adds a new folder; re-adding a removed folder creates a new ID and requires scanning."
   "/Starfin/Dvd/Configuration/Libraries/{libraryId}/Scan":
     parameters:
       -
@@ -1910,6 +2069,102 @@ components:
               type: "string"
             -
               type: "null"
+        details:
+          anyOf:
+            - $ref: "#/components/schemas/TitleDetails"
+            - type: "null"
+        artwork:
+          type: object
+          description: Available title artwork only; one tagged relative URL per type. Poster matches posterPath. Missing types are omitted.
+          additionalProperties:
+            type: string
+          propertyNames:
+            enum: [Poster, Backdrop, Logo, Banner, Thumb, Art, Disc, Box, BoxRear]
+        detailsMessage:
+          type: [string, "null"]
+          description: Details enrichment warning; identification and playback remain usable.
+        artworkMessage:
+          type: [string, "null"]
+          description: Artwork enrichment warning; a later scan retries incomplete work.
+    TitleDetails:
+      type: object
+      description: Available provider title details, not DVD playback timing. Empty fields do not imply a failed lookup. No season/episode catalog or person portraits are fetched.
+      properties:
+        originalTitle:
+          type: [string, "null"]
+        tagline:
+          type: [string, "null"]
+        officialRating:
+          type: [string, "null"]
+        seriesStatus:
+          type: [string, "null"]
+        airTime:
+          type: [string, "null"]
+        collectionName:
+          type: [string, "null"]
+        resultLanguage:
+          type: [string, "null"]
+        premiereDate:
+          type: [string, "null"]
+          format: date-time
+        endDate:
+          type: [string, "null"]
+          format: date-time
+        runtimeSeconds:
+          type: [number, "null"]
+        communityRating:
+          type: [number, "null"]
+        criticRating:
+          type: [number, "null"]
+        genres:
+          type: array
+          items:
+            type: string
+        studios:
+          type: array
+          items:
+            type: string
+        productionCountries:
+          type: array
+          items:
+            type: string
+        tags:
+          type: array
+          items:
+            type: string
+        airDays:
+          type: array
+          items:
+            type: string
+        people:
+          type: array
+          items:
+            $ref: "#/components/schemas/TitlePerson"
+        externalUrls:
+          type: array
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              url:
+                type: string
+    TitlePerson:
+      type: object
+      properties:
+        name:
+          type: string
+        type:
+          type: string
+          description: Provider credit kind, such as Actor or Director.
+        role:
+          type: [string, "null"]
+        sortOrder:
+          type: [integer, "null"]
+        providerIds:
+          type: object
+          additionalProperties:
+            type: string
     LibrarySummary:
       type: "object"
       properties:
@@ -1936,6 +2191,24 @@ components:
           type: "array"
           items:
             $ref: "#/components/schemas/LibrarySummary"
+    MetadataSummary:
+      type: object
+      description: Lightweight browsing metadata; full details are available through metadataPath.
+      properties:
+        name:
+          type: string
+        year:
+          type: [integer, "null"]
+        type:
+          type: [string, "null"]
+        premiereDate:
+          type: [string, "null"]
+          format: date-time
+          description: Movie release or series premiere date, not DVD edition release. Missing dates remain null; use year as a sorting fallback.
+        status:
+          type: string
+        posterPath:
+          type: [string, "null"]
     DiscEntry:
       type: "object"
       properties:
@@ -1966,7 +2239,7 @@ components:
         metadata:
           anyOf:
             -
-              $ref: "#/components/schemas/Metadata"
+              $ref: "#/components/schemas/MetadataSummary"
             -
               type: "null"
         discNumber:
@@ -1981,6 +2254,13 @@ components:
               type: "integer"
             -
               type: "null"
+        premiereDate:
+          type: [string, "null"]
+          format: date-time
+          description: Full provider release date; null when unavailable. Same value as metadata.premiereDate.
+        metadataPath:
+          type: [string, "null"]
+          description: Relative authenticated endpoint for full stored title metadata.
         manifestPath:
           type: "string"
         navigationStatus:
@@ -2035,8 +2315,10 @@ components:
           type: "boolean"
         supportsSubtitles:
           type: "boolean"
+          description: "DVD-menu-selected subtitles are burned into video; no separate client subtitle picker."
         supportsInfoText:
           type: "boolean"
+          description: "DVD-menu-selected Info Text is burned into video through the subtitle path."
         requiresHeartbeat:
           type: "boolean"
     DiscManifest:
@@ -2650,9 +2932,31 @@ components:
               format: "date-time"
             -
               type: "null"
+    AutomaticContinuation:
+      type: "object"
+      required: [timerId, expiresUtc]
+      properties:
+        timerId:
+          type: "string"
+          format: "uuid"
+          description: "Stable for this scheduled continuation; each new timer receives a new identity."
+        expiresUtc:
+          type: "string"
+          format: "date-time"
+          description: "Fixed server UTC deadline, measured from helper menu publication, including continuation-probe time. Not from client rendering."
     Session:
       type: "object"
+      required: [serverTimeUtc, automaticContinuation]
       properties:
+        serverTimeUtc:
+          type: "string"
+          format: "date-time"
+          description: "Server UTC time sampled for this snapshot. Does not itself change revision."
+        automaticContinuation:
+          description: "Active server-controlled timed-menu continuation; explicitly null otherwise. Scheduling after initial menu publication increments revision. Identity and deadline remain stable across polling. Cleared on cancellation, menu replacement, or continuation start."
+          anyOf:
+            - $ref: "#/components/schemas/AutomaticContinuation"
+            - type: "null"
         schemaVersion:
           const: "starfin-dvd-session/1"
         sessionId:
@@ -2714,7 +3018,7 @@ components:
               $ref: "#/components/schemas/Still"
             -
               type: "null"
-      description: "State-specific nullable fields may be omitted by server serialization. durationSeconds is explicitly nullable when playback is present. Discard older revisions and events for superseded playback IDs."
+      description: "State-specific nullable fields may be omitted by server serialization, except automaticContinuation, which is always present. durationSeconds is explicitly nullable when playback is present. Discard older revisions and events for superseded playback IDs."
     StartSession:
       type: "object"
       properties:
@@ -2914,6 +3218,36 @@ components:
           type: "array"
           items:
             $ref: "#/components/schemas/LibraryRecord"
+        pendingDeletions:
+          type: array
+          description: Pending generated-data cleanup; the removed libraries are already absent from libraries.
+          items:
+            $ref: "#/components/schemas/LibraryDeletion"
+        retiredMetadata:
+          type: object
+          description: Internal cleanup bookkeeping mapping unreferenced metadata UUIDs to their retirement UTC timestamps.
+          additionalProperties:
+            type: string
+            format: date-time
+    LibraryDeletion:
+      type: object
+      description: Persisted cleanup job for a removed library; contains generated-data IDs only, never source paths.
+      properties:
+        libraryId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        discIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+        metadataIds:
+          type: array
+          items:
+            type: string
+            format: uuid
     ScanStatus:
       type: "object"
       properties:

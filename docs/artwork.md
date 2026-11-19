@@ -40,11 +40,12 @@ are copied completely before their references are atomically published under the
 store lock. Library artwork remains keyed by library ID.
 Artwork settings are atomically replaced after the file is ready. Library images
 are keyed by library ID; renaming preserves artwork, and ISO scans do not alter it.
-Replacement/reset retires the previous file. Saving library removal immediately
-removes its custom reference; canceled folder edits have no effect. Physical cleanup
-has a one-hour grace period, runs at startup/every five minutes and retries failures.
-Retirement survives restarts. Unreferenced generated uploads from interrupted writes
-are also collected. Home artwork and unrelated files are not deleted by library removal.
+Replacement/reset retires the previous file with a one-hour grace period.
+Saving library removal queues background deletion of that library's generated artwork without the grace
+period; canceled folder edits have no effect. Failed deletions are persisted and
+retried at startup/every five minutes. Unreferenced generated uploads from interrupted
+writes are also collected. Home artwork and unrelated files are not deleted by
+library removal.
 
 ## Client handoff
 
@@ -104,6 +105,10 @@ that construct old URLs must change; clients using fresh supplied URLs need no
 poster-specific routing logic. Starfin still needs UI work to use home/library images.
 
 ## Administrator API
+
+Background cleanup retries failed artwork operations independently from generated
+DVD data cleanup. A removed library's deletion job remains pending until both
+parts succeed; source folders and ISO files are never deleted.
 
 ```http
 GET    /Starfin/Dvd/Configuration/Artwork

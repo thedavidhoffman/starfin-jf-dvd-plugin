@@ -16,6 +16,18 @@ public sealed class ImportPaths
 
     public static StringComparison PathComparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
     public static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+    public static void RejectReparseAncestors(string path, string root)
+    {
+        string current = Path.GetFullPath(path), boundary = Path.GetFullPath(root);
+        if (!Within(current, boundary) && !string.Equals(current, boundary, PathComparison)) throw new IOException("Path leaves generated data.");
+        while (true)
+        {
+            if (Directory.Exists(current) && File.GetAttributes(current).HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException("Generated data directory is a symbolic link or junction; cleanup deferred.");
+            if (string.Equals(current, boundary, PathComparison)) break;
+            current = Path.GetDirectoryName(current)!;
+        }
+    }
     public static bool Within(string path, string root) => Path.GetFullPath(path).StartsWith(
         Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)) + Path.DirectorySeparatorChar, PathComparison);
 

@@ -3,6 +3,11 @@ using System.Diagnostics;
 using System.Text.Json;
 
 NativeChecks.Run();
+DvdEngine.CheckMenuCoordinates();
+DvdEngine.CheckMenuTiming();
+DvdEngine.CheckMenuLoopIdentity();
+DvdEngine.CheckMenuLoopCommands();
+await DvdEngine.CheckMenuLifetime();
 if (args.Length == 3 && args[0] == "--ffmpeg")
     await EncodingChecks.Run(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
 if (args.Length == 4)
@@ -61,6 +66,116 @@ static class NativeChecks
 
 sealed partial class DvdEngine
 {
+    internal static void CheckMenuLoopCommands()
+    {
+        Starfin.Dvd.Pgc Chain(string[] cells, string[] post) => new()
+        {
+            Number = 14, ProgramStartCells = [1, 2, 3],
+            Cells = [new(1, 6, 0, 10, 1, 1, 0, 0, 0, 0), new(2, 20, 11, 20, 1, 2, 0, 0, 0, 0),
+                new(3, 25, 21, 30, 2, 1, 0, 0, 0, cells.Length)],
+            CellCommands = [.. cells], PostCommands = [.. post]
+        };
+        foreach (var link in new[] { "2007000000000003", "2006000000000003" })
+            NativeChecks.Expect(HasUnconditionalLoopCommands(Chain([link], [link])), "Unconditional cell/program loop can suppress countdown");
+        foreach (var command in new[] { "7100000000010000", "2027000000010003", "2007000000000403", "200400000000000E", "2006000000000004", "not-a-command" })
+        {
+            NativeChecks.Expect(!HasUnconditionalLoopCommands(Chain([command], ["2007000000000003"])), "State changes, conditions and unproven links retain timing");
+            NativeChecks.Expect(!HasUnconditionalLoopCommands(Chain([], [command])), "Unsafe postcommand retains timing");
+        }
+        NativeChecks.Expect(!HasUnconditionalLoopCommands(Chain([], [])), "Implicit PGC reentry is not a proven state-preserving loop");
+        NativeChecks.Expect(!HasUnconditionalLoopCommands(Chain([], ["0000000000000000"])), "NOP alone cannot prove terminal control flow");
+        NativeChecks.Expect(HasUnconditionalLoopCommands(Chain(["0000000000000000"], ["0000000000000000", "2007000000000003"])), "NOP plus unconditional loop is safe");
+        var engine = (DvdEngine)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(DvdEngine));
+        typeof(DvdEngine).GetField("menuTiming", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .SetValue(engine, new Dictionary<(int, int, int), Starfin.Dvd.Pgc?>());
+        var point = new Point(7, [], 0, 1, 8, 2, Pgc: 14);
+        NativeChecks.Expect(!engine.HasUnconditionalLoopCommands(point), "Missing command evidence retains timing");
+        var language = new Starfin.Dvd.MenuLanguage("en", 0, [Chain(["2007000000000003"], ["2007000000000003"])]);
+        using var config = JsonDocument.Parse(JsonSerializer.Serialize(new { menuTiming = new { titleSets = new[] { new { number = 1, menus = new[] { language } } } } }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        engine.ReadMenuTiming(config.RootElement);
+        NativeChecks.Expect(engine.HasUnconditionalLoopCommands(point), "Scanned command evidence reaches the helper");
+        engine.ReadMenuTiming(config.RootElement);
+        NativeChecks.Expect(!engine.HasUnconditionalLoopCommands(point), "Ambiguous language/PGC identity retains timing");
+    }
+
+    internal static void CheckMenuLoopIdentity()
+    {
+        var button = new Starfin.Dvd.Button(1, 1, 100, 200, 80, 30, 1, 1, 1, 1, false, 1, "200400000000000D");
+        var nav = new Starfin.Dvd.NavigationSnapshot(100, 1, 0, 90000, 1, "01", 0, 1, 0, ["00000000"], [button]);
+        var first = new Point(7, [], 0, 1, 8, 2, Pgc: 14, Sector: 100, Navigation: nav, Palette: "palette");
+        var loop = first with { Cell = 3, Sector = 200, Navigation = nav with { Sector = 200, StartPts90k = 20, ForcedSelect = 0 } };
+        NativeChecks.Expect(SameInteractiveMenu(first, loop), "Lead-in can enter another cell with identical controls and drop initial forced selection");
+        foreach (var changed in new[]
+        {
+            loop with { Pgc = 15 }, loop with { Domain = 4 }, loop with { Vts = 2 },
+            loop with { Audio = 1 }, loop with { Subtitle = 1 }, loop with { Palette = "different" },
+            loop with { Navigation = null }, loop with { Navigation = nav with { ForcedActivate = 1 } },
+            loop with { Navigation = nav with { ForcedSelect = 2 } },
+            loop with { Navigation = nav with { Buttons = [button with { CommandHex = "200400000000000E" }] } },
+            loop with { Navigation = nav with { Buttons = [button with { Right = 2 }] } },
+            loop with { Navigation = nav with { Buttons = [button with { X = 101 }] } },
+            loop with { Navigation = nav with { Buttons = [button with { AutoAction = true }] } }
+        }) NativeChecks.Expect(!SameInteractiveMenu(first, changed), "Changed menu semantics retain timed transition despite similar appearance");
+    }
+
+    internal static async Task CheckMenuLifetime()
+    {
+        var point = new Point(7, [], 0, 0, 4, 1);
+        var continuation = new MenuContinuation((nint)123, point, TimeSpan.FromSeconds(12), true);
+        var deadline = DateTimeOffset.Parse("2026-01-01T00:00:12Z");
+        int released = 0, advanced = 0;
+        var stopped = new PendingMenuContinuation(continuation, deadline, _ => released++);
+        var tick = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        stopped.Start(async token =>
+        {
+            try { await tick.Task.WaitAsync(token); advanced++; }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        });
+        var identity = stopped.Descriptor;
+        NativeChecks.Expect(identity == stopped.Descriptor && identity.expiresUtc == deadline, "Timer identity/deadline stable");
+        stopped.Dispose(); stopped.Dispose(); tick.TrySetResult(); await stopped.Completion;
+        NativeChecks.Expect(released == 1 && advanced == 0, "Stop cancels work and frees snapshot exactly once");
+        var replacement = new PendingMenuContinuation(continuation, deadline, _ => released++);
+        NativeChecks.Expect(replacement.Descriptor.timerId != identity.timerId, "Replacement gets a fresh timer ID");
+        var expire = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        nint transferred = 0;
+        replacement.Start(async token => { await expire.Task.WaitAsync(token); transferred = replacement.TakeSnapshot(); advanced++; });
+        expire.SetResult(); await replacement.Completion; replacement.Dispose();
+        NativeChecks.Expect(transferred == 123 && advanced == 1 && released == 1, "Expiry transfers native ownership without freeing active VM");
+    }
+
+    internal static void CheckMenuTiming()
+    {
+        NativeChecks.Expect(NavSeconds(30304, 1110304) == 12, "Authored twelve-second menu interval");
+        NativeChecks.Expect(NavSeconds(uint.MaxValue - 44999, 45000) == 1, "NAV timestamp wrap");
+        foreach (var (start, end) in new[] { (1u, 1u), (2u, 1u), (0u, 5400001u) })
+        {
+            bool rejected = false;
+            try { NavSeconds(start, end); } catch (IOException) { rejected = true; }
+            NativeChecks.Expect(rejected, "Invalid timing must not schedule a menu continuation");
+        }
+    }
+
+    internal static void CheckMenuCoordinates()
+    {
+        foreach (var (domain, reportedVts, expectedVts) in new[]
+        {
+            (1, 1, 0), (4, 1, 0), (4, 7, 0), (4, 0, 0), (8, 1, 1), (8, 7, 7)
+        })
+        {
+            var point = new Point(7, [], 0, reportedVts, domain, 1, Pgc: 11, Sector: 10947);
+            using var json = JsonDocument.Parse(JsonSerializer.Serialize(MenuEvent(point, 3)));
+            var menu = json.RootElement;
+            NativeChecks.Expect(menu.GetProperty("Vts").GetInt32() == expectedVts, "Menu asset title set follows domain");
+            NativeChecks.Expect(menu.GetProperty("ReportedVts").GetInt32() == reportedVts &&
+                menu.GetProperty("Domain").GetInt32() == domain, "Original VM coordinates available for diagnostics");
+            NativeChecks.Expect(menu.GetProperty("Sector").GetUInt32() == 10947 &&
+                menu.GetProperty("Pgc").GetInt32() == 11 && menu.GetProperty("Cell").GetInt32() == 1 &&
+                menu.GetProperty("selectedButton").GetInt32() == 3, "Menu identity and selection retained");
+            NativeChecks.Expect(point.Vts == reportedVts && point.Domain == domain, "Checkpoint coordinates unchanged");
+        }
+    }
+
     internal static void CheckOverlayBoundaries(string palette)
     {
         var first = new Point(7, [], 0, 2, 2, 1, Title: 6, Pgc: 5, Subtitle: 0, AudioFormat: 0, Palette: palette);

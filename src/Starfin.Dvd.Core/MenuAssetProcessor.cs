@@ -6,25 +6,34 @@ namespace Starfin.Dvd;
 /// <summary>Full-cell media for imports. Raw VOBs are temporary; one prepared MP4 serves both direct and remux playback.</summary>
 public static class MenuAssetProcessor
 {
-    public const string Profile = "dvd-menu-h264-30fps-gop60-no-bframes-aac128/1";
+    public const string Profile = "dvd-menu-h264-30fps-gop60-no-bframes-aac128/2";
 
     public static async Task<int> ExportAsync(DiscInspector inspector, DiscManifest manifest, string output,
-        string scratch, string ffmpeg, Action<string> progress, CancellationToken cancellationToken)
+        string scratch, string ffmpeg, Action<string> progress, CancellationToken cancellationToken,
+        Func<MenuAsset, string, CancellationToken, Task>? extract = null, bool inspectionLayout = false)
     {
-        Directory.CreateDirectory(Path.Combine(output, "images"));
-        Directory.CreateDirectory(Path.Combine(output, "menus"));
+        string imageFolder = inspectionLayout ? "assets" : "images";
+        string videoFolder = inspectionLayout ? "assets" : "menus";
+        Directory.CreateDirectory(Path.Combine(output, imageFolder));
+        Directory.CreateDirectory(Path.Combine(output, videoFolder));
         Directory.CreateDirectory(scratch);
         int failures = 0;
-        foreach (var asset in manifest.MenuAssets.Where(a => a.Navigation.Count > 0 || a.Seconds >= 3))
+        var selected = MenuAssetSelection.Select(manifest);
+        progress($"Preparing {selected.Count} menu assets; {manifest.MenuAssets.Count - selected.Count} cells left for native DVD navigation/playback");
+        int index = 0;
+        foreach (var asset in selected)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            progress($"Extracting menu asset {asset.Id}");
-            string vob = Path.Combine(scratch, asset.Id + ".vob");
-            string image = Path.Combine(output, "images", asset.Id + ".jpg");
-            string video = Path.Combine(output, "menus", asset.Id + ".mp4");
+            progress($"Extracting menu asset {asset.Id} ({++index}/{selected.Count})");
+            string vob = Path.Combine(inspectionLayout ? Path.Combine(output, "assets") : scratch, asset.Id + ".vob");
+            string image = Path.Combine(output, imageFolder, asset.Id + ".jpg");
+            string video = Path.Combine(output, videoFolder, asset.Id + ".mp4");
             try
             {
-                inspector.Extract(asset, vob, cancellationToken);
+                asset.Image = asset.PreviewVideo = null;
+                File.Delete(image); File.Delete(video);
+                if (extract is null) inspector.Extract(asset, vob, cancellationToken);
+                else await extract(asset, vob, cancellationToken).ConfigureAwait(false);
                 async Task Frame(string time) => await RunAsync(ffmpeg,
                     ["-i", vob, "-ss", time, "-map", "0:v:0", "-frames:v", "1", "-vf",
                      "bwdif=mode=send_frame,scale=w='trunc(576*dar/2)*2':h=576:out_range=full,setsar=1,format=yuvj420p", image], cancellationToken);
@@ -33,12 +42,12 @@ public static class MenuAssetProcessor
                 bool sparse = !HasData(image);
                 if (sparse && seek != "0") await Frame("0").ConfigureAwait(false);
                 if (!HasData(image)) throw new IOException("No menu image could be decoded.");
-                asset.Image = "images/" + asset.Id + ".jpg";
+                asset.Image = imageFolder + "/" + asset.Id + ".jpg";
                 if (sparse)
                     asset.Warnings.Add("Sparse/still cell: first frame retained; no continuous menu video generated.");
                 else if (asset.Seconds >= 3)
                 {
-                    progress($"Encoding full menu video {asset.Id}");
+                    progress($"Encoding full menu video {asset.Id} ({index}/{selected.Count}, {asset.Seconds:F1}s source)");
                     await RunAsync(ffmpeg, ["-i", vob, "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
                         "-vf", "bwdif=mode=send_frame,scale=w='trunc(576*dar/2)*2':h=576,setsar=1",
                         "-c:v", "libx264", "-preset", "fast", "-crf", "22", "-pix_fmt", "yuv420p",
@@ -46,7 +55,7 @@ public static class MenuAssetProcessor
                         "-bf", "0", "-flags", "+cgop", "-x264-params", "open-gop=0",
                         "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", video], cancellationToken).ConfigureAwait(false);
                     if (!HasData(video)) throw new IOException("No menu video could be decoded.");
-                    asset.PreviewVideo = "menus/" + asset.Id + ".mp4";
+                    asset.PreviewVideo = videoFolder + "/" + asset.Id + ".mp4";
                 }
             }
             catch (Exception e) when (e is IOException or InvalidOperationException)
@@ -59,8 +68,8 @@ public static class MenuAssetProcessor
             }
             finally
             {
-                asset.Vob = null;
-                if (File.Exists(vob)) File.Delete(vob);
+                asset.Vob = inspectionLayout && File.Exists(vob) ? "assets/" + asset.Id + ".vob" : null;
+                if (!inspectionLayout && File.Exists(vob)) File.Delete(vob);
             }
         }
         return failures;

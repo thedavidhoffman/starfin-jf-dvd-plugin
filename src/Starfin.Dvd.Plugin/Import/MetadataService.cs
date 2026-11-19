@@ -7,20 +7,21 @@ namespace Starfin.Dvd.Plugin.Import;
 public sealed record IdentifyResult(Guid CandidateId, string Type, string Name, int? Year, string? Overview, string? PosterPath);
 public sealed record IdentifySearch(IReadOnlyList<IdentifyResult> Results, IReadOnlyList<string> Errors);
 
-public sealed class MetadataService(LibraryStore libraries, MetadataStore metadata, OperationLog log,
+public sealed partial class MetadataService(LibraryStore libraries, MetadataStore metadata, OperationLog log,
     IServiceProvider services, IHttpClientFactory http)
 {
     private readonly MetadataLocks _locks = new();
     private readonly ConcurrentDictionary<Guid, (Guid MetadataId, MetadataCandidate Candidate, DateTimeOffset Expires)> _candidates = new();
 
-    public async Task EnsureAsync(Guid libraryId, Guid discId, CancellationToken token)
+    public async Task EnsureAsync(Guid libraryId, Guid discId, CancellationToken token, ISet<Guid>? attemptedTitles = null)
     {
+        using var libraryLease = libraries.BeginMetadata(libraryId);
         using var lease = await _locks.AcquireAsync(LockKey(libraryId, discId), token).ConfigureAwait(false);
         var value = EnsureRecord(libraryId, discId);
+        if (attemptedTitles is not null && !attemptedTitles.Add(value.Id)) return;
         if (value.Status == "matched")
         {
-            if (value.PosterSourceUrl is not null && metadata.PosterFile(value) is null)
-            { await SavePosterAsync(value, token).ConfigureAwait(false); metadata.Save(value); }
+            await EnrichAsync(value, token).ConfigureAwait(false);
             return;
         }
         if (value.AttemptedUtc is not null && value.Status != "error" && value.MatchingVersion >= MetadataMatcher.Version) return;
@@ -76,7 +77,7 @@ public sealed class MetadataService(LibraryStore libraries, MetadataStore metada
         var value = metadata.Read(id) ?? new DvdMetadata { Id = id, Name = identity.Name,
             Year = identity.Year, QueryName = identity.Name, QueryYear = identity.Year };
         if (metadata.Read(id) is null) metadata.Save(value);
-        metadata.PrunePosters(value);
+        metadata.PruneArtwork(value.Id);
         // A corrected filename/year should retry without changing shared metadata
         // identity or overwriting an existing manual/automatic identification.
         if (value.Status != "matched" && (value.QueryName != identity.Name || value.QueryYear != identity.Year))
@@ -89,6 +90,8 @@ public sealed class MetadataService(LibraryStore libraries, MetadataStore metada
         libraries.Update(c =>
         {
             var current = c.Libraries.Single(l => l.Id == libraryId).Discs.Single(d => d.Id == discId);
+            if (current.MetadataId is Guid previous && previous != id)
+                c.RetiredMetadata.TryAdd(previous, DateTimeOffset.UtcNow);
             current.MetadataId = id; current.DiscNumber = identity.DiscNumber; current.SideNumber = identity.SideNumber;
         });
         return value;
@@ -96,6 +99,7 @@ public sealed class MetadataService(LibraryStore libraries, MetadataStore metada
 
     public async Task<DvdMetadata> GetAsync(Guid libraryId, Guid discId, CancellationToken token)
     {
+        using var libraryLease = libraries.BeginMetadata(libraryId);
         using var lease = await _locks.AcquireAsync(LockKey(libraryId, discId), token).ConfigureAwait(false);
         return EnsureRecord(libraryId, discId);
     }
@@ -151,6 +155,7 @@ public sealed class MetadataService(LibraryStore libraries, MetadataStore metada
 
     public async Task<DvdMetadata> ApplyAsync(Guid libraryId, Guid discId, Guid candidateId, CancellationToken token)
     {
+        using var libraryLease = libraries.BeginMetadata(libraryId);
         using var lease = await _locks.AcquireAsync(LockKey(libraryId, discId), token).ConfigureAwait(false);
         var value = EnsureRecord(libraryId, discId);
         var choice = Candidate(candidateId);
@@ -165,10 +170,13 @@ public sealed class MetadataService(LibraryStore libraries, MetadataStore metada
         value.Name = candidate.Name; value.Year = candidate.Year; value.Type = candidate.Type;
         value.Overview = candidate.Overview; value.ProviderIds = candidate.ProviderIds; value.ProviderName = candidate.ProviderName;
         value.Status = "matched"; value.MatchSource = source; value.Message = null;
+        value.Details = null; value.DetailsVersion = value.ArtworkDiscoveryVersion = value.ArtworkVersion = 0;
+        value.DetailsMessage = value.ArtworkMessage = null; value.DetailsFetchedUtc = value.ArtworkFetchedUtc = null;
+        value.ArtworkSources = []; value.ArtworkFiles = [];
         value.PosterFile = null; value.PosterMimeType = null; value.PosterSourceUrl = candidate.ImageUrl;
-        await SavePosterAsync(value, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         metadata.Save(value);
+        await EnrichAsync(value, token).ConfigureAwait(false);
     }
 
     private async Task SavePosterAsync(DvdMetadata value, CancellationToken token)
@@ -177,11 +185,7 @@ public sealed class MetadataService(LibraryStore libraries, MetadataStore metada
         try
         {
             var (bytes, mime) = await DownloadAsync(value.PosterSourceUrl, token).ConfigureAwait(false);
-            // A new immutable file makes replacement atomic with the metadata record.
-            string file = "poster-" + Guid.NewGuid().ToString("N") + (mime == "image/png" ? ".png" : ".jpg");
-            Directory.CreateDirectory(metadata.DirectoryFor(value.Id));
-            await File.WriteAllBytesAsync(Path.Combine(metadata.DirectoryFor(value.Id), file), bytes, token).ConfigureAwait(false);
-            value.PosterFile = file; value.PosterMimeType = mime; value.Message = null;
+            await PublishImageAsync(value, "Poster", value.PosterSourceUrl, bytes, mime, token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (Exception e) when (e is HttpRequestException or IOException or OperationCanceledException or UnauthorizedAccessException)

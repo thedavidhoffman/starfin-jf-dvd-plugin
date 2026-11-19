@@ -17,6 +17,9 @@ sealed record DvdSubpicture(int Stream, bool ForcedOnly, string Palette)
 
     public static string ReadPalette(ReadOnlySpan<byte> data)
     {
+        // DVD subtitles and info-text overlays are indexed bitmaps, not text to
+        // restyle. Their PGC palette arrives out-of-band from libdvdnav; raw VOB
+        // packets alone cannot give FFmpeg the authored colors.
         if (data.Length != 64) throw new IOException("Invalid DVD subpicture palette.");
         var colors = new string[16];
         for (int i = 0; i < colors.Length; i++)
@@ -36,6 +39,8 @@ sealed record DvdSubpicture(int Stream, bool ForcedOnly, string Palette)
         // A stop-display SPU declares even a sparse/absent stream to the MPEG
         // demuxer. It contains no bitmap and changes no authored packet or PTS.
         // FFmpeg's subtitle/video heartbeat then supplies transparent frames.
+        // Without this declaration, sparse info text may appear after stream
+        // probing ends, leaving the selected overlay unavailable at startup.
         uint pts = PresentationTime(nav);
         byte[] packet = [0, 0, 1, 0xbd, 0, 19, 0x80, 0x80, 5,
             (byte)(0x21 | ((pts >> 29) & 14)), (byte)(pts >> 22),

@@ -9,8 +9,14 @@ public sealed class LibraryCatalog
 {
     public string SchemaVersion { get; set; } = "starfin-dvd-libraries/1";
     public List<LibraryRecord> Libraries { get; set; } = [];
-    internal LibraryCatalog Copy() => new() { SchemaVersion = SchemaVersion, Libraries = Libraries.Select(l => l.Copy()).ToList() };
+    public List<LibraryDeletion> PendingDeletions { get; set; } = [];
+    public Dictionary<Guid, DateTimeOffset> RetiredMetadata { get; set; } = [];
+    internal LibraryCatalog Copy() => new() { SchemaVersion = SchemaVersion, Libraries = Libraries.Select(l => l.Copy()).ToList(),
+        PendingDeletions = PendingDeletions.Select(d => d with { DiscIds = [..d.DiscIds], MetadataIds = [..d.MetadataIds] }).ToList(),
+        RetiredMetadata = new(RetiredMetadata) };
 }
+
+public sealed record LibraryDeletion(Guid LibraryId, string Name, Guid[] DiscIds, Guid[] MetadataIds);
 
 public sealed class LibraryRecord
 {

@@ -35,6 +35,17 @@ public sealed class ImagesController(ArtworkStore artwork, ScannedDiscProvider d
         var path = value is null ? null : metadata.PosterFile(value);
         return path is null ? NotFound() : await Serve(path, value!.PosterMimeType ?? "image/jpeg", width, services);
     }
+    [HttpGet("Titles/{metadataId:guid}/{imageType}"), HttpHead("Titles/{metadataId:guid}/{imageType}")]
+    public async Task<IActionResult> TitleArtwork(Guid metadataId, string imageType, [FromQuery, Range(1, 2048)] int? width, [FromServices] IServiceProvider services)
+    {
+        string? type = TitleArtworkTypes.Canonical(imageType);
+        if (type is null) return NotFound();
+        if (type == "Poster") return await Poster(metadataId, width, services);
+        if (!discs.Catalog().Libraries.Any(l => l.Enabled && l.Discs.Any(d => ScannedDiscProvider.IsVisible(d) && d.MetadataId == metadataId))) return NotFound();
+        var value = metadata.Read(metadataId);
+        var path = value is null ? null : metadata.ArtworkFile(value, type);
+        return path is null ? NotFound() : await Serve(path, value!.ArtworkFiles[type].Mime, width, services);
+    }
     private async Task<IActionResult> Serve(string path, string mime, int? width, IServiceProvider services, bool revalidateHome = false)
     {
         if (width is int requestedWidth)

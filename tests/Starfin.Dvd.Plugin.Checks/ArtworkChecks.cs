@@ -78,7 +78,10 @@ static class ArtworkChecks
             // Saving definitions is the removal boundary; test that actual endpoint.
             Check((await client.PutAsJsonAsync(prefix + "Configuration/Libraries", Array.Empty<LibraryDefinition>())).StatusCode == HttpStatusCode.OK, "Library removal saved");
             Check((await client.GetAsync(prefix + $"Images/Libraries/{id}")).StatusCode == HttpStatusCode.NotFound, "Removed library image withdrawn");
-            Check(File.Exists(removedFile), "Removed library image retains grace period");
+            var cleanupWait = System.Diagnostics.Stopwatch.StartNew();
+            while (services.GetRequiredService<LibraryStore>().Read().PendingDeletions.Count != 0 && cleanupWait.Elapsed < TimeSpan.FromSeconds(5))
+                await Task.Delay(20);
+            Check(!File.Exists(removedFile), "Removed library image is deleted with its library");
             string settingsFile = Path.Combine(paths.Root, "artwork/artwork.json");
             string orphan = Path.Combine(paths.Root, "artwork/home", Guid.NewGuid().ToString("N") + ".png");
             File.WriteAllBytes(orphan, defaultBytes); artwork.Reconcile();

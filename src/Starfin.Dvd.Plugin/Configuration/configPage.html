@@ -185,6 +185,7 @@
                     </button>
                 </div>
                 <p class="sf-folder-description">Each folder is a library. Subfolders are included when scanning.</p>
+                <p class="sf-folder-description">Removing a library and saving deletes its generated menus, metadata and artwork. Your source folders and ISO files are not deleted.</p>
                 <p id="libraryFoldersMessage" role="status" aria-live="polite"></p>
                 <div id="libraryRows"></div>
                 <button type="button" id="libraryAdd">+ Add library</button>
@@ -452,7 +453,7 @@
             var icon = document.createElement('span'); icon.className = 'sf-folder-icon'; icon.setAttribute('aria-hidden', 'true');
             icon.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" focusable="false"><path d="M3 6a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/></svg>';
             var copy = document.createElement('div'); copy.className = 'sf-folder-copy'; copy.append(name, location);
-            row.remove.className = 'sf-icon-button'; row.remove.title = 'Remove library';
+            row.remove.className = 'sf-icon-button'; row.remove.title = 'Remove library and generated data when saved';
             row.remove.setAttribute('aria-label', 'Remove library ' + name.textContent);
             row.remove.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true" focusable="false"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7"/></svg>';
             box.append(icon, copy, row.remove); el('libraryRows').appendChild(box); rows.push(row);

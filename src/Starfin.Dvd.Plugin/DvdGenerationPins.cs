@@ -12,6 +12,8 @@ internal static class DvdGenerationPins
     }
     internal static DvdDisc? Find(string id, string generation)
     { lock (Gate) return Pins.TryGetValue(Key(id, generation), out var pin) ? pin.Disc : null; }
+    internal static bool ContainsDisc(Guid id)
+    { lock (Gate) return Pins.Values.Any(p => Guid.TryParse(p.Disc.DiscId, out var discId) && discId == id); }
     internal static void Release(DvdDisc disc)
     {
         lock (Gate)

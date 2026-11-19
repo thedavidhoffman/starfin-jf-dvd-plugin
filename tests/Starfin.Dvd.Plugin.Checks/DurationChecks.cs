@@ -94,6 +94,28 @@ static class DurationChecks
             Event("preparingPlayback", Guid.NewGuid(), generation: 2);
             Event("stopped", null, generation: 1);
             await Duration(6120, "Stale terminal event cannot clear active timing");
+            void Raw(object value) => apply.Invoke(manager, [session, JsonSerializer.SerializeToElement(value)]);
+            Raw(new { state = "menu", generation = 2 });
+            var initialMenu = await Snapshot();
+            Check(initialMenu.GetProperty("automaticContinuation").ValueKind == JsonValueKind.Null, "Inactive timer explicitly null over HTTP");
+            Guid timerId = Guid.NewGuid(); var deadline = DateTimeOffset.UtcNow.AddSeconds(12);
+            var timing = new { timerId, expiresUtc = deadline };
+            Raw(new { state = "menu", generation = 2, automaticContinuation = timing });
+            var scheduled = await Snapshot(); var polled = await Snapshot();
+            Check(scheduled.GetProperty("revision").GetInt64() > initialMenu.GetProperty("revision").GetInt64(), "Scheduling publishes a new revision");
+            Check(scheduled.GetProperty("revision").GetInt64() == polled.GetProperty("revision").GetInt64(), "Polling clock does not increment revision");
+            Check(polled.GetProperty("automaticContinuation").GetProperty("timerId").GetGuid() == timerId &&
+                polled.GetProperty("automaticContinuation").GetProperty("expiresUtc").GetDateTimeOffset() == deadline, "Polling preserves timer identity/deadline");
+            Check(polled.GetProperty("serverTimeUtc").GetDateTimeOffset() >= scheduled.GetProperty("serverTimeUtc").GetDateTimeOffset(), "Snapshot samples current server time");
+            Raw(new { state = "starting", generation = 1 });
+            Check((await Snapshot()).GetProperty("automaticContinuation").GetProperty("timerId").GetGuid() == timerId, "Stale events cannot clear timer");
+            Raw(new { state = "starting", generation = 2 });
+            Check((await Snapshot()).GetProperty("automaticContinuation").ValueKind == JsonValueKind.Null, "Continuation/navigation clears descriptor");
+            Raw(new { state = "still", generation = 2, seconds = 5, expiresUtc = (DateTimeOffset?)deadline });
+            var finite = await Snapshot();
+            Check(finite.GetProperty("still").GetProperty("seconds").GetInt32() == 5 && finite.GetProperty("automaticContinuation").ValueKind == JsonValueKind.Null, "Finite still stays separate from menu timing");
+            Raw(new { state = "still", generation = 2, seconds = 255, expiresUtc = (DateTimeOffset?)null });
+            Check(sessionType.GetField("StillUntil")!.GetValue(session) is null, "Indefinite still keeps null deadline");
             Event("stopped", null, generation: 2);
             Check(sessionType.GetField("DurationSeconds")!.GetValue(session) is null, "Terminal state clears runtime");
         }

@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Starfin.Dvd.Plugin.Import;
 
-public sealed class LibraryStore(ImportPaths paths)
+public sealed partial class LibraryStore(ImportPaths paths)
 {
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private readonly object _gate = new();
@@ -59,6 +59,7 @@ public sealed class LibraryStore(ImportPaths paths)
 
     public IReadOnlyList<LibraryDefinition> SaveDefinitions(IReadOnlyList<LibraryDefinition> definitions)
     {
+        lock (DvdGenerationPins.Gate)
         lock (_gate)
         {
             if (_scanning) throw new InvalidOperationException("Wait for the scan to finish or cancel it before changing libraries.");
@@ -85,7 +86,21 @@ public sealed class LibraryStore(ImportPaths paths)
                 if (saved.Any(x => x.Id == id)) throw new ArgumentException("Duplicate library ID.");
                 saved.Add(new(id, path));
             }
-            foreach (var library in catalog.Libraries) library.Enabled = false;
+            // Legacy disabled records are left alone unless explicitly re-added.
+            var removed = catalog.Libraries.Where(l => l.Enabled && !saved.Any(s => s.Id == l.Id)).ToArray();
+            foreach (var library in removed)
+            {
+                if (library.Discs.Any(d => DvdGenerationPins.ContainsDisc(d.Id)))
+                    throw new InvalidOperationException("Stop DVD playback for " + library.Name + " before removing it.");
+                if (_metadataUsers.GetValueOrDefault(library.Id) != 0)
+                    throw new InvalidOperationException("Wait for title identification to finish before removing " + library.Name + ".");
+            }
+            foreach (var library in removed)
+            {
+                catalog.PendingDeletions.Add(new(library.Id, library.Name, library.Discs.Select(d => d.Id).Distinct().ToArray(),
+                    library.Discs.Where(d => d.MetadataId.HasValue).Select(d => d.MetadataId!.Value).Distinct().ToArray()));
+                catalog.Libraries.Remove(library);
+            }
             foreach (var definition in saved)
             {
                 var library = catalog.Libraries.FirstOrDefault(x => x.Id == definition.Id);

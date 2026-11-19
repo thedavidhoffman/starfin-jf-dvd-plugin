@@ -64,6 +64,53 @@ the session rather than silently falling back to static interpretation.
 
 ## State and rendering
 
+Every session snapshot includes `serverTimeUtc` (the server's UTC time at snapshot
+creation) and `automaticContinuation` (an object for an active timed menu, otherwise
+explicitly `null`). For example, these fields on a `state: "menu"` snapshot are:
+
+```json
+{
+  "serverTimeUtc": "2026-11-19T15:00:00Z",
+  "automaticContinuation": {
+    "timerId": "9584892c-1448-4891-aef8-4425c569eec7",
+    "expiresUtc": "2026-11-19T15:00:12Z"
+  }
+}
+```
+
+The timer starts immediately before the helper publishes the initial menu, not
+when the client renders it. Continuation probing consumes part of that interval.
+The initial menu may therefore have no descriptor; successful scheduling publishes
+the same menu again with timing and a higher revision. Polling, heartbeats, and
+unrelated snapshot updates retain the timer UUID and deadline. Each newly scheduled
+timer receives a new UUID. The descriptor clears on cancellation, menu replacement,
+session termination, or continuation start. Sampling `serverTimeUtc` does not
+increment revision.
+
+For a nonfocusable countdown, calculate `expiresUtc - serverTimeUtc` at receipt,
+then subtract locally measured elapsed time rather than comparing device UTC clocks.
+Reconcile from subsequent snapshots, round remaining seconds up and clamp at zero.
+Show “Continuing…” at zero until the next state arrives. This estimate may lag by
+response transit time. Do not reset the countdown on unchanged timer snapshots,
+restart menu media for a timing-only revision, or add a Skip/early-continuation command.
+The server alone advances timed menus.
+
+A cell boundary can be part of the same interactive menu animation. When bounded
+native lookahead confirms a repeating segment with unchanged controls in the same
+PGC and scanned command evidence proves that its cell/post commands are only
+no-ops or unconditional in-PGC cell/program links, the server keeps the current
+looping presentation and publishes no automatic continuation. Repeated sectors
+alone are insufficient: a DVD can count loop iterations and later advance.
+Missing/ambiguous evidence, conditional or state-changing commands, changed
+button commands, and PGC/domain transitions remain eligible
+for timing; matching appearance alone does not suppress a countdown.
+
+This descriptor is separate from `still`: finite still screens continue to use
+`still.seconds`, `still.expiresUtc`, and the existing `stillComplete` command;
+indefinite still screens have a null expiry. Neither receives a timed-menu descriptor.
+Clients may also use `serverTimeUtc` to interpret finite-still deadlines without
+assuming synchronized clocks.
+
 | State | Client behavior |
 | --- | --- |
 | `starting`, `preparingPlayback` | Keep the previous still/fallback visible and poll. Do not start the new HLS yet. |
@@ -122,7 +169,8 @@ events after changing playback IDs. A mismatched ID returns 409.
 - Pause and authored continuation are supported. Seeking, exact resume,
   angle switching and watched-state updates are not implemented.
 - DVD-menu-selected subtitles and Info Text are burned into title video by the
-  server. `capabilities.subtitles` is true for this support; it does not advertise
+  server. Manifest `session.supportsSubtitles` and `session.supportsInfoText`, and
+  session `capabilities.subtitles`, are true for this support; this does not advertise
   a client subtitle picker, separate subtitle URLs, or selectable HLS renditions.
   Starfin continues playing the returned video normally. Turning subtitles off
   suppresses ordinary captions while retaining DVD-authored forced displays.

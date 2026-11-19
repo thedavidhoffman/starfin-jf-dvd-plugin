@@ -60,9 +60,45 @@ static class HardeningChecks
         foreach (string name in new[] { "poster-current.jpg", "poster-old.jpg", "unrelated.txt" })
             File.SetLastWriteTimeUtc(Path.Combine(posters, name), DateTime.UtcNow.AddHours(-2));
         metadata.Save(value);
-        Check(!File.Exists(Path.Combine(posters, "poster-old.jpg")), "Old superseded posters are collected");
-        Check(File.Exists(Path.Combine(posters, "poster-current.jpg")) && File.Exists(Path.Combine(posters, "poster-new.jpg"))
+        Check(File.Exists(Path.Combine(posters, "poster-old.jpg")), "Old files receive a full grace period when first retired");
+        value.PosterFile = "poster-old.jpg"; metadata.Save(value);
+        Check(!metadata.Read(value.Id)!.RetiredArtwork.ContainsKey("poster-old.jpg"), "Reused artwork is no longer retired");
+        value.PosterFile = "poster-current.jpg"; metadata.Save(value);
+        metadata.PruneArtwork(value.Id, DateTimeOffset.UtcNow.AddMinutes(61));
+        Check(!File.Exists(Path.Combine(posters, "poster-old.jpg")), "Retired posters are collected after the grace period");
+        Check(File.Exists(Path.Combine(posters, "poster-current.jpg"))
             && File.Exists(Path.Combine(posters, "unrelated.txt")), "Current posters, grace period and unrelated files survive");
+
+        // Reuse a hash-identical image whose retirement already expired. Block a
+        // queued prune at the actual store gate while publication revives it.
+        string reused = Path.Combine(posters, "poster-reused.jpg"), temporary = Path.Combine(posters, "pending.fixture");
+        File.WriteAllText(reused, "same bytes"); File.WriteAllText(temporary, "same bytes");
+        value.RetiredArtwork["poster-reused.jpg"] = DateTimeOffset.UtcNow.AddHours(-2);
+        LibraryStore.AtomicJson(Path.Combine(posters, "metadata.json"), value);
+        object metadataGate = typeof(MetadataStore).GetField("gate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(metadata)!;
+        Task prune;
+        using (var entered = new ManualResetEventSlim())
+        {
+            lock (metadataGate)
+            {
+                prune = Task.Run(() => { entered.Set(); metadata.PruneArtwork(value.Id); });
+                Check(entered.Wait(TimeSpan.FromSeconds(5)), "Concurrent prune reaches publication barrier");
+                metadata.PublishArtwork(value, temporary, "poster-reused.jpg", "Poster", "image/jpeg", "fixture");
+            }
+            await prune.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        Check(metadata.Read(value.Id)!.PosterFile == "poster-reused.jpg" && File.Exists(reused), "Concurrent retirement cannot remove republished artwork");
+        Check(!metadata.Read(value.Id)!.RetiredArtwork.ContainsKey("poster-reused.jpg"), "Publication cancels expired retirement");
+        File.Delete(reused); // A prior prune may win before publication starts.
+        metadata.PublishArtwork(value, temporary, "poster-reused.jpg", "Poster", "image/jpeg", "fixture");
+        Check(File.Exists(reused), "Publication recreates image when pruning won first");
+        File.WriteAllText(temporary, "new bytes");
+        using (var locked = new FileStream(Path.Combine(posters, "metadata.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            try { metadata.PublishArtwork(value, temporary, "poster-failed.jpg", "Poster", "image/jpeg", "fixture"); throw new Exception("Publication unexpectedly succeeded"); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { count++; }
+        }
+        Check(value.PosterFile == "poster-reused.jpg" && metadata.Read(value.Id)!.PosterFile == "poster-reused.jpg", "Failed publication preserves saved and caller references");
 
         string media = Path.Combine(root, "media"); Guid active = Guid.NewGuid(), old = Guid.NewGuid();
         string activePath = Path.Combine(media, active.ToString("N")), oldPath = Path.Combine(media, old.ToString("N"));

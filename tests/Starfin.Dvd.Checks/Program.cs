@@ -56,4 +56,6 @@ var packedSector = new byte[2048];
 packedSector[2] = 1; packedSector[3] = 0xba;
 sector.AsSpan(0, 986).CopyTo(packedSector.AsSpan(14));
 Check(NavReader.ParseSector(packedSector, 8)?.Buttons[0].X == 100, "PCI after pack header decoded");
-Console.WriteLine($"{passed} parser checks passed.");
+MenuAssetSelectionChecks.Run(Check);
+foreach (string manifestPath in args) MenuAssetSelectionChecks.Saved(manifestPath, Check);
+Console.WriteLine($"{passed} parser and asset-selection checks passed.");

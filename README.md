@@ -52,6 +52,9 @@ Supported functionality includes:
   extraction of DVD structure and menu assets.
 - Related discs and sides grouped under a shared title, with metadata matching,
   manual identification and posters.
+- Full provider title details and one image per available title-artwork type,
+  including backdrops and logos. Existing matches are enriched on the next scan;
+  season/episode catalogs and alternative artwork galleries are not fetched.
 - Interactive original DVD menus through libdvdnav, including authored chapter,
   audio/language and bonus-feature selections where supported by the disc.
 - Best-effort opening at the DVD's root menu, bypassing introductory content where
@@ -68,6 +71,8 @@ Supported functionality includes:
 - Custom Home and library artwork, image resizing, and configuration/operation logs.
 - Duration-only runtime information for supported linear titles (available in
   package 0.1.42 and later).
+
+Testing has primarily used **Region 1 DVDs**, with some testing against **Region 2 DVDs**.
 
 Current limitations:
 
@@ -266,6 +271,7 @@ Behavior beyond the endpoint schemas is documented separately:
 
 - [Discovery](docs/plugin-discovery.md)
 - [Artwork, image caching and storage](docs/artwork.md)
+- [Title metadata and provider artwork](docs/title-metadata.md)
 - [Native DVD session protocol](docs/native-sessions.md)
 - [Transport controls and duration-only display](docs/transport-controls.md)
 
@@ -301,6 +307,18 @@ is a library; ISOs in its subfolders belong to that library. Assets and manifest
 are persisted in Jellyfin's data directory. Starfin uses the authenticated
 `Starfin/Dvd/Libraries` catalog and follows returned manifest and media paths.
 
+Removing a library in **Manage folders** and saving immediately withdraws its library/disc
+records and queues background deletion of extracted menus and manifests, custom library
+artwork, and title metadata and images that no other library references. **Source folders and ISO files are
+never deleted.** Stop playback and finish or cancel scans before removing a library;
+wait for any title identification to finish. Re-adding the folder requires a fresh
+scan. Cleanup failures are logged and retried at startup and every five minutes.
+Jellyfin manages its own resized-image cache separately.
+
+Cleanup detaches generated directories into the plugin data directory's `trash`
+folder before deleting their contents, so recursive deletion does not hold catalog
+or playback locks. Interrupted cleanup resumes after restart.
+
 ### Upgrading a manual installation
 
 1. Check the new package's notes for matching Starfin requirements and any rescan
@@ -334,6 +352,11 @@ The standalone inspector remains available:
 ```powershell
 dotnet run --project src/Starfin.Dvd.Inspect -- 'X:\DVD ISO\disc.iso' artifacts/inspection
 ```
+
+For asset export, add `--ffmpeg <ffmpeg.exe> --dvd-helper <Starfin.Dvd.NativeHost.exe>`.
+The helper must have its native `dvdnav` dependencies beside it. Inspection and
+plugin imports use the same native extraction and optimized media conversion;
+inspection retains its raw VOBs and exported files under `assets/`.
 
 See [public documentation](docs/README.md). Project plans, experiments and historical
 verification records live separately in [working documentation](.docs/README.md).

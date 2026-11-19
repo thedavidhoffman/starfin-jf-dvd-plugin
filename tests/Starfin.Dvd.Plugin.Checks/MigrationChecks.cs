@@ -35,6 +35,8 @@ static class MigrationChecks
             {
                 using var response = JsonDocument.Parse(await client.GetStringAsync($"/jellyfin/Starfin/Dvd/Discs/{discId}/Manifest"));
                 var m = response.RootElement;
+                Check(m.GetProperty("session").GetProperty("supportsSubtitles").GetBoolean() &&
+                    m.GetProperty("session").GetProperty("supportsInfoText").GetBoolean(), "Manifest advertises DVD-selected subtitle and Info Text burn-in");
                 Check(m.GetProperty("navigationStatus").GetString() == "session-required", "Native sessions replace static mappings");
                 Check(!m.TryGetProperty("initialScreen", out _) && !m.TryGetProperty("defaultSelection", out _), "Old entry/default selection suppressed");
                 Check(!m.TryGetProperty("menuMap", out _) && !m.TryGetProperty("playableTitles", out _), "Old actions cannot be served");

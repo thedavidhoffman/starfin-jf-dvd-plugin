@@ -42,6 +42,8 @@ public sealed class ServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<IMetadataLookup, JellyfinMetadataLookup>();
         serviceCollection.AddSingleton<MetadataService>();
         serviceCollection.AddSingleton<LibraryScanner>();
+        serviceCollection.AddSingleton<LibraryCleanup>();
+        serviceCollection.AddHostedService(s => s.GetRequiredService<LibraryCleanup>());
         serviceCollection.AddHostedService(services => services.GetRequiredService<LibraryScanner>());
         serviceCollection.AddSingleton<DvdPlaybackSettings>(services =>
         {

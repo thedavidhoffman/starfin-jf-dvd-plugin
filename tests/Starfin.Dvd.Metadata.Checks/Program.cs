@@ -23,6 +23,7 @@ string root = Path.GetFullPath("artifacts/metadata-checks/" + Guid.NewGuid().ToS
 builder.Services.AddSingleton(new ImportPaths(root, root + "-scratch"));
 builder.Services.AddSingleton<LibraryStore>(); builder.Services.AddSingleton<MetadataStore>();
 builder.Services.AddSingleton<ArtworkStore>();
+builder.Services.AddSingleton<LibraryCleanup>();
 var artworkPaths = DispatchProxy.Create<MediaBrowser.Common.Configuration.IApplicationPaths, ArtworkPaths>();
 ((ArtworkPaths)(object)artworkPaths).Root = root;
 builder.Services.AddSingleton(artworkPaths);
@@ -193,15 +194,118 @@ using (var cancellation = new CancellationTokenSource())
     try { await service.EnsureAsync(lib, first.Id, cancellation.Token); throw new Exception("Cancellation ignored"); }
     catch (OperationCanceledException) { Check(true, "Cancelled metadata work stops"); }
 }
+// Simulate an existing identified title from before enrichment support.
+var legacy = metadata.Read(a.Id)!;
+legacy.DetailsVersion = legacy.ArtworkVersion = legacy.ArtworkDiscoveryVersion = 0;
+legacy.Details = null; metadata.Save(legacy);
+string stablePoster = metadata.View(a.Id)!.PosterPath!;
+lookup.Detail = new TitleDetails { OriginalTitle = "Original name", Tagline = "A tagline", RuntimeSeconds = 3600,
+    Genres = ["Science fiction"], Studios = ["Studio"], ProductionCountries = ["US"], CommunityRating = 7.2f,
+    People = [new("Actor", "Actor", "Captain", 0, new() { ["Tmdb"] = "person1" })], SeriesStatus = "Ended", AirDays = ["Thursday"] };
+lookup.Artwork = [new("Backdrop", "https://images.example/backdrop.jpg", "Provider"), new("Logo", "https://images.example/logo.png", "Provider")];
+images.Payloads["/logo.png"] = [137, 80, 78, 71, 13, 10, 26, 10];
+processor.Size = new ImageDimensions(1000, 500);
+int searchesBefore = lookup.Calls;
+await service.EnsureAsync(lib, first.Id, default);
+var enriched = metadata.Read(a.Id)!;
+Check(lookup.Calls == searchesBefore && enriched.Details!.People.Single().Role == "Captain", "Backfill gets full details without rematching");
+Check(enriched.Details!.Genres.Single() == "Science fiction" && enriched.Details.RuntimeSeconds == 3600, "Title fields persist separately from disc timeline");
+Check(enriched.DetailsVersion == MetadataService.EnrichmentVersion && enriched.ArtworkVersion == MetadataService.EnrichmentVersion, "Separate stages complete");
+Check(metadata.View(a.Id)!.PosterPath == stablePoster, "Enrichment does not change unchanged poster tag");
+Check(metadata.View(a.Id)!.Artwork!.Keys.Order().SequenceEqual(new[] { "Backdrop", "Logo", "Poster" }.Order()), "Available artwork only; one per type");
+Check(enriched.ArtworkFiles["Logo"].Mime == "image/png", "Transparent logo keeps PNG");
+int detailCalls = lookup.DetailsCalls, artworkCalls = lookup.ArtworkCalls, downloads = images.Requests;
+await service.EnsureAsync(lib, second.Id, default);
+Check(lookup.DetailsCalls == detailCalls && lookup.ArtworkCalls == artworkCalls && images.Requests == downloads, "Grouped completed enrichment reused without downloads");
+Check(new MetadataStore(new ImportPaths(root, root + "-scratch")).Read(a.Id)!.Details!.People.Length == 1, "Full metadata survives restart");
+
+// A completed provider result with no artwork does not trigger repeated searches.
+Check(metadata.Read(movieId)!.ArtworkDiscoveryVersion == MetadataService.EnrichmentVersion, "Successful empty artwork is complete");
+legacy = metadata.Read(a.Id)!; legacy.DetailsVersion = 0; legacy.ArtworkDiscoveryVersion = 0; legacy.ArtworkVersion = 0; metadata.Save(legacy);
+lookup.DetailsFail = lookup.ArtworkFail = true;
+var attempted = new HashSet<Guid>();
+await service.EnsureAsync(lib, first.Id, default, attempted);
+detailCalls = lookup.DetailsCalls; artworkCalls = lookup.ArtworkCalls;
+await service.EnsureAsync(lib, second.Id, default, attempted);
+Check(lookup.DetailsCalls == detailCalls && lookup.ArtworkCalls == artworkCalls, "Failed grouped title tried once per scan");
+Check(metadata.Read(a.Id)!.Status == "matched" && metadata.Read(a.Id)!.Details!.Tagline == "A tagline", "Provider failure preserves identification and usable details");
+Check(metadata.View(a.Id)!.Artwork!.ContainsKey("Logo") && metadata.Read(a.Id)!.DetailsMessage is not null, "Partial failure preserves artwork and exposes warning");
+lookup.DetailsFail = lookup.ArtworkFail = false;
+await service.EnsureAsync(lib, first.Id, default, new HashSet<Guid>());
+Check(metadata.Read(a.Id)!.DetailsMessage is null && metadata.Read(a.Id)!.ArtworkVersion == MetadataService.EnrichmentVersion, "Next scan retries failed stages");
+
+// Missing files are repaired without repeating successful provider lookups.
+File.Delete(metadata.ArtworkFile(metadata.Read(a.Id)!, "Logo")!);
+images.FailedPaths.Add("/logo.png");
+detailCalls = lookup.DetailsCalls; artworkCalls = lookup.ArtworkCalls;
+await service.EnsureAsync(lib, first.Id, default);
+Check(metadata.Read(a.Id)!.ArtworkVersion == 0 && metadata.View(a.Id)!.Artwork!.ContainsKey("Backdrop"), "Download failure preserves other artwork");
+images.FailedPaths.Clear();
+await service.EnsureAsync(lib, first.Id, default);
+Check(lookup.DetailsCalls == detailCalls && lookup.ArtworkCalls == artworkCalls && metadata.ArtworkFile(metadata.Read(a.Id)!, "Logo") is not null, "Retry downloads only the missing file");
+
+// Expose artwork on an already-visible title; no DVD scan is needed for HTTP fixtures.
+var visible = metadata.Read(movieId)!;
+visible.Details = new() { PremiereDate = new DateTime(1982, 6, 25, 0, 0, 0, DateTimeKind.Utc), Tagline = "Full details", People = [new("Actor", "Actor", "Role", 0, [])] };
+visible.ArtworkFiles["Logo"] = enriched.ArtworkFiles["Logo"];
+File.Copy(metadata.ArtworkFile(metadata.Read(a.Id)!, "Logo")!, Path.Combine(metadata.DirectoryFor(movieId), visible.ArtworkFiles["Logo"].File), true);
+metadata.Save(visible);
+string logoUrl = "/jellyfin/" + metadata.View(movieId)!.Artwork!["Logo"];
+string metadataUrl = $"/jellyfin/Starfin/Dvd/Titles/{movieId:D}/Metadata";
+using (var catalog = JsonDocument.Parse(await client.GetStringAsync($"/jellyfin/Starfin/Dvd/Libraries/{lib:D}")))
+{
+    var entry = catalog.RootElement.GetProperty("titles")[0];
+    Check(entry.GetProperty("premiereDate").GetDateTime() == visible.Details.PremiereDate, "Library exposes full release date");
+    Check(entry.GetProperty("metadata").GetProperty("premiereDate").GetDateTime() == visible.Details.PremiereDate, "Summary includes release date");
+    Check(!entry.GetProperty("metadata").TryGetProperty("details", out _) && !entry.GetProperty("metadata").TryGetProperty("artwork", out _) && !entry.GetProperty("metadata").TryGetProperty("overview", out _), "Browse metadata omits rich payload");
+    Check("/jellyfin/" + entry.GetProperty("metadataPath").GetString() == metadataUrl, "Library supplies relative detail endpoint");
+}
+using (var full = JsonDocument.Parse(await client.GetStringAsync(metadataUrl)))
+    Check(full.RootElement.GetProperty("details").GetProperty("people").GetArrayLength() == 1 && full.RootElement.GetProperty("artwork").TryGetProperty("Logo", out _), "Detail endpoint returns credits and artwork");
+Check((await client.GetAsync($"/jellyfin/Starfin/Dvd/Titles/{Guid.NewGuid():D}/Metadata")).StatusCode == HttpStatusCode.NotFound, "Unknown title metadata hidden");
+Check((await client.GetAsync($"/jellyfin/Starfin/Dvd/Titles/{a.Id:D}/Metadata")).StatusCode == HttpStatusCode.NotFound, "Metadata without visible disc hidden");
+using (var logo = await client.GetAsync(logoUrl))
+    Check(logo.IsSuccessStatusCode && logo.Content.Headers.ContentType!.MediaType == "image/png" && logo.Headers.CacheControl!.MaxAge == TimeSpan.FromHours(1), "Authenticated tagged artwork streams bytes with private hourly caching");
+await client.GetAsync(logoUrl + "&width=252");
+Check(processor.Last!.Width == 252 && processor.Last.Height == 126 && processor.Last.SupportedOutputFormats.Single() == ImageFormat.Png, "Artwork uses aspect-preserving Jellyfin cache and PNG output");
+Check((await client.GetAsync(logoUrl + "&width=0")).StatusCode == HttpStatusCode.BadRequest, "Artwork validates width");
+Check((await client.GetAsync($"/jellyfin/Starfin/Dvd/Images/Titles/{movieId}/Unknown")).StatusCode == HttpStatusCode.NotFound, "Unknown artwork type rejected");
+client.DefaultRequestHeaders.Remove("X-User");
+Check((await client.GetAsync(logoUrl)).StatusCode == HttpStatusCode.Unauthorized, "Artwork requires authentication");
+Check((await client.GetAsync(metadataUrl)).StatusCode == HttpStatusCode.Unauthorized, "Full metadata requires authentication");
+client.DefaultRequestHeaders.Add("X-User", "admin");
+
+// Identification replaces stale fields/images; successful completion with no
+// available images must not retain an image belonging to the previous title.
+lookup.Detail = new() { Tagline = "Replacement" }; lookup.Artwork = [];
+lookup.Result = new([Match("Movie", "Replacement", 1990, "new-identity")], []);
+var newSearch = await service.SearchAsync(lib, movie.Id, "Replacement", 1990, default);
+await service.ApplyAsync(lib, movie.Id, newSearch.Results.Single().CandidateId, default);
+Check(metadata.Read(movieId)!.Details!.Tagline == "Replacement" && metadata.Read(movieId)!.Details!.Genres.Length == 0, "Re-identification resets old details");
+Check(metadata.View(movieId)!.Artwork!.Count == 1 && !metadata.View(movieId)!.Artwork!.ContainsKey("Logo"), "Re-identification clears old artwork references");
+string oldImage = Path.Combine(metadata.DirectoryFor(movieId), visible.ArtworkFiles["Logo"].File);
+File.SetLastWriteTimeUtc(oldImage, DateTime.UtcNow.AddHours(-2)); metadata.PruneArtwork(movieId, DateTimeOffset.UtcNow.AddHours(2));
+Check(!File.Exists(oldImage), "Replaced artwork is pruned after grace period");
+await ProviderEnrichmentChecks.Run(Check);
 store.Update(c => c.Libraries[0].Enabled = false);
+Check((await client.GetAsync(metadataUrl)).StatusCode == HttpStatusCode.NotFound, "Disabled library metadata hidden");
+Check((await client.GetAsync(logoUrl)).StatusCode == HttpStatusCode.NotFound, "Disabled library artwork hidden");
 Check((await client.GetAsync("/jellyfin/" + view.PosterPath)).StatusCode == HttpStatusCode.NotFound, "Disabled library poster hidden");
 Console.WriteLine($"Passed {count} metadata checks. Isolated data: {root}");
 
 sealed class Lookup : IMetadataLookup
 {
     public int Calls;
+    public int DetailsCalls, ArtworkCalls;
+    public bool DetailsFail, ArtworkFail;
+    public TitleDetails Detail = new();
+    public MetadataArtworkCandidate[] Artwork = [];
     public MetadataSearch Result = new([], []);
     public Task<MetadataSearch> SearchAsync(string name, int? year, CancellationToken token) { token.ThrowIfCancellationRequested(); Calls++; return Task.FromResult(Result); }
+    public Task<MetadataDetailsResult> DetailsAsync(MetadataCandidate identity, CancellationToken token)
+    { token.ThrowIfCancellationRequested(); DetailsCalls++; return Task.FromResult(DetailsFail ? new MetadataDetailsResult(null, null, false, "Details failed") : new(identity, JsonSerializer.Deserialize<TitleDetails>(JsonSerializer.Serialize(Detail))!, true, null)); }
+    public Task<MetadataArtworkResult> ArtworkAsync(MetadataCandidate identity, CancellationToken token)
+    { token.ThrowIfCancellationRequested(); ArtworkCalls++; return Task.FromResult(new MetadataArtworkResult(Artwork, !ArtworkFail, ArtworkFail ? "Artwork failed" : null)); }
 }
 public class PosterProcessor : DispatchProxy
 {
@@ -223,8 +327,12 @@ public class PosterProcessor : DispatchProxy
 sealed class Images : HttpMessageHandler, IHttpClientFactory
 {
     public bool Fail;
+    public int Requests;
+    public Dictionary<string, byte[]> Payloads = [];
+    public HashSet<string> FailedPaths = [];
     public HttpClient CreateClient(string name) => new(this, false);
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) => Task.FromResult(new HttpResponseMessage(Fail ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK) { Content = new ByteArrayContent([255, 216, 255, 217]) });
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+    { Requests++; string path = request.RequestUri!.AbsolutePath; return Task.FromResult(new HttpResponseMessage(Fail || FailedPaths.Contains(path) ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK) { Content = new ByteArrayContent(Payloads.TryGetValue(path, out var bytes) ? bytes : [255, 216, 255, 217]) }); }
 }
 sealed class Auth(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {

@@ -51,6 +51,7 @@ try
         await DurationChecks.Run(client, app.Services);
     }
     await HardeningChecks.Run(app.Services);
+    LibraryDeletionChecks.Run(app.Services);
     await MigrationChecks.Run(client, app.Services);
     await LibraryChecks.Run(client, app.Services, catalogData is not null, args.Contains("--library-live"), args.Contains("--startup-only"));
 }

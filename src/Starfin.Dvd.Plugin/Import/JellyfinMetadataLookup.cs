@@ -11,9 +11,14 @@ public sealed record MetadataSearch(IReadOnlyList<MetadataCandidate> Results, IR
 public interface IMetadataLookup
 {
     Task<MetadataSearch> SearchAsync(string name, int? year, CancellationToken token);
+    Task<MetadataDetailsResult> DetailsAsync(MetadataCandidate identity, CancellationToken token);
+    Task<MetadataArtworkResult> ArtworkAsync(MetadataCandidate identity, CancellationToken token);
 }
 
-public sealed class JellyfinMetadataLookup(IProviderManager providers) : IMetadataLookup
+public sealed partial class JellyfinMetadataLookup(IProviderManager providers,
+    MediaBrowser.Controller.Configuration.IServerConfigurationManager configuration,
+    MediaBrowser.Controller.Library.ILibraryManager libraryManager,
+    MediaBrowser.Model.IO.IFileSystem fileSystem) : IMetadataLookup
 {
     public async Task<MetadataSearch> SearchAsync(string name, int? year, CancellationToken token)
     {

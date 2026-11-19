@@ -85,6 +85,7 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
             Set(s => s with { Stage = "Finding ISO files" });
             var (files, complete) = FindIsos(library.Path, library.Id, cancellationToken);
             Set(s => s with { Total = files.Count });
+            var attemptedTitles = new HashSet<Guid>();
             foreach (string file in files)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -96,8 +97,8 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
                         .FirstOrDefault(d => string.Equals(d.RelativePath, relative, ImportPaths.PathComparison));
                     if (disc is { State: "ready" })
                     {
-                        Set(s => s with { Stage = "Matching metadata" });
-                        try { await metadata.EnsureAsync(library.Id, disc.Id, cancellationToken).ConfigureAwait(false); }
+                        Set(s => s with { Stage = "Matching metadata and artwork" });
+                        try { await metadata.EnsureAsync(library.Id, disc.Id, cancellationToken, attemptedTitles).ConfigureAwait(false); }
                         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
                         catch (Exception e) { log.Write("WARN", "Metadata lookup failed; DVD remains usable: " + e.Message, library.Id, disc.Id, disc.Name); }
                     }
@@ -236,7 +237,10 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
             {
                 using var inspector = new DiscInspector(file);
                 manifest = inspector.Inspect(cancellationToken: token, progress: Progress);
-                int failures = await MenuAssetProcessor.ExportAsync(inspector, manifest, staging, scratch, ffmpeg, Progress, token).ConfigureAwait(false);
+                Progress("Reading menu video through native DVD reader");
+                string helper = Path.Combine(Path.GetDirectoryName(typeof(LibraryScanner).Assembly.Location)!, "dvdnav", "Starfin.Dvd.NativeHost.exe");
+                await using var extraction = new NativeMenuExtraction(helper, file, scratch);
+                int failures = await MenuAssetProcessor.ExportAsync(inspector, manifest, staging, scratch, ffmpeg, Progress, token, extraction.ExtractAsync).ConfigureAwait(false);
                 if (failures != 0) throw new IOException($"{failures} menu assets failed conversion. Previous results retained; see log.");
             }
             Progress("Preparing native DVD session assets");

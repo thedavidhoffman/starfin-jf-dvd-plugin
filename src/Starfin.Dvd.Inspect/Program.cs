@@ -4,18 +4,20 @@ using System.Diagnostics;
 
 if (args.Length < 2 || args.Contains("--help"))
 {
-    Console.WriteLine("Usage: Starfin.Dvd.Inspect <iso> <output-directory> [--ffmpeg <executable>]\nWith --ffmpeg, also extract menu VOB cells, JPEGs, and full-cell MP4 menu videos.");
+    Console.WriteLine("Usage: Starfin.Dvd.Inspect <iso> <output-directory> [--ffmpeg <executable>] [--dvd-helper <executable>]\nWith --ffmpeg, also extract menu VOB cells, JPEGs, and full-cell MP4 menu videos.");
     return args.Contains("--help") ? 0 : 2;
 }
 try
 {
     string? ffmpeg = null;
+    string helper = Path.Combine(AppContext.BaseDirectory, "dvdnav", "Starfin.Dvd.NativeHost.exe");
     for (int i = 2; i < args.Length; i += 2)
     {
         if (i + 1 == args.Length) throw new ArgumentException("Missing option value.");
         switch (args[i])
         {
             case "--ffmpeg": ffmpeg = args[i + 1]; break;
+            case "--dvd-helper": helper = Path.GetFullPath(args[i + 1]); break;
             default: throw new ArgumentException("Invalid arguments; use --help.");
         }
     }
@@ -35,7 +37,7 @@ try
         Console.WriteLine($"Title {title.Number,2}: VTS {title.TitleSet}, title {title.TitleWithinSet}, {title.LinearDurationSeconds,8:F2}s, {title.Chapters.Count} chapters, {title.Classification}");
     Console.WriteLine($"{manifest.MenuAssets.Count} unique menu cells, {manifest.MenuAssets.Count(a => a.Navigation.Count > 0)} with buttons.");
     stageClock.Restart();
-    if (ffmpeg != null) await AssetExporter.Export(inspector, manifest, output, ffmpeg);
+    if (ffmpeg != null) await AssetExporter.Export(inspector, manifest, Path.GetFullPath(args[0]), output, ffmpeg, helper);
     timings["assetExtractionAndConversionMs"] = stageClock.Elapsed.TotalMilliseconds;
     stageClock.Restart();
     await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest, json));

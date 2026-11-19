@@ -27,18 +27,31 @@ public sealed class LibraryController(ScannedDiscProvider provider, DvdPlaybackS
     {
         var library = provider.Catalog().Libraries.FirstOrDefault(l => l.Enabled && l.Id == libraryId);
         if (library is null) return NotFound();
+        var titles = library.Discs.Where(ScannedDiscProvider.IsVisible).ToArray();
+        var summaries = titles.Where(d => d.MetadataId.HasValue).Select(d => d.MetadataId!.Value).Distinct()
+            .ToDictionary(id => id, id => metadata.Summary(id));
         return new JsonResult(new
         {
             schemaVersion = "starfin-dvd-library/1", id = library.Id, name = library.Name, artworkPath = artwork.Get(library.Id).ImagePath,
-            titles = library.Discs.Where(ScannedDiscProvider.IsVisible).Select(d => new { Disc = d, Metadata = metadata.View(d.MetadataId), Definition = provider.Find(d.Id.ToString("D")) }).Select(entry => new
+            titles = titles.Select(d => new { Disc = d, Metadata = d.MetadataId is Guid id ? summaries.GetValueOrDefault(id) : null, Definition = provider.Find(d.Id.ToString("D")) }).Select(entry => new
             {
                 id = entry.Disc.Id, name = entry.Disc.Name, year = entry.Metadata?.Year ?? entry.Disc.Year, posterPath = entry.Metadata?.PosterPath,
                 metadataId = entry.Disc.MetadataId, metadata = entry.Metadata, discNumber = entry.Disc.DiscNumber, sideNumber = entry.Disc.SideNumber,
+                premiereDate = entry.Metadata?.PremiereDate,
+                metadataPath = entry.Metadata is null ? null : $"Starfin/Dvd/Titles/{entry.Disc.MetadataId:D}/Metadata",
                 manifestPath = $"Starfin/Dvd/Discs/{entry.Disc.Id:D}/Manifest",
                 navigationStatus = entry.Definition?.Manifest.GetProperty("navigationStatus").GetString() ?? "unavailable", state = entry.Disc.State,
                 playbackAvailable = sessions?.Available == true && playback.IsAvailable(entry.Definition)
             }).ToArray()
         }, LibraryStore.Json);
+    }
+
+    [HttpGet("Titles/{metadataId:guid}/Metadata")]
+    public IActionResult TitleMetadata(Guid metadataId)
+    {
+        if (!provider.Catalog().Libraries.Any(l => l.Enabled && l.Discs.Any(d => ScannedDiscProvider.IsVisible(d) && d.MetadataId == metadataId))) return NotFound();
+        var value = metadata.View(metadataId);
+        return value is null ? NotFound() : new JsonResult(value, LibraryStore.Json);
     }
 
     [HttpGet("Discs/{discId:guid}/Manifest")]
@@ -57,8 +70,10 @@ public sealed class LibraryController(ScannedDiscProvider provider, DvdPlaybackS
         {
             ["schemaVersion"] = "starfin-dvd-session/1", ["startPath"] = $"{disc.Route}/Sessions",
             ["supportsChapterStart"] = false, ["supportsAudioSelection"] = true,
-            ["supportsSeeking"] = false, ["supportsSubtitles"] = false,
-            ["supportsInfoText"] = false, ["requiresHeartbeat"] = true
+            // DVD-menu-selected overlays are burned into video; this does not
+            // advertise an independent client subtitle picker.
+            ["supportsSeeking"] = false, ["supportsSubtitles"] = true,
+            ["supportsInfoText"] = true, ["requiresHeartbeat"] = true
         };
         return new JsonResult(manifest, LibraryStore.Json);
     }
