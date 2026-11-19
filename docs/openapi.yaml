@@ -2212,6 +2212,14 @@ components:
     DiscEntry:
       type: "object"
       properties:
+        userData:
+          type: object
+          required: [resume]
+          properties:
+            resume:
+              anyOf:
+                - $ref: "#/components/schemas/ResumeSummary"
+                - type: "null"
         id:
           type: "string"
           format: "uuid"
@@ -2270,6 +2278,19 @@ components:
         playbackAvailable:
           type: "boolean"
       description: "One disc entry. Group by non-null metadataId for shared title cards; retain disc/side identity."
+    ResumeSummary:
+      type: object
+      required: [savedUtc, titleNumber, positionSeconds]
+      description: "Current authenticated user's per-disc bookmark. Native state is never returned. No separate Resume endpoint."
+      properties:
+        savedUtc:
+          type: string
+          format: date-time
+        titleNumber:
+          type: integer
+        positionSeconds:
+          type: [number, "null"]
+          description: "Position within an unambiguous linear DVD title, not the HLS unit. Null when full-title timing is ambiguous. Play All may combine episodes into one title."
     Library:
       type: "object"
       properties:
@@ -2948,6 +2969,18 @@ components:
       type: "object"
       required: [serverTimeUtc, automaticContinuation]
       properties:
+        errorCode:
+          type: [string, "null"]
+          description: "resume-unavailable when native restoration rejects saved state after session creation; offer normal startup or Start over."
+        resume:
+          type: object
+          properties:
+            saveIntervalSeconds:
+              const: 15
+            status:
+              type: string
+              enum: [pending, saved, unavailable]
+          description: "Bookmark save status, independent of navigation revision. A failure preserves the last valid bookmark and does not stop playback."
         serverTimeUtc:
           type: "string"
           format: "date-time"
@@ -3022,6 +3055,11 @@ components:
     StartSession:
       type: "object"
       properties:
+        startMode:
+          type: string
+          enum: [normal, startOver, resume]
+          default: normal
+          description: "normal follows DVD menu startup and preserves a bookmark until content starts; startOver clears progress; resume restores the current user's stored DVD context. Missing/incompatible progress returns 409 resume-unavailable."
         requestId:
           type: "string"
           format: "uuid"
@@ -3049,6 +3087,7 @@ components:
             - "resume"
             - "complete"
             - "playbackFailed"
+            - "stop"
         button:
           anyOf:
             -
@@ -3069,11 +3108,11 @@ components:
               format: "double"
             -
               type: "null"
-          description: "Required, finite and nonnegative for progress; currently validated only, not a timeline."
+          description: "Required for progress; finite nonnegative position relative to the current playback stream's original presentation origin (not title time or sliding playlist start). Send every 15 seconds. Supply final position plus playbackId on pause/menu/returnToLastMenu/stop. started defaults to zero. See transport-controls.md."
       required:
         - "requestId"
         - "action"
-      description: "Use current revision for button/menu/returnToLastMenu/stillComplete; current playbackId for started/progress/pause/resume/complete/playbackFailed. button requires button. Repeat an accepted requestId only with identical fields. See transport protocol for state guards."
+      description: "Use current revision for button/menu/returnToLastMenu/stillComplete; current playbackId for started/progress/pause/resume/complete/playbackFailed and stop with a final position. stop saves before teardown; DELETE is teardown-only. button requires button. Repeat an accepted requestId only with identical fields."
       example:
         requestId: "a510cf07-7b87-4d35-b5e2-52955d006ead"
         action: "pause"

@@ -7,7 +7,7 @@ namespace Starfin.Dvd.Plugin.Import;
 [ApiController]
 [Authorize]
 [Route("Starfin/Dvd")]
-public sealed class LibraryController(ScannedDiscProvider provider, DvdPlaybackSource playback, MetadataStore metadata, ArtworkStore artwork, DvdSessionManager? sessions = null) : ControllerBase
+public sealed class LibraryController(ScannedDiscProvider provider, DvdPlaybackSource playback, MetadataStore metadata, ArtworkStore artwork, DvdSessionManager? sessions = null, DvdBookmarkStore? bookmarks = null) : ControllerBase
 {
     [HttpGet("Libraries")]
     public IActionResult Libraries() => new JsonResult(new
@@ -25,6 +25,8 @@ public sealed class LibraryController(ScannedDiscProvider provider, DvdPlaybackS
     [HttpGet("Libraries/{libraryId:guid}")]
     public IActionResult Library(Guid libraryId)
     {
+        Response.Headers.CacheControl = "private, no-store";
+        Guid user = DvdBookmarkStore.UserId(User);
         var library = provider.Catalog().Libraries.FirstOrDefault(l => l.Enabled && l.Id == libraryId);
         if (library is null) return NotFound();
         var titles = library.Discs.Where(ScannedDiscProvider.IsVisible).ToArray();
@@ -41,7 +43,8 @@ public sealed class LibraryController(ScannedDiscProvider provider, DvdPlaybackS
                 metadataPath = entry.Metadata is null ? null : $"Starfin/Dvd/Titles/{entry.Disc.MetadataId:D}/Metadata",
                 manifestPath = $"Starfin/Dvd/Discs/{entry.Disc.Id:D}/Manifest",
                 navigationStatus = entry.Definition?.Manifest.GetProperty("navigationStatus").GetString() ?? "unavailable", state = entry.Disc.State,
-                playbackAvailable = sessions?.Available == true && playback.IsAvailable(entry.Definition)
+                playbackAvailable = sessions?.Available == true && playback.IsAvailable(entry.Definition),
+                userData = new { resume = System.Text.Json.JsonSerializer.SerializeToElement(bookmarks?.Summary(user, entry.Definition), LibraryStore.Json) }
             }).ToArray()
         }, LibraryStore.Json);
     }

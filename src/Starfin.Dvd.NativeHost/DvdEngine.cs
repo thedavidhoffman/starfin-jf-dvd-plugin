@@ -43,12 +43,15 @@ sealed partial class DvdEngine : IDisposable
         // Do not format native va_list in managed code or mix native printf with the JSON channel.
         logger = (_, level, format, _) => Console.Error.WriteLine($"libdvdnav[{level}]: {Marshal.PtrToStringUTF8(format)}");
         OpenDisc();
+        try { ConfigureResume(config); RestoreCheckpoint(); }
+        catch { CloseDisc(); throw; }
     }
 
     private void OpenDisc()
     {
         CloseDisc();
         vts = domain = cell = 0; pending = null;
+        checkpointDiscId = null;
         subpicturePalette = null;
         var callbacks = new Native.LogCallbacks { Log = Marshal.GetFunctionPointerForDelegate(logger) };
         Check(Native.dvdnav_open2(out handle, 0, ref callbacks, iso));
@@ -87,6 +90,7 @@ sealed partial class DvdEngine : IDisposable
         try
         {
             string action = command.GetProperty("action").GetString()!;
+            if (action == "checkpoint") { SaveProgress(command); return; }
             if (action == "button" && command.TryGetProperty("menuInstance", out var expectedMenu)
                 && expectedMenu.ValueKind == JsonValueKind.String && expectedMenu.GetGuid() != menuInstance)
             {
@@ -212,6 +216,7 @@ sealed partial class DvdEngine : IDisposable
         Check(Native.dvdnav_dup(out nint copy, handle));
         if (menuCheckpoint != 0) Native.dvdnav_free_dup(menuCheckpoint);
         menuCheckpoint = copy; savedMenu = point;
+        savedMenuBytes = CaptureCheckpoint();
     }
 
     private void ShowMenu(Point point, bool capture = true)
@@ -254,6 +259,7 @@ sealed partial class DvdEngine : IDisposable
         if (handle != 0 && handle != owner) Native.dvdnav_free_dup(handle);
         handle = 0;
         if (owner != 0) { Native.dvdnav_close(owner); owner = 0; }
+        if (restoredMenuOwner != 0) { Native.dvdnav_close(restoredMenuOwner); restoredMenuOwner = 0; }
         displayedMenu = savedMenu = null;
     }
 
@@ -278,7 +284,8 @@ sealed partial class DvdEngine : IDisposable
             return new(ev, block, length, vts, domain, cell, title, pgc, program, chapter, sector,
                 Native.dvdnav_get_active_audio_stream(handle), Native.dvdnav_get_active_spu_stream(handle), nav,
                 Native.dvdnav_audio_stream_format(handle, unchecked((byte)Native.dvdnav_get_active_audio_stream(handle))), subpicturePalette,
-                unchecked((uint)Marshal.ReadInt32(pci, 12)), unchecked((uint)Marshal.ReadInt32(pci, 16)));
+                unchecked((uint)Marshal.ReadInt32(pci, 12)), unchecked((uint)Marshal.ReadInt32(pci, 16)),
+                CaptureCheckpoint(), checkpointEnabled ? Native.dvdnav_get_current_time(handle) / 90000d : 0);
         }
         return new(ev, block, length, vts, domain, cell);
     }
@@ -453,6 +460,7 @@ sealed partial class DvdEngine : IDisposable
     private async Task Stream(Point first, CancellationToken token)
     {
         playback = Guid.NewGuid();
+        BeginCheckpointTimeline(first);
         string directory = Path.Combine(root, playback.ToString("N")); Directory.CreateDirectory(directory);
         var subpicture = DvdSubpicture.Select(first.Subtitle, first.Palette, first.Domain == 2);
         using var output = new DvdTranscoder(ffmpeg, directory, first.Audio, first.AudioFormat, token, subpicture);
@@ -467,6 +475,8 @@ sealed partial class DvdEngine : IDisposable
         {
             while (true)
             {
+                IndexCheckpoint(point);
+                ObserveInputTimestamps(point);
                 token.ThrowIfCancellationRequested();
                 while (paused) await Task.Delay(100, token);
                 if (point.Event is 0 or 7)
@@ -507,8 +517,11 @@ sealed partial class DvdEngine : IDisposable
 
     private async Task CancelWorker()
     {
+        // Cancellation can let the worker clear/dispose encoder immediately.
+        // Capture it once instead of racing a second field read after HasExited.
+        var running = encoder;
         cancellation?.Cancel();
-        try { if (encoder is { HasExited: false }) encoder.Kill(true); } catch (InvalidOperationException) { }
+        try { if (running is { HasExited: false }) running.Kill(true); } catch (InvalidOperationException) { }
         if (worker != null) await worker.WaitAsync(TimeSpan.FromSeconds(5));
     }
     public void Dispose()
@@ -526,5 +539,5 @@ sealed partial class DvdEngine : IDisposable
     }
     private sealed record Point(int Event, byte[] Data, int Length, int Vts, int Domain, int Cell,
         int Title = 0, int Pgc = 0, int Program = 0, int Chapter = 0, uint Sector = 0, int Audio = 0, int Subtitle = 0, NavigationSnapshot? Navigation = null, int AudioFormat = 65535, string? Palette = null,
-        uint NavStart = 0, uint NavEnd = 0);
+        uint NavStart = 0, uint NavEnd = 0, byte[]? Checkpoint = null, double PgcTime = 0);
 }

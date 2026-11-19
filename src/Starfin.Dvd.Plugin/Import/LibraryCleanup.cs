@@ -2,7 +2,7 @@ using Microsoft.Extensions.Hosting;
 
 namespace Starfin.Dvd.Plugin.Import;
 
-public sealed class LibraryCleanup(LibraryStore libraries, ArtworkStore artwork, OperationLog log, MetadataStore metadata) : BackgroundService
+public sealed class LibraryCleanup(LibraryStore libraries, ArtworkStore artwork, OperationLog log, MetadataStore metadata, DvdBookmarkStore? bookmarks = null) : BackgroundService
 {
     private readonly object gate = new();
     private readonly SemaphoreSlim requested = new(0, 1);
@@ -25,6 +25,7 @@ public sealed class LibraryCleanup(LibraryStore libraries, ArtworkStore artwork,
                 }
             }
             Attempt("Retired metadata", () => libraries.ReconcileRetiredMetadata(DateTimeOffset.UtcNow));
+            Attempt("DVD bookmarks", () => bookmarks?.Reconcile(libraries.Read()));
             foreach (var id in libraries.Read().Libraries.SelectMany(l => l.Discs).Where(d => d.MetadataId.HasValue)
                 .Select(d => d.MetadataId!.Value).Distinct()) Attempt("Title artwork " + id, () => metadata.PruneArtwork(id));
         }

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Text.Json;
 
 NativeChecks.Run();
+DvdEngine.CheckResumeTimeline();
 DvdEngine.CheckMenuCoordinates();
 DvdEngine.CheckMenuTiming();
 DvdEngine.CheckMenuLoopIdentity();

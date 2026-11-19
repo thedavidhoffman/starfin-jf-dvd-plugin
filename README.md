@@ -71,13 +71,16 @@ Supported functionality includes:
 - Custom Home and library artwork, image resizing, and configuration/operation logs.
 - Duration-only runtime information for supported linear titles (available in
   package 0.1.42 and later).
+- Backend per-user DVD resume bookmarks, with periodic progress saves and restored
+  menu/audio/subtitle context. Requires a matching Starfin update implementing the
+  [resume protocol](docs/transport-controls.md#saved-dvd-resume).
 
 Testing has primarily used **Region 1 DVDs**, with some testing against **Region 2 DVDs**.
 
 Current limitations:
 
 - Seeking and scrubbing are not supported.
-- Saved playback resume is not supported.
+- Frame-exact resume is not supported; saved resume uses a short replay allowance.
 - Separate client subtitle selection and angle switching are not supported.
 - Jellyfin watched-state updates are not supported.
 - Some dynamic or timed DVD menus are not fully supported; compatibility with

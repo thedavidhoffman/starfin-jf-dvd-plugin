@@ -12,6 +12,13 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Starfin.Dvd.Plugin;
 
+// Isolated pipe peer for resume transaction checks; never opens a DVD or encoder.
+if (args.Contains("--resume-command-sink"))
+{
+    while (Console.ReadLine() is string line) Console.WriteLine(line);
+    return;
+}
+
 var builder = WebApplication.CreateBuilder();
 string? Option(string name) { int i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
 builder.WebHost.UseTestServer();
@@ -49,6 +56,9 @@ try
         await ArtworkChecks.Run(client, app.Services);
         await HomeArtworkCacheChecks.Run(client, app.Services);
         await DurationChecks.Run(client, app.Services);
+        await ResumeChecks.Run(client, app.Services);
+        if (Option("--resume-iso") is string resumeIso && Option("--resume-manifest") is string resumeManifest)
+            await ResumeSessionChecks.Run(client, app.Services, resumeIso, resumeManifest);
     }
     await HardeningChecks.Run(app.Services);
     LibraryDeletionChecks.Run(app.Services);
@@ -67,6 +77,6 @@ sealed class TestAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> opt
     protected override Task<AuthenticateResult> HandleAuthenticateAsync() => Task.FromResult(
         Request.Headers.ContainsKey("X-Test-User")
             ? AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity([
-                new Claim(ClaimTypes.Name, "test"), new Claim("admin", Request.Headers["X-Test-User"] == "admin" ? "true" : "false"), new Claim("Jellyfin-Token", Request.Headers["X-Test-User"].ToString())], "Test")), "Test"))
+                new Claim(ClaimTypes.Name, "test"), new Claim("Jellyfin-UserId", Guid.TryParse(Request.Headers["X-Test-User"], out var userId) ? userId.ToString("D") : ""), new Claim("admin", Request.Headers["X-Test-User"] == "admin" ? "true" : "false"), new Claim("Jellyfin-Token", Request.Headers.ContainsKey("X-Test-Token") ? Request.Headers["X-Test-Token"].ToString() : Request.Headers["X-Test-User"].ToString())], "Test")), "Test"))
             : AuthenticateResult.NoResult());
 }

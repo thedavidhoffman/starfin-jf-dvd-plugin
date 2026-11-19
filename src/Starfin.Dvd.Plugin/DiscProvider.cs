@@ -35,6 +35,7 @@ public sealed class ServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<ImportPaths>();
         serviceCollection.AddSingleton<LibraryStore>();
         serviceCollection.AddSingleton<OperationLog>();
+        serviceCollection.AddSingleton<DvdBookmarkStore>();
         serviceCollection.AddSingleton<ArtworkStore>();
         serviceCollection.AddHostedService(s => s.GetRequiredService<ArtworkStore>());
         serviceCollection.AddHttpClient();

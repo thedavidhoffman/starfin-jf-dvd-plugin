@@ -55,7 +55,9 @@ the authenticated token, not just the user. Tokens are never included in URLs.
 3. POST the returned `heartbeatPath` every 30 seconds, including while paused,
    showing a menu or displaying a still. Idle sessions expire after 120 seconds.
 4. DELETE `stopPath` on Back/exit/player failure. Stop is idempotent. Opening a DVD
-   again uses a new UUID and opens at the menu when reachable; there is no saved resume.
+   again uses a new UUID. `startMode: "normal"` opens at the menu when reachable;
+   `resume` restores saved user progress and `startOver` clears it. See
+   [saved DVD resume](transport-controls.md#saved-dvd-resume).
 
 The server allows two open sessions. A third returns 429. Missing/foreign sessions
 return 404; reuse of a retired start UUID returns 410. Media publication may return

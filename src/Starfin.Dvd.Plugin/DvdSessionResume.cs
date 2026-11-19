@@ -1,0 +1,100 @@
+using System.Text.Json;
+using Starfin.Dvd.Plugin.Import;
+
+namespace Starfin.Dvd.Plugin;
+
+public sealed partial class DvdSessionManager
+{
+    private readonly DvdBookmarkStore bookmarks;
+
+    /// <summary>Persist final progress before a command can interrupt or release its VM.</summary>
+    public async Task<object> CommandAsync(string owner, string discId, Guid id, DvdSessionCommand command)
+    {
+        var s = Lookup(owner, discId, id);
+        // Serialize the entire save-and-command transaction, not just its locks.
+        // A retried stop must wait for the first stop's checkpoint before teardown;
+        // reusing its ID with different fields must not perform another save.
+        await s.CommandGate.WaitAsync();
+        try { return await ExecuteCommandAsync(s, owner, discId, id, command); }
+        finally { s.CommandGate.Release(); }
+    }
+
+    private async Task<object> ExecuteCommandAsync(Session s, string owner, string discId, Guid id, DvdSessionCommand command)
+    {
+        bool save;
+        lock (s.Sync)
+        {
+            if (command.RequestId == Guid.Empty) throw Error(400, "request-id-required", "A command requestId is required.");
+            if (s.Commands.TryGetValue(command.RequestId, out var prior))
+            {
+                if (prior != JsonSerializer.Serialize(command)) throw Error(409, "request-id-conflict", "Command identity was reused.");
+                return Snapshot(s);
+            }
+            save = command.Action is "started" or "progress" || command.PositionSeconds.HasValue && command.Action is ("pause" or "menu" or "returnToLastMenu" or "stop");
+            if (save)
+            {
+                if (command.Action == "progress" && !command.PositionSeconds.HasValue) throw Error(400, "invalid-position", "Progress requires positionSeconds.");
+                if (s.State is not ("playing" or "awaitingCompletion")) throw Error(409, "playback-not-ready", "Wait for playable media before reporting progress.");
+                if (command.PlaybackId is null || command.PlaybackId != s.Playback) throw Error(409, "stale-playback", "Playback identity is no longer current.");
+                double position = command.PositionSeconds ?? 0;
+                if (!double.IsFinite(position) || position < 0) throw Error(400, "invalid-position", "Position must be finite and nonnegative.");
+                if (command.Action == "started" && !s.BookmarkStarted)
+                {
+                    s.BookmarkStarted = true;
+                    // PGC/audio/subpicture boundaries create new transport units
+                    // without starting new content. Keep the last good checkpoint
+                    // until the automatic continuation supplies a valid replacement.
+                    TryBookmark(s, () => bookmarks.Claim(s.UserId, Guid.Parse(s.DiscId), s.Id, s.Playback.Value, s.ResumeInitial || s.NaturalCompletion));
+                    s.ResumeInitial = false;
+                }
+            }
+        }
+        if (save) await SaveBookmark(s, command);
+        return Command(owner, discId, id, command);
+    }
+
+    private async Task SaveBookmark(Session s, DvdSessionCommand command)
+    {
+        TaskCompletionSource<JsonElement?> completion;
+        Guid playback;
+        double position = command.PositionSeconds ?? 0;
+        lock (s.Sync)
+        {
+            // Native events can replace playback between validation and this lock.
+            // Never reinterpret an old report against the replacement stream.
+            if (command.PlaybackId != s.Playback) throw Error(409, "stale-playback", "Playback identity is no longer current.");
+            if (s.UserId == Guid.Empty || !s.BookmarkStarted || !s.CheckpointEligible || s.Playback is not Guid current) return;
+            if (position < s.LastReportedPosition) return; // Out-of-order reports cannot rewind the bookmark.
+            if (command.Action == "progress" && position - s.LastSavedPosition < 15) return;
+            if (s.CheckpointRequests.Count >= 2) { s.BookmarkStatus = "unavailable"; return; }
+            playback = current;
+            completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!s.CheckpointRequests.TryAdd(command.RequestId, completion)) return;
+            Send(s, new { action = "checkpoint", requestId = command.RequestId, playbackId = playback, positionSeconds = position });
+        }
+        try
+        {
+            var checkpoint = await completion.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            lock (s.Sync)
+            {
+                if (s.ResourcesReleased || s.Playback != playback || !provider.IsAvailable(s.DiscId) || position < s.LastReportedPosition) return;
+                bool saved = false;
+                if (checkpoint is JsonElement value)
+                    TryBookmark(s, () => saved = bookmarks.Save(s.UserId, s.Disc, s.Id, playback, value, s.DurationSeconds.HasValue));
+                s.BookmarkStatus = saved ? "saved" : "unavailable";
+                if (saved) s.LastReportedPosition = s.LastSavedPosition = position;
+                // Saving user data must not invalidate the menu command whose
+                // final position we are saving. DVD state revisions stay separate.
+            }
+        }
+        catch (TimeoutException) { lock (s.Sync) if (s.Playback == playback && !s.ResourcesReleased) s.BookmarkStatus = "unavailable"; }
+        finally { lock (s.Sync) s.CheckpointRequests.Remove(command.RequestId); }
+    }
+
+    private void TryBookmark(Session s, Action action)
+    {
+        try { action(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+        { s.BookmarkStatus = "unavailable"; bookmarks.Warn(e); }
+    }
+}

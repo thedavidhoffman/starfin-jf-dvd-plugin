@@ -3,7 +3,8 @@
 This supersedes the proposed transport/timeline handoff. The custom chapter picker
 is out of scope. Use the disc's authored scene/chapter menus where provided.
 Previous, Next, three-second restart behavior, automatic trailer skipping and a
-title timeline are deferred. There is no arbitrary seek or saved resume.
+title timeline are deferred. There is no arbitrary seek. Saved DVD resume is
+described below and requires an updated client.
 
 ## Duration-only display
 
@@ -53,7 +54,8 @@ The session schema remains `starfin-dvd-session/1`. This source change adds:
 
 These are excerpts; existing fields remain. Missing capability fields mean
 unsupported. `canResume` in the existing capability object refers to saved resume,
-not unpausing; it remains false. `transport` describes current action availability:
+not unpausing; it is true for authenticated user sessions with the new checkpoint
+helper. `transport` describes current action availability:
 
 | State | Pause/resume | DVD Menu |
 | --- | --- | --- |
@@ -145,4 +147,127 @@ its HLS once, with looping/seeking disabled. `awaitingCompletion` only means the
 encoder finished; send `complete` after actual player EOF. A stale playback ID
 must never advance the replacement media. Preserve base paths and MediaBrowser
 authorization on all requests, including playlists and segments. Delete the
-session on exit and stop client timers.
+session on exit and stop client timers. Resume-capable clients first send the
+final-position `stop` command described below; DELETE remains a cleanup fallback.
+
+## Saved DVD resume
+
+The 0.1.53 backend source adds one bookmark per authenticated Jellyfin user and
+disc. This is a backend feature requiring corresponding Starfin changes. No
+separate `/Resume` endpoint exists, and native checkpoints never leave the server.
+
+Each disc in `GET Starfin/Dvd/Libraries/{libraryId}` includes:
+
+```json
+"userData": {
+  "resume": {
+    "savedUtc": "2026-11-19T20:15:00Z",
+    "titleNumber": 5,
+    "positionSeconds": 3271.3
+  }
+}
+```
+
+`resume` is explicitly null without valid progress for the requesting user.
+`positionSeconds` here is the position within an unambiguous linear DVD title;
+it is null when full-title timing is ambiguous. A Play All title can contain
+multiple episodes. This value is for display, not a position to send back.
+Do not share cached library responses between users; these responses are
+`Cache-Control: private, no-store`.
+
+When the user opens a disc with progress, offer **Resume / Start over**. Create
+the session through the existing authenticated endpoint:
+
+```http
+POST /Starfin/Dvd/Discs/{discId}/Sessions
+Authorization: MediaBrowser …
+Content-Type: application/json
+```
+
+```json
+{ "requestId": "<new UUID>", "startMode": "resume" }
+```
+
+- `normal` (default): normal DVD menu startup; retain existing progress until
+  newly selected content actually starts.
+- `startOver`: clear progress and perform normal DVD startup.
+- `resume`: restore the latest server bookmark, track choices, VM context and
+  last-menu checkpoint into a new session. Do not reuse old playback IDs.
+
+Reusing a request ID with a different start mode is a conflict. Missing, changed
+or incompatible bookmarks return `409 resume-unavailable`; offer normal startup
+or Start over. Userless API-key sessions may play normally but do not support
+personal bookmarks. A renewed user token can resume that user's saved progress.
+If deeper native restoration fails after session creation, the terminal snapshot
+has `state: "failed"` and `errorCode: "resume-unavailable"`; offer the same fallback.
+
+### Reporting progress
+
+Send `started` only after the client begins playing a new playback ID. Report
+`progress` every 15 seconds while playback advances:
+
+```json
+{
+  "requestId": "<new UUID>",
+  "action": "progress",
+  "playbackId": "<current playback UUID>",
+  "positionSeconds": 15
+}
+```
+
+These positions are **relative to the original presentation origin of this HLS
+playback unit**, starting at zero. They are not full-title time, wall-clock time,
+time since a notification arrived, or offsets from the first segment of a sliding
+playlist. Reset position tracking for every new playback ID, including resumed
+playback. Keep `live=false` and `playStart=0`; do not start at the live edge.
+Roku position behavior across playlist sliding still requires device verification.
+
+On pause or a user-requested DVD Menu/return-to-last-menu action, include the
+current `playbackId` and final `positionSeconds` alongside the command's existing
+fields. Stop the local player after capturing its position. On exit send:
+
+```json
+{
+  "requestId": "<new UUID>",
+  "action": "stop",
+  "playbackId": "<current playback UUID>",
+  "positionSeconds": 16.2
+}
+```
+
+`stop` saves before terminating the session and needs no revision. Menu commands
+still need their current revision. Wait for the command response before DELETE;
+use DELETE as best-effort cleanup if the stop request fails. DELETE itself never
+guesses a final position. Continue existing 30-second heartbeats while paused.
+Retry a command with the same request ID and identical body.
+
+The session's `resume` field reports `{ "saveIntervalSeconds": 15, "status":
+"saved" }`. Status is `pending`, `saved`, or `unavailable`. `saved` describes the
+last successful update, not proof that playback has just finished. Bookmark
+status does not advance DVD navigation revisions. Failure to save does not stop
+playback. A missing/ambiguous checkpoint retains the last valid stored progress.
+
+The backend picks a safe point before the report, usually replaying roughly
+1–2 seconds (up to 2.5 seconds of checkpoint spacing/alignment). It refuses
+unmapped timestamp discontinuities and positions outside its bounded history.
+Do not infer saved progress from how far FFmpeg has read ahead.
+
+### Completion and lifecycle
+
+Newly started content replaces prior progress; failed preparation does not.
+Restored playback preserves its old bookmark until a valid replacement is saved.
+Ordinary menu browsing does not erase progress. Actual client EOF still uses
+`complete`; automatic continuation between playback units preserves context.
+When completed content naturally reaches an interactive menu or DVD stop, its
+bookmark is cleared. A client-requested return to a menu keeps it.
+
+Bookmarks live in `data/starfin-dvd/bookmarks/{userId}/{discId}.json`. They survive
+server restarts and rescans of unchanged ISOs. Removed-library/disc bookmarks are
+cleaned by background library maintenance. Changed-source, corrupt and
+incompatible native checkpoints are not offered for resume. The latest started
+playback for a user/disc owns updates; delayed reports from other sessions cannot
+overwrite or clear it.
+
+No watched-state integration, general seeking, frame-exact resume or restoring
+an idle timed/still screen is added. Menu checkpoints are retained as playback
+context, rather than periodically bookmarking menu timers.

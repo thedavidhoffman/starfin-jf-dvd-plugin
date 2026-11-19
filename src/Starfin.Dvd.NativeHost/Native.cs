@@ -6,6 +6,11 @@ static class Native
     [StructLayout(LayoutKind.Sequential)] public struct LogCallbacks { public nint Log; }
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern int dvdnav_open2(out nint h, nint context, ref LogCallbacks callbacks, [MarshalAs(UnmanagedType.LPUTF8Str)] string path);
     const string Dll = "libdvdnav-4.dll";
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern int starfin_checkpoint_version();
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern int starfin_checkpoint_disc_id(nint h, [Out] byte[] id);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern int starfin_checkpoint_save(nint h, [Out] byte[] buffer, int capacity, byte[] id);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern int starfin_checkpoint_restore(nint h, byte[] buffer, int length);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern long dvdnav_get_current_time(nint h);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern ushort dvdnav_audio_stream_format(nint h, byte stream);
     [DllImport("kernel32", CharSet = CharSet.Unicode, SetLastError = true)] public static extern bool SetDllDirectory(string path);
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern int dvdnav_open(out nint h, [MarshalAs(UnmanagedType.LPUTF8Str)] string path);

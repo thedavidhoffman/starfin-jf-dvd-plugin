@@ -14,6 +14,7 @@ try {
     dotnet build src/Starfin.Dvd.Plugin -c Release @restoreArguments
     if ($LASTEXITCODE -ne 0) { throw 'Plugin build failed.' }
     & (Join-Path $PSScriptRoot 'Prepare-DvdNavigation.ps1')
+    & (Join-Path $PSScriptRoot 'Build-DvdCheckpoint.ps1')
     dotnet build src/Starfin.Dvd.NativeHost -c Release --configfile tools/Libdvdnav.Experiment/NuGet.Config @restoreArguments
     if ($LASTEXITCODE -ne 0) { throw 'Native helper build failed.' }
     # Fresh staging prevents old binaries or other platforms leaking into this package.
@@ -22,6 +23,8 @@ try {
     $nativeRoot = Join-Path $packageRoot 'dvdnav'
     New-Item -ItemType Directory -Force $nativeRoot | Out-Null
     Copy-Item tools/dvdnav/win-x64/* -Destination $nativeRoot -Recurse
+    Copy-Item artifacts/native-checkpoint/win-x64/libdvdnav-4.dll, artifacts/native-checkpoint/win-x64/checkpoint-build.json $nativeRoot
+    Copy-Item tools/dvdnav/checkpoint.c, scripts/Build-DvdCheckpoint.ps1 (Join-Path $nativeRoot 'sources')
     foreach ($name in @('Starfin.Dvd.NativeHost.exe','Starfin.Dvd.NativeHost.dll','Starfin.Dvd.NativeHost.deps.json','Starfin.Dvd.NativeHost.runtimeconfig.json')) {
         Copy-Item (Join-Path 'src/Starfin.Dvd.NativeHost/bin/Release/net10.0' $name) $nativeRoot
     }
@@ -44,11 +47,11 @@ try {
     $upstreamDirectory = [IO.Path]::GetFileNameWithoutExtension($provenance.archive)
     Copy-Item -LiteralPath (Join-Path $bundledRoot "upstream/$upstreamDirectory/LICENSE.txt") -Destination $ffmpegRoot
     $manifest = [ordered]@{
-        category = 'General'; changelog = 'Require safe authored DVD command evidence before suppressing looping-menu countdowns. Synchronize title artwork publication with retirement cleanup, isolate background cleanup failures, and retain deletion jobs until all cleanup succeeds. Correct manifest subtitle and Info Text capability reporting. No rescan or client changes required.'
+        category = 'General'; changelog = 'Harden DVD resume saves against overlapping stop retries and stale playback reports. Preserve valid bookmarks across automatic playback-unit transitions until a replacement checkpoint is saved. Includes the native checkpoint helper required for DVD resume.'
         description = 'Play DVD ISO images through the Starfin Roku client for Jellyfin, with interactive original DVD menus, chapter navigation, audio selection, and access to bonus features. Starfin DVD handles DVD processing and streaming on your Jellyfin server.'
         guid = 'ac620b96-557e-44ee-874f-59d66172a67b'
         name = 'Starfin DVD'; overview = 'DVD ISO support for compatible Starfin clients'
-        owner = 'Starfin'; targetAbi = '12.0.0.0'; version = '0.1.52.0'
+        owner = 'Starfin'; targetAbi = '12.0.0.0'; version = '0.1.54.0'
         imagePath = 'plugin-image.png'
         # Jellyfin recursively loads every DLL unless this list is supplied.
         # Native libraries and the isolated helper must only load in its process.
@@ -59,7 +62,7 @@ try {
     }
     # Windows PowerShell's Set-Content -Encoding UTF8 adds a BOM, which Jellyfin rejects.
     [IO.File]::WriteAllText((Join-Path $packageRoot 'meta.json'), ($manifest | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
-    $zip = Join-Path $projectRoot "artifacts/Starfin.Dvd.Plugin-0.1.52-$Runtime.zip"
+    $zip = Join-Path $projectRoot "artifacts/Starfin.Dvd.Plugin-0.1.54-$Runtime.zip"
     # Keep NOTICE.md and WINDOWS-PACKAGE.md in the project, not in distributed ZIPs.
     $files = (@('Starfin.Dvd.Plugin.dll', 'ffmpeg', 'dvdnav', 'LICENSE', 'meta.json', 'plugin-image.png') + $scannerAssemblies) | ForEach-Object { Join-Path $packageRoot $_ }
     Compress-Archive -LiteralPath $files -DestinationPath $zip -Force

@@ -41,3 +41,23 @@ remains available through live native DVD playback. PGC links and VM jumps are
 not treated as background dependencies, since they also lead to unrelated content.
 The complete disc structure remains in the manifest. No title-specific mappings
 or duration caps are used, and the FFmpeg encoding profile is unchanged.
+
+## Native checkpoint extension
+
+Saved resume uses `tools/dvdnav/checkpoint.c`, a GPL-2.0-or-later extension built
+with the pinned upstream libdvdnav 7.0.0 source archive. The checkpoint ABI is
+version 1: 480 explicit little-endian bytes, disc identity, logical VM fields,
+rebased counter ages and an integrity checksum. It contains no native pointers.
+Any incompatible format/library change must bump this ABI and reject old data.
+
+Developers need Zig 0.14.1 to build the extension; set `STARFIN_ZIG` to its executable
+path, then run `scripts/Build-DvdCheckpoint.ps1` after preparing the native
+dependencies. No compiler is required on an end user's server. The package script
+builds the extension and replaces its staged `libdvdnav-4.dll`, leaving the acquired
+upstream bundle unchanged. It includes `checkpoint-build.json`, extension source
+and build script alongside the upstream source archives and existing licenses.
+
+The modified DLL is compiled directly from upstream source; the MSYS2 packaging
+patch is not applied to this build. The build record identifies the source and
+extension hashes. The tested target is Windows x64; Linux distribution remains
+separate work. Replace the complete plugin/native bundle when upgrading.
