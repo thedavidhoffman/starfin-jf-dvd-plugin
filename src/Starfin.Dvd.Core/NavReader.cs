@@ -5,6 +5,11 @@ namespace Starfin.Dvd;
 
 public static class NavReader
 {
+    // Timings/sectors and current selection change during polling/loops. Only
+    // the authored visual/button definition identifies a highlight variant.
+    public static string HighlightKey(NavigationSnapshot navigation) => Convert.ToHexString(
+        System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+        { navigation.GroupCount, navigation.GroupDisplayTypesHex, navigation.HighlightColors, navigation.Buttons })));
     // PCI private_stream_2 payload: 60-byte general info, 36-byte angle info,
     // 22-byte highlight header, 24-byte color table, 36 18-byte button records.
     public static NavigationSnapshot? ParseSector(ReadOnlySpan<byte> sector, uint number)

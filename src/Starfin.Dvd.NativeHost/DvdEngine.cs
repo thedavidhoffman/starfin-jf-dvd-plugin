@@ -249,6 +249,10 @@ sealed partial class DvdEngine : IDisposable
         point.Pgc,
         point.Cell,
         point.Sector,
+        // Palette and physical SPU selection disambiguate cells reused by PGCs
+        // or language choices. Never select artwork by cell/PGC alone.
+        point.Palette,
+        point.Subtitle,
         selectedButton = selected,
         navigation = point.Navigation
     };

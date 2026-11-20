@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using Starfin.Dvd;
 
+if (args.FirstOrDefault() == "--highlight-iso") { await MenuHighlightChecks.Scan(args); return; }
 int passed = 0;
 void Check(bool condition, string name)
 {
@@ -30,6 +31,25 @@ var pgc = new IfoReader(bytes).ProgramChain(0, 1);
 Check(pgc.ProgramStartCells.SequenceEqual([1, 2]) && pgc.Cells[1].FirstSector == 10 && pgc.Cells[1].Seconds == 2, "PGC program-to-cell mapping");
 bytes[237] = 3;
 Reject(() => new IfoReader(bytes).ProgramChain(0, 1), "Out-of-range program cell rejected");
+bytes[237] = 0;
+var mappingWarnings = new List<string>();
+var malformedPgc = new IfoReader(bytes, mappingWarnings.Add).ProgramChain(0, 1);
+Check(malformedPgc.ProgramStartCells.SequenceEqual([1, 0]) && mappingWarnings.Count == 1,
+    "Malformed program preserved with warning instead of guessed cell");
+var chapterBytes = new byte[4096];
+BinaryPrimitives.WriteUInt32BigEndian(chapterBytes.AsSpan(0xc8, 4), 1);
+BinaryPrimitives.WriteUInt16BigEndian(chapterBytes.AsSpan(2048, 2), 1);
+BinaryPrimitives.WriteUInt32BigEndian(chapterBytes.AsSpan(2052, 4), 19);
+BinaryPrimitives.WriteUInt32BigEndian(chapterBytes.AsSpan(2056, 4), 12);
+BinaryPrimitives.WriteUInt16BigEndian(chapterBytes.AsSpan(2060, 2), 1);
+BinaryPrimitives.WriteUInt16BigEndian(chapterBytes.AsSpan(2062, 2), 1);
+BinaryPrimitives.WriteUInt16BigEndian(chapterBytes.AsSpan(2064, 2), 1);
+BinaryPrimitives.WriteUInt16BigEndian(chapterBytes.AsSpan(2066, 2), 2);
+var preservedChapters = new IfoReader(chapterBytes, mappingWarnings.Add).Chapters(1, [malformedPgc]);
+Check(preservedChapters.Count == 2 && preservedChapters[0].StartSecondsInPgc == 0
+    && preservedChapters[1] is { Number: 2, Program: 2, StartCell: 0, StartSecondsInPgc: null }
+    && mappingWarnings.Count == 2, "Invalid chapter retains numbering without fabricated timing");
+Reject(() => new IfoReader(chapterBytes).Chapters(1, [malformedPgc]), "Strict chapter parsing rejects invalid cell");
 var sector = new byte[2048];
 sector[2] = 1; sector[3] = 0xbf; sector[4] = 3; sector[5] = 0xd4;
 int pci = 7;
@@ -57,5 +77,6 @@ packedSector[2] = 1; packedSector[3] = 0xba;
 sector.AsSpan(0, 986).CopyTo(packedSector.AsSpan(14));
 Check(NavReader.ParseSector(packedSector, 8)?.Buttons[0].X == 100, "PCI after pack header decoded");
 MenuAssetSelectionChecks.Run(Check);
+MenuHighlightChecks.Run(Check);
 foreach (string manifestPath in args) MenuAssetSelectionChecks.Saved(manifestPath, Check);
 Console.WriteLine($"{passed} parser and asset-selection checks passed.");

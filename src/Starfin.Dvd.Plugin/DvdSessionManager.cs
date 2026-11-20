@@ -350,6 +350,7 @@ public sealed partial class DvdSessionManager : IDisposable
         string? Field(string key) => asset.TryGetProperty(key, out var x) && x.ValueKind == JsonValueKind.String ? x.GetString() : null;
         if (Field("image") == null) throw new InvalidOperationException("Menu image was not extracted. Rescan the disc.");
         return new JsonObject { ["assetId"] = Field("id"), ["imagePath"] = Field("image"), ["videoPath"] = Field("previewVideo"), ["loopPath"] = Field("previewLoop"),
+            ["highlightSheet"] = DvdMenuHighlights.Select(asset, menu),
             ["sourceWidth"] = video.GetProperty("width").GetInt32(), ["sourceHeight"] = video.GetProperty("height").GetInt32(), ["aspectRatio"] = video.GetProperty("aspectRatio").GetString(),
             ["selectedButton"] = menu.GetProperty("selectedButton").GetInt32(), ["buttons"] = buttons };
     }

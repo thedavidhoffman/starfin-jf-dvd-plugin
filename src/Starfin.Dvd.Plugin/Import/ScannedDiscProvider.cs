@@ -62,12 +62,12 @@ public sealed class ScannedDiscProvider(LibraryStore store, ILogger<ScannedDiscP
             string relative = node!["path"]!.GetValue<string>();
             string path = Path.GetFullPath(Path.Combine(root, relative));
             string name = Path.GetFileName(path);
-            if (!ImportPaths.Within(path, root) || !(name.EndsWith(".jpg", StringComparison.Ordinal) || name.EndsWith(".mp4", StringComparison.Ordinal)))
+            if (!ImportPaths.Within(path, root) || !(name.EndsWith(".jpg", StringComparison.Ordinal) || name.EndsWith(".png", StringComparison.Ordinal) || name.EndsWith(".mp4", StringComparison.Ordinal)))
                 throw new InvalidDataException("Invalid imported asset.");
             files.Add(name, path);
             string url = $"{route}/Assets/{generation}/{Uri.EscapeDataString(name)}";
             urls.Add(relative, url);
-            assets.Add(new JsonObject { ["fileName"] = name, ["path"] = url, ["contentType"] = name.EndsWith(".mp4", StringComparison.Ordinal) ? "video/mp4" : "image/jpeg",
+            assets.Add(new JsonObject { ["fileName"] = name, ["path"] = url, ["contentType"] = AssetContentType(name),
                 ["bytes"] = node["bytes"]!.DeepClone(), ["sha256"] = node["sha256"]!.DeepClone() });
         }
         var disc = imported["disc"]!.DeepClone();
@@ -76,6 +76,12 @@ public sealed class ScannedDiscProvider(LibraryStore store, ILogger<ScannedDiscP
             asset!["vob"] = null;
             foreach (string field in new[] { "image", "previewVideo" })
                 if (asset[field] is JsonNode value) asset[field] = urls[value.GetValue<string>()];
+            // Sheets belong to immutable scan generations, just like backgrounds.
+            // Resolve only registered assets; never expose a persisted file path.
+            asset.AsObject().Remove("highlightSheet"); // retired manual experiment
+            if (asset["highlightSheets"] is JsonArray sheets)
+                foreach (var sheet in sheets)
+                    sheet!["path"] = urls[sheet["path"]!.GetValue<string>()];
             if (asset["previewVideo"] is JsonNode preview)
             {
                 asset["previewRemuxVideo"] = preview.DeepClone();
@@ -99,4 +105,11 @@ public sealed class ScannedDiscProvider(LibraryStore store, ILogger<ScannedDiscP
         return new(id, record.Name, source, record.SourceModifiedUtc, record.State is not ("missing" or "unverified"), generation,
             JsonSerializer.SerializeToElement(manifest), Open);
     }
+
+    internal static string AssetContentType(string name) => Path.GetExtension(name) switch
+    {
+        ".mp4" => "video/mp4",
+        ".png" => "image/png",
+        _ => "image/jpeg"
+    };
 }

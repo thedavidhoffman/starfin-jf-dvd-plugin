@@ -11,6 +11,7 @@ Public documentation for users and client developers:
 - [Transport controls and duration](transport-controls.md)
 - [Return to last menu](return-to-menu.md)
 - [Automatic-action menu buttons](menu-auto-action.md)
+- [Original DVD menu highlights](menu-highlights.md)
 
 These documents describe the current source contract. Individual documents identify
 features not yet packaged. Development plans, experiments and historical verification

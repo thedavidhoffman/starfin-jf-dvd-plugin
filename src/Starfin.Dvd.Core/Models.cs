@@ -54,6 +54,7 @@ public sealed record NavigationSnapshot(uint Sector, int HighlightStatus, uint S
     int ForcedSelect, int ForcedActivate, List<string> HighlightColors, List<Button> Buttons);
 public sealed class MenuAsset
 {
+    public List<MenuHighlightSheet> HighlightSheets { get; set; } = [];
     public required string Id { get; init; }
     public int TitleSet { get; init; }
     public required string SourceFile { get; init; }
@@ -66,6 +67,14 @@ public sealed class MenuAsset
     public string? Image { get; set; }
     public string? PreviewVideo { get; set; }
     public List<string> Warnings { get; init; } = [];
+}
+public sealed record HighlightRect(int X, int Y, int Width, int Height);
+public sealed record HighlightSprite(int ButtonId, string State, HighlightRect Source, HighlightRect Destination);
+public sealed record MenuHighlightSheet(string Path, int Width, int Height, int SourceWidth, int SourceHeight,
+    int Pgc, int Cell, int SubpictureStream, string Palette, string NavigationKey, List<HighlightSprite> Sprites)
+{
+    public string SchemaVersion => "starfin-dvd-highlight-sheet/1";
+    public int ButtonGroup => 1;
 }
 public sealed class DiscManifest
 {

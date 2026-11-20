@@ -6,7 +6,7 @@ namespace Starfin.Dvd;
 /// <summary>Full-cell media for imports. Raw VOBs are temporary; one prepared MP4 serves both direct and remux playback.</summary>
 public static class MenuAssetProcessor
 {
-    public const string Profile = "dvd-menu-h264-30fps-gop60-no-bframes-aac128/2";
+    public const string Profile = "dvd-menu-h264-30fps-gop60-no-bframes-aac128-highlights/3";
 
     public static async Task<int> ExportAsync(DiscInspector inspector, DiscManifest manifest, string output,
         string scratch, string ffmpeg, Action<string> progress, CancellationToken cancellationToken,
@@ -43,6 +43,8 @@ public static class MenuAssetProcessor
                 if (sparse && seek != "0") await Frame("0").ConfigureAwait(false);
                 if (!HasData(image)) throw new IOException("No menu image could be decoded.");
                 asset.Image = imageFolder + "/" + asset.Id + ".jpg";
+                progress($"Extracting menu highlights {asset.Id}");
+                MenuHighlightExtractor.Export(manifest, asset, vob, output, imageFolder, progress, cancellationToken);
                 if (sparse)
                     asset.Warnings.Add("Sparse/still cell: first frame retained; no continuous menu video generated.");
                 else if (asset.Seconds >= 3)

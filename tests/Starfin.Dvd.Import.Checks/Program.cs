@@ -143,6 +143,29 @@ Check(log.Read(null).Lines.Last().Contains("after-clear"), "Logging continues sa
 
 if (args.Length == 2 && args[0] == "--native-extraction")
     await NativeExtractionChecks.Run(Path.GetFullPath(args[1]), Path.Combine(root, "native-extraction"), Check);
+else if (args.Length == 2 && args[0] == "--single-iso")
+{
+    // Exercise the production per-disc scan/publication path without scanning
+    // unrelated ISOs or copying a multi-gigabyte source into the test workspace.
+    string iso = Path.GetFullPath(args[1]);
+    var definition = store.SaveDefinitions([new(Guid.Empty, Path.GetDirectoryName(iso)!)]).Single();
+    var library = store.Read().Libraries.Single(l => l.Id == definition.Id);
+    var processDisc = typeof(LibraryScanner).GetMethod("ProcessDiscAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    async Task Process() => await (Task)processDisc.Invoke(scanner, [library, iso, Path.GetFullPath("tools/ffmpeg/win-x64/ffmpeg.exe"), CancellationToken.None])!;
+    await Process();
+    var disc = store.Read().Libraries.Single(l => l.Id == library.Id).Discs.Single();
+    Check(disc.State == "ready", "Single ISO published: " + disc.Error);
+    using var manifest = JsonDocument.Parse(File.ReadAllText(store.ResolveDataFile(disc.ManifestPath!)));
+    Check(manifest.RootElement.GetProperty("disc").GetProperty("menuAssets").EnumerateArray().Any(a => a.GetProperty("highlightSheets").GetArrayLength() > 0), "Production scanner publishes highlight descriptors");
+    var pngs = manifest.RootElement.GetProperty("assets").EnumerateArray().Where(a => a.GetProperty("path").GetString()!.EndsWith(".png")).ToArray();
+    Check(pngs.Length > 0, "Production scanner registers PNG assets");
+    string generationRoot = Path.GetDirectoryName(store.ResolveDataFile(disc.ManifestPath!))!;
+    Check(pngs.All(a => File.Exists(Path.Combine(generationRoot, a.GetProperty("path").GetString()!))), "All published PNG files exist");
+    Check(!Directory.EnumerateFiles(generationRoot, "*.vob", SearchOption.AllDirectories).Any(), "No raw VOBs published");
+    await Process();
+    Check(scanner.Status.Skipped == 1, "Highlight profile skips unchanged disc on subsequent scan");
+    Console.WriteLine("Published isolated manifest: " + store.ResolveDataFile(disc.ManifestPath!));
+}
 else if (args.Length > 1 && args[0] is "--upgrade-data" or "--metadata-data")
 {
     // Copy only into this test's freshly created workspace. Never modify installed data.

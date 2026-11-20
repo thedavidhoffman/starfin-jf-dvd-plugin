@@ -92,6 +92,6 @@ public sealed class LibraryController(ScannedDiscProvider provider, DvdPlaybackS
         var stream = disc.OpenAsset(fileName);
         if (stream is null) return NotFound();
         Response.Headers.CacheControl = "private, max-age=3600";
-        return File(stream, fileName.EndsWith(".mp4", StringComparison.Ordinal) ? "video/mp4" : "image/jpeg", enableRangeProcessing: true);
+        return File(stream, ScannedDiscProvider.AssetContentType(fileName), enableRangeProcessing: true);
     }
 }

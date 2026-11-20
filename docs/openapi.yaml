@@ -720,6 +720,10 @@ paths:
               schema:
                 type: "string"
                 format: "binary"
+            "image/png":
+              schema:
+                type: "string"
+                format: "binary"
             "video/mp4":
               schema:
                 type: "string"
@@ -2694,6 +2698,11 @@ components:
     MenuAsset:
       type: "object"
       properties:
+        highlightSheets:
+          type: "array"
+          description: "Scan-generated variants. Render the active session menu.highlightSheet, not an arbitrary manifest variant."
+          items:
+            $ref: "#/components/schemas/MenuHighlightVariant"
         id:
           type: "string"
         titleSet:
@@ -2829,6 +2838,11 @@ components:
     Menu:
       type: "object"
       properties:
+        highlightSheet:
+          description: "Server-selected original DVD highlights; null means use rectangle highlighting."
+          anyOf:
+            - $ref: "#/components/schemas/MenuHighlightSheet"
+            - type: "null"
         assetId:
           type: "string"
         imagePath:
@@ -2857,6 +2871,49 @@ components:
           type: "array"
           items:
             $ref: "#/components/schemas/MenuButton"
+    HighlightRect:
+      type: "object"
+      required: [x, y, width, height]
+      properties:
+        x: {type: integer, minimum: 0}
+        y: {type: integer, minimum: 0}
+        width: {type: integer, minimum: 1}
+        height: {type: integer, minimum: 1}
+    HighlightSprite:
+      type: "object"
+      required: [buttonId, state, source, destination]
+      properties:
+        buttonId: {type: integer}
+        state: {type: string, enum: [selected, activated]}
+        source:
+          $ref: "#/components/schemas/HighlightRect"
+        destination:
+          $ref: "#/components/schemas/HighlightRect"
+    MenuHighlightSheet:
+      type: "object"
+      required: [schemaVersion, path, width, height, sourceWidth, sourceHeight, buttonGroup, sprites]
+      properties:
+        schemaVersion: {type: string, const: "starfin-dvd-highlight-sheet/1"}
+        path: {type: string, description: "Authenticated relative PNG asset URL; preserve server base path."}
+        width: {type: integer, minimum: 1, maximum: 2048}
+        height: {type: integer, minimum: 1, maximum: 2048}
+        sourceWidth: {type: integer}
+        sourceHeight: {type: integer}
+        buttonGroup: {type: integer, const: 1}
+        sprites:
+          type: array
+          items:
+            $ref: "#/components/schemas/HighlightSprite"
+    MenuHighlightVariant:
+      allOf:
+        - $ref: "#/components/schemas/MenuHighlightSheet"
+        - type: object
+          properties:
+            pgc: {type: integer}
+            cell: {type: integer}
+            subpictureStream: {type: integer}
+            palette: {type: string}
+            navigationKey: {type: string}
     Playback:
       type: "object"
       example:

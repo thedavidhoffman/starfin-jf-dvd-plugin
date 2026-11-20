@@ -51,8 +51,14 @@ await app.StartAsync();
 using var client = app.GetTestClient();
 try
 {
+    if (args.Contains("--highlight-only"))
+    {
+        await HighlightChecks.Run(client, app.Services, Option("--highlight-disc"), Option("--highlight-menu"));
+        return;
+    }
     if (catalogData is null)
     {
+        await HighlightChecks.Run(client, app.Services);
         await ArtworkChecks.Run(client, app.Services);
         await HomeArtworkCacheChecks.Run(client, app.Services);
         await DurationChecks.Run(client, app.Services);

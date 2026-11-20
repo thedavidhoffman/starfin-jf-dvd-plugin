@@ -34,14 +34,16 @@ public sealed class DiscInspector : IDisposable
         if (!ifos.TryGetValue("VIDEO_TS.IFO", out var managerBytes)) throw new InvalidDataException("No VIDEO_TS.IFO found.");
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         foreach (var pair in ifos) { hash.AppendData(Encoding.UTF8.GetBytes(pair.Key + "\0")); hash.AppendData(pair.Value); }
-        var manager = new IfoReader(managerBytes); manager.Expect("DVDVIDEO-VMG");
+        var structureWarnings = new List<string>();
+        var manager = new IfoReader(managerBytes, message => structureWarnings.Add($"VIDEO_TS.IFO: {message}")); manager.Expect("DVDVIDEO-VMG");
         var sets = new List<TitleSet>(); var readers = new Dictionary<int, IfoReader>();
         int setCount = manager.U16(0x3e);
         if (setCount > 99) throw new InvalidDataException("Invalid title-set count.");
         for (int i = 1; i <= setCount; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var reader = new IfoReader(ifos[$"VTS_{i:00}_0.IFO"]); reader.Expect("DVDVIDEO-VTS");
+            string ifoName = $"VTS_{i:00}_0.IFO";
+            var reader = new IfoReader(ifos[ifoName], message => structureWarnings.Add($"{ifoName}: {message}")); reader.Expect("DVDVIDEO-VTS");
             readers.Add(i, reader);
             sets.Add(new(i, reader.Video(0x200), reader.Video(0x100), reader.Audio(), reader.Subtitles(),
                 reader.PgcTable(reader.SectorPointer(0xcc)), reader.Menus(reader.SectorPointer(0xd0))));
@@ -59,7 +61,8 @@ public sealed class DiscInspector : IDisposable
             var chapters = readers[vts].Chapters(localTitle, set.ProgramChains);
             var pgcs = chapters.Select(x => x.Pgc).Distinct().ToList();
             var pgc = pgcs.Count == 1 ? set.ProgramChains.Single(x => x.Number == pgcs[0]) : null;
-            bool linear = pgc != null && pgc.PlaybackMode == 0 && pgc.Cells.All(c => c.BlockType == 0) && (manager.U8(p) & 0x40) == 0;
+            bool linear = pgc != null && pgc.PlaybackMode == 0 && pgc.Cells.All(c => c.BlockType == 0)
+                && pgc.ProgramStartCells.All(c => c >= 1 && c <= pgc.Cells.Count) && (manager.U8(p) & 0x40) == 0;
             titles.Add(new() { Number = i + 1, TitleSet = vts, TitleWithinSet = localTitle, Angles = manager.U8(p + 1),
                 PlaybackFlags = manager.U8(p), DeclaredChapterCount = manager.U16(p + 2), Chapters = chapters, Pgcs = pgcs,
                 LinearDurationSeconds = linear ? pgc!.Seconds : null,
@@ -109,6 +112,7 @@ public sealed class DiscInspector : IDisposable
             VideoManagerMenus = menus, VideoManagerMenuVideo = manager.Video(0x100),
             FirstPlay = manager.U32(0x84) == 0 ? null : manager.ProgramChain(checked((int)manager.U32(0x84)), 0),
             MenuAssets = assets.Values.ToList() };
+        manifest.Warnings.AddRange(structureWarnings);
         foreach (var t in titles.Where(t => t.DeclaredChapterCount != t.Chapters.Count))
             manifest.Warnings.Add($"Title {t.Number}: declared chapter count differs from PTT table.");
         return manifest;

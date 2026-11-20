@@ -1,4 +1,4 @@
-# Starfin DVD Player
+# Starfin: A Jellyfin DVD ISO Player
 
 The Starfin DVD player is a Jellyfin 12.0 / .NET 10 plugin that scans DVD ISO libraries, extracts menu assets, uses libdvdnav sessions for menu actions, and streams selected content to the
 [Starfin](https://github.com/thedavidhoffman/starfin-roku) Roku client.
@@ -57,6 +57,9 @@ Supported functionality includes:
   season/episode catalogs and alternative artwork galleries are not fetched.
 - Interactive original DVD menus through libdvdnav, including authored chapter,
   audio/language and bonus-feature selections where supported by the disc.
+- Original DVD button highlights, extracted during scanning and served as transparent
+  sprite sheets, with rectangle fallback for unsupported or time-varying artwork.
+  See the [menu highlight client contract](docs/menu-highlights.md).
 - Best-effort opening at the DVD's root menu, bypassing introductory content where
   the disc's navigation allows it while preserving required language/setup choices.
 - Best-effort skipping of animated/video transitions between menu screens. Even

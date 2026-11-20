@@ -21,17 +21,12 @@ sealed record DvdSubpicture(int Stream, bool ForcedOnly, string Palette)
         // restyle. Their PGC palette arrives out-of-band from libdvdnav; raw VOB
         // packets alone cannot give FFmpeg the authored colors.
         if (data.Length != 64) throw new IOException("Invalid DVD subpicture palette.");
-        var colors = new string[16];
+        var colors = new uint[16];
         for (int i = 0; i < colors.Length; i++)
         {
-            uint color = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(i * 4, 4));
-            // libdvdnav CLUT entries are 0x00YYCrCb, studio-range BT.601.
-            double y = ((color >> 16) & 255) - 16.0;
-            double cr = ((color >> 8) & 255) - 128.0, cb = (color & 255) - 128.0;
-            static int Channel(double v) => Math.Clamp((int)Math.Round(v), 0, 255);
-            colors[i] = $"{Channel(1.164383 * y + 1.596027 * cr):x2}{Channel(1.164383 * y - .812968 * cr - .391762 * cb):x2}{Channel(1.164383 * y + 2.017232 * cb):x2}";
+            colors[i] = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(i * 4, 4));
         }
-        return string.Join(',', colors);
+        return Starfin.Dvd.DvdPalette.Format(colors);
     }
 
     public byte[] InitializationPacket(ReadOnlySpan<byte> nav)

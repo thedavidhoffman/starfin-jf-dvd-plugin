@@ -4,7 +4,7 @@ using System.Text;
 namespace Starfin.Dvd;
 
 // Read-only, bounded subset of DVD IFO tables. Byte layout references are in .docs/iso-proof-of-concept.md.
-public sealed class IfoReader(byte[] data)
+public sealed class IfoReader(byte[] data, Action<string>? warning = null)
 {
     public ReadOnlySpan<byte> Bytes(int offset, int count)
     {
@@ -85,7 +85,13 @@ public sealed class IfoReader(byte[] data)
                 (U8(c) >> 4) & 3, U8(c) >> 6, U8(c + 2), U8(c + 3)));
         }
         var starts = Bytes(o + mapOffset, programs).ToArray().Select(x => (int)x).ToList();
-        if (starts.Any(x => x < 1 || x > cells)) throw new InvalidDataException("Invalid program cell mapping.");
+        if (starts.Any(x => x < 1 || x > cells))
+        {
+            string message = $"Invalid program cell mapping in PGC {number} at IFO offset {o}: [{string.Join(",", starts)}], {cells} cells.";
+            if (warning is null) throw new InvalidDataException(message);
+            // Preserve authored program numbers; never guess a replacement cell.
+            warning(message);
+        }
         List<string> pre = [], post = [], cellCommands = [];
         if (commandOffset != 0)
         {
@@ -157,6 +163,14 @@ public sealed class IfoReader(byte[] data)
             var pgc = pgcs.SingleOrDefault(x => x.Number == pgcNumber) ?? throw new InvalidDataException("Invalid chapter PGC.");
             if (program < 1 || program > pgc.ProgramStartCells.Count) throw new InvalidDataException("Invalid chapter program.");
             int startCell = pgc.ProgramStartCells[program - 1];
+            if (startCell < 1 || startCell > pgc.Cells.Count)
+            {
+                string message = $"Invalid program cell mapping for title {titleWithinSet}, PGC {pgcNumber}, program {program}: cell {startCell}. Chapter timing unavailable.";
+                if (warning is null) throw new InvalidDataException(message);
+                warning(message);
+                result.Add(new(result.Count + 1, pgcNumber, program, startCell, null));
+                continue;
+            }
             double? seconds = pgc.Cells.Any(c => c.BlockType != 0) || pgc.PlaybackMode != 0 ? null :
                 Math.Round(pgc.Cells.Where(c => c.Number < startCell).Sum(c => c.Seconds), 6);
             result.Add(new(result.Count + 1, pgcNumber, program, startCell, seconds));
