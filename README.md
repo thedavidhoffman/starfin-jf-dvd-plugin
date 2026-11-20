@@ -71,9 +71,11 @@ Supported functionality includes:
 - Custom Home and library artwork, image resizing, and configuration/operation logs.
 - Duration-only runtime information for supported linear titles (available in
   package 0.1.42 and later).
-- Backend per-user DVD resume bookmarks, with periodic progress saves and restored
-  menu/audio/subtitle context. Requires a matching Starfin update implementing the
-  [resume protocol](docs/transport-controls.md#saved-dvd-resume).
+- Per-user DVD playback resume: stop watching and return to your saved position,
+  with DVD navigation context, audio and subtitle selections preserved. Progress
+  is saved periodically and when stopping playback through a resume-capable
+  Starfin client, and survives Jellyfin restarts. Clients can resume or start over;
+  see the [resume protocol](docs/transport-controls.md#saved-dvd-resume).
 
 Testing has primarily used **Region 1 DVDs**, with some testing against **Region 2 DVDs**.
 

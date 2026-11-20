@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.Logging;
 
 namespace Starfin.Dvd.Plugin.Import;
@@ -14,7 +15,7 @@ public sealed class OperationLog(ImportPaths paths, ILogger<OperationLog> logger
     private string Current => Path.Combine(paths.Root, "logs", "log.txt");
     private string Previous => Path.Combine(paths.Root, "logs", "log.1.txt");
 
-    public void Write(string level, string message, Guid? library = null, Guid? disc = null, string? name = null)
+    public void Write(string level, string message, Guid? library = null, Guid? disc = null, string? name = null, string? libraryName = null)
     {
         // Disk/log errors must not lose a successfully processed disc. Jellyfin retains diagnostics.
         try
@@ -22,7 +23,16 @@ public sealed class OperationLog(ImportPaths paths, ILogger<OperationLog> logger
             lock (_gate)
             {
                 string Clean(string value) => value.Replace('\r', ' ').Replace('\n', ' ');
-                string detail = Clean($"library={library} disc={disc} name={name} | {message}");
+                var context = new List<string>();
+                if (library.HasValue) context.Add($"library={library}");
+                // Quote names so delimiters, quotes and newlines remain data,
+                // not field boundaries. Historical entries keep their old format.
+                if (!string.IsNullOrWhiteSpace(libraryName)) context.Add($"libraryName={JsonSerializer.Serialize(Clean(libraryName))}");
+                if (disc.HasValue) context.Add($"disc={disc}");
+                if (!string.IsNullOrWhiteSpace(name)) context.Add($"name={JsonSerializer.Serialize(Clean(name))}");
+                string detail = Clean(context.Count > 0
+                    ? $"{string.Join(" ", context)} | {message}"
+                    : message);
                 if (detail.Length > 4096) detail = detail[..4096] + "…";
                 _sequence = Math.Max(_sequence + 1, DateTime.UtcNow.Ticks);
                 string line = $"{_sequence:D19} | {DateTimeOffset.UtcNow:O} | {level} | {detail}\n";

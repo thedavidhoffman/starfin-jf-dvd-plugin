@@ -77,13 +77,13 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
 
     private async Task RunAsync(LibraryRecord library, CancellationToken cancellationToken)
     {
-        log.Write("INFO", "Library scan started", library.Id, name: library.Name);
+        log.Write("INFO", "Library scan started", library.Id, libraryName: library.Name);
         try
         {
             var reader = await discovery.GetStatusAsync(cancellationToken).ConfigureAwait(false);
             if (reader.State != "ready" || reader.Path is null) throw new IOException(reader.Message);
             Set(s => s with { Stage = "Finding ISO files" });
-            var (files, complete) = FindIsos(library.Path, library.Id, cancellationToken);
+            var (files, complete) = FindIsos(library.Path, library.Id, library.Name, cancellationToken);
             Set(s => s with { Total = files.Count });
             var attemptedTitles = new HashSet<Guid>();
             foreach (string file in files)
@@ -100,7 +100,7 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
                         Set(s => s with { Stage = "Matching metadata and artwork" });
                         try { await metadata.EnsureAsync(library.Id, disc.Id, cancellationToken, attemptedTitles).ConfigureAwait(false); }
                         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-                        catch (Exception e) { log.Write("WARN", "Metadata lookup failed; DVD remains usable: " + e.Message, library.Id, disc.Id, disc.Name); }
+                        catch (Exception e) { log.Write("WARN", "Metadata lookup failed; DVD remains usable: " + e.Message, library.Id, disc.Id, disc.Name, library.Name); }
                     }
                 }
             }
@@ -121,26 +121,26 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
             });
             foreach (var disc in newlyMissing)
                 log.Write("INFO", "ISO missing; removed from client library; generated assets retained: " + disc.RelativePath,
-                    library.Id, disc.Id, disc.Name);
+                    library.Id, disc.Id, disc.Name, library.Name);
             Set(s => s with { State = s.Failed > 0 || !complete ? "completed-with-errors" : "completed",
                 Stage = complete ? "Scan complete" : "Scan complete; some folders could not be read", FinishedUtc = DateTimeOffset.UtcNow });
             var result = Status;
-            log.Write("INFO", $"Library scan complete: {result.Imported} imported, {result.Skipped} skipped, {result.Failed} failed; enumeration complete={complete}", library.Id, name: library.Name);
+            log.Write("INFO", $"Library scan complete: {result.Imported} imported, {result.Skipped} skipped, {result.Failed} failed; enumeration complete={complete}", library.Id, libraryName: library.Name);
         }
         catch (OperationCanceledException)
         {
             Set(s => s with { State = "cancelled", Stage = "Scan cancelled", FinishedUtc = DateTimeOffset.UtcNow });
-            log.Write("WARN", "Library scan cancelled", library.Id, name: library.Name);
+            log.Write("WARN", "Library scan cancelled", library.Id, libraryName: library.Name);
         }
         catch (Exception e)
         {
             Set(s => s with { State = "failed", Stage = e.Message, FinishedUtc = DateTimeOffset.UtcNow });
-            log.Write("ERROR", "Library scan failed: " + e.Message, library.Id, name: library.Name);
+            log.Write("ERROR", "Library scan failed: " + e.Message, library.Id, libraryName: library.Name);
         }
         finally { store.EndScan(); }
     }
 
-    private (List<string> Files, bool Complete) FindIsos(string root, Guid libraryId, CancellationToken token)
+    private (List<string> Files, bool Complete) FindIsos(string root, Guid libraryId, string libraryName, CancellationToken token)
     {
         if (!Directory.Exists(root)) throw new DirectoryNotFoundException("Library folder is unavailable: " + root);
         var folders = new Stack<string>();
@@ -153,18 +153,18 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
             try
             {
                 if (File.GetAttributes(folder).HasFlag(FileAttributes.ReparsePoint))
-                { complete = false; log.Write("WARN", "Skipped linked folder: " + folder, libraryId); continue; }
+                { complete = false; log.Write("WARN", "Skipped linked folder: " + folder, libraryId, libraryName: libraryName); continue; }
                 foreach (var entry in new DirectoryInfo(folder).EnumerateFileSystemInfos())
                 {
                     token.ThrowIfCancellationRequested();
                     if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                    { complete = false; log.Write("WARN", "Skipped linked path: " + entry.FullName, libraryId); continue; }
+                    { complete = false; log.Write("WARN", "Skipped linked path: " + entry.FullName, libraryId, libraryName: libraryName); continue; }
                     if (entry is DirectoryInfo) folders.Push(entry.FullName);
                     else if (entry.Extension.Equals(".iso", StringComparison.OrdinalIgnoreCase)) files.Add(entry.FullName);
                 }
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            { complete = false; log.Write("ERROR", $"Cannot enumerate {folder}: {e.Message}", libraryId); }
+            { complete = false; log.Write("ERROR", $"Cannot enumerate {folder}: {e.Message}", libraryId, libraryName: libraryName); }
         }
         files.Sort(ImportPaths.PathComparer);
         return (files, complete);
@@ -177,7 +177,7 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
             .FirstOrDefault(x => string.Equals(x.RelativePath, relative, ImportPaths.PathComparison))
             ?? new DiscRecord { Id = Guid.NewGuid(), RelativePath = relative, Name = Path.GetFileNameWithoutExtension(file) };
         Set(s => s with { DiscId = disc.Id, DiscName = disc.Name, Stage = "Scanning disc" });
-        log.Write("INFO", "Scanning disc " + relative, library.Id, disc.Id, disc.Name);
+        log.Write("INFO", "Scanning disc " + relative, library.Id, disc.Id, disc.Name, library.Name);
         string generation = Guid.NewGuid().ToString("N");
         string staging = Path.Combine(paths.Root, "staging", generation);
         string scratch = Path.Combine(paths.Scratch, generation);
@@ -202,7 +202,7 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
             {
                 disc.State = "ready"; disc.Error = null; Persist();
                 Set(s => s with { Processed = s.Processed + 1, Skipped = s.Skipped + 1 });
-                log.Write("INFO", "Disc unchanged; skipping", library.Id, disc.Id, disc.Name);
+                log.Write("INFO", "Disc unchanged; skipping", library.Id, disc.Id, disc.Name, library.Name);
                 CleanupGenerations(disc);
                 return;
             }
@@ -210,7 +210,7 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
             void Progress(string message)
             {
                 Set(s => s with { Stage = message });
-                log.Write(message.StartsWith("Asset failed", StringComparison.Ordinal) ? "ERROR" : "INFO", message, library.Id, disc.Id, disc.Name);
+                log.Write(message.StartsWith("Asset failed", StringComparison.Ordinal) ? "ERROR" : "INFO", message, library.Id, disc.Id, disc.Name, library.Name);
             }
             Directory.CreateDirectory(staging);
             DiscManifest manifest;
@@ -273,7 +273,7 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
             Persist(); // Atomic catalog switch is the publication point.
             committed = true;
             Set(s => s with { Processed = s.Processed + 1, Imported = s.Imported + 1 });
-            log.Write("INFO", $"Disc scan complete; {assets.Count} assets", library.Id, disc.Id, disc.Name);
+            log.Write("INFO", $"Disc scan complete; {assets.Count} assets", library.Id, disc.Id, disc.Name, library.Name);
             CleanupGenerations(disc);
         }
         catch (OperationCanceledException)
@@ -285,7 +285,7 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
         {
             MarkFailure("failed", e.Message);
             Set(s => s with { Processed = s.Processed + 1, Failed = s.Failed + 1 });
-            log.Write("ERROR", "Disc scan failed: " + e.Message, library.Id, disc.Id, disc.Name);
+            log.Write("ERROR", "Disc scan failed: " + e.Message, library.Id, disc.Id, disc.Name, library.Name);
         }
         finally
         {
@@ -300,7 +300,7 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
             disc = store.Read().Libraries.Single(x => x.Id == library.Id).Discs.FirstOrDefault(x => x.Id == disc.Id) ?? disc;
             disc.State = state; disc.Error = message;
             Persist();
-            if (state == "cancelled") log.Write("WARN", message, library.Id, disc.Id, disc.Name);
+            if (state == "cancelled") log.Write("WARN", message, library.Id, disc.Id, disc.Name, library.Name);
         }
     }
 

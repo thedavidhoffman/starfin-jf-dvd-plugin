@@ -190,7 +190,7 @@ public sealed partial class DvdSessionManager : IDisposable
             s.Commands.Add(command.RequestId, fingerprint);
             // Bounded replay storage; old requests still carry revisions/playback identities.
             if (s.Commands.Count > 256) s.Commands.Remove(s.Commands.Keys.First());
-            if (command.Action != "progress") log.Write("INFO", $"DVD session {id}: {command.Action}", disc: Guid.Parse(discId));
+            if (command.Action != "progress") log.Write("INFO", $"DVD session {id}: {command.Action}", disc: Guid.Parse(discId), name: s.Disc?.Name);
             return Snapshot(s);
         }
     }
@@ -269,7 +269,7 @@ public sealed partial class DvdSessionManager : IDisposable
                 s.NaturalCompletion = false;
             }
             if (s.State is "failed" or "stopped") ReleaseResources(s);
-            log.Write("INFO", $"DVD session {s.Id}: {s.State}", disc: Guid.Parse(s.Disc.DiscId));
+            log.Write("INFO", $"DVD session {s.Id}: {s.State}", disc: Guid.Parse(s.Disc.DiscId), name: s.Disc.Name);
         }
     }
     private async Task DrainErrors(Session s)
@@ -405,7 +405,7 @@ public sealed partial class DvdSessionManager : IDisposable
         if (s.ResourcesReleased) return;
         s.State = "failed"; s.Error = error; s.Revision++;
         ReleaseResources(s);
-        log.Write("ERROR", error + (s.LastDiagnostic is null ? "" : " | " + s.LastDiagnostic), disc: Guid.Parse(s.DiscId));
+        log.Write("ERROR", $"DVD session {s.Id}: " + error + (s.LastDiagnostic is null ? "" : " | " + s.LastDiagnostic), disc: Guid.Parse(s.DiscId), name: s.Disc?.Name);
     }
     private int sweeping;
     private void SafeSweep()
@@ -430,9 +430,9 @@ public sealed partial class DvdSessionManager : IDisposable
                 else if (DateTimeOffset.UtcNow - s.LastAccess > TimeSpan.FromSeconds(120) || !provider.IsAvailable(s.DiscId)) Retire(s);
                 else if (s.State is "starting" or "preparingPlayback" && DateTimeOffset.UtcNow - s.Changed > TimeSpan.FromSeconds(45)) Fail(s, "DVD session startup timed out.");
             }
-            catch (Exception e) { log.Write("ERROR", $"Session {s.Id} maintenance failed: {e.Message}"); }
+            catch (Exception e) { log.Write("ERROR", $"Session {s.Id} maintenance failed: {e.Message}", disc: Guid.Parse(s.DiscId), name: s.Disc?.Name); }
             finally { playback = s.Playback; Monitor.Exit(s.Sync); }
-            if (!s.ResourcesReleased) DvdSessionMedia.Prune(s.Directory, playback, s.ObsoleteMedia, message => log.Write("WARN", message));
+            if (!s.ResourcesReleased) DvdSessionMedia.Prune(s.Directory, playback, s.ObsoleteMedia, message => log.Write("WARN", $"Session {s.Id}: {message}", disc: Guid.Parse(s.DiscId), name: s.Disc?.Name));
         }
         foreach (var cleanup in cleanups.Where(x => x.Value.IsCompleted)) cleanups.TryRemove(cleanup.Key, out _);
     }
@@ -469,17 +469,17 @@ public sealed partial class DvdSessionManager : IDisposable
                     break;
                 }
                 catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or TimeoutException)
-                { log.Write("WARN", $"Session {s.Id} process cleanup deferred: {e.Message}"); await Task.Delay(1000); }
+                { log.Write("WARN", $"Session {s.Id} process cleanup deferred: {e.Message}", disc: Guid.Parse(s.DiscId), name: s.Disc?.Name); await Task.Delay(1000); }
             }
-            if (!exited) { log.Write("ERROR", $"Session {s.Id} helper could not be stopped; cleanup retained for server restart."); return; }
+            if (!exited) { log.Write("ERROR", $"Session {s.Id} helper could not be stopped; cleanup retained for server restart.", disc: Guid.Parse(s.DiscId), name: s.Disc?.Name); return; }
             try { if (s.Observers is not null) await s.Observers.WaitAsync(TimeSpan.FromSeconds(5)); }
-            catch (Exception e) { log.Write("WARN", $"Session {s.Id} output drain: {e.Message}"); }
+            catch (Exception e) { log.Write("WARN", $"Session {s.Id} output drain: {e.Message}", disc: Guid.Parse(s.DiscId), name: s.Disc?.Name); }
             s.Process?.Dispose(); s.Lease?.Dispose();
             for (int attempt = 0; attempt < 3; attempt++)
             {
                 try { ImportPaths.DeleteOwnedDirectory(s.Directory, root); break; }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-                { log.Write("WARN", $"Session {s.Id} file cleanup deferred: {e.Message}"); await Task.Delay(1000); }
+                { log.Write("WARN", $"Session {s.Id} file cleanup deferred: {e.Message}", disc: Guid.Parse(s.DiscId), name: s.Disc?.Name); await Task.Delay(1000); }
             }
         });
     }

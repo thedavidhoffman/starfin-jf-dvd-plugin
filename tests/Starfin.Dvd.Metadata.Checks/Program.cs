@@ -81,7 +81,7 @@ await service.EnsureAsync(lib, movie.Id, default);
 Check(lookup.Calls == calls, "Unresolved record not repeatedly searched");
 lookup.Result = new([Match("Movie", "Example Disc 1", 2000, "4")], []);
 await service.EnsureAsync(lib, rootDisc.Id, default);
-Check(metadata.Read(MetadataStore.Identity(lib, rootDisc).Id)!.Status == "matched", "Unique exact title without year matches under matcher v2");
+Check(metadata.Read(MetadataStore.Identity(lib, rootDisc).Id)!.Status == "matched", "Unique exact title without year matches");
 lookup.Result = new([Match("Movie", "Offline", 2000, "5")], ["Series unavailable"]);
 await service.EnsureAsync(lib, failed.Id, default);
 Check(metadata.Read(MetadataStore.Identity(lib, failed).Id)!.Status == "error", "Partial search failure prevents automatic match");
@@ -287,6 +287,7 @@ string oldImage = Path.Combine(metadata.DirectoryFor(movieId), visible.ArtworkFi
 File.SetLastWriteTimeUtc(oldImage, DateTime.UtcNow.AddHours(-2)); metadata.PruneArtwork(movieId, DateTimeOffset.UtcNow.AddHours(2));
 Check(!File.Exists(oldImage), "Replaced artwork is pruned after grace period");
 await ProviderEnrichmentChecks.Run(Check);
+await MatchingSelectionChecks.Run(store, metadata, service, lookup, Check);
 store.Update(c => c.Libraries[0].Enabled = false);
 Check((await client.GetAsync(metadataUrl)).StatusCode == HttpStatusCode.NotFound, "Disabled library metadata hidden");
 Check((await client.GetAsync(logoUrl)).StatusCode == HttpStatusCode.NotFound, "Disabled library artwork hidden");

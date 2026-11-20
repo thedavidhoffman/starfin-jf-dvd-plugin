@@ -18,6 +18,7 @@ public sealed partial class MetadataService(LibraryStore libraries, MetadataStor
         using var libraryLease = libraries.BeginMetadata(libraryId);
         using var lease = await _locks.AcquireAsync(LockKey(libraryId, discId), token).ConfigureAwait(false);
         var value = EnsureRecord(libraryId, discId);
+        var logContext = libraries.FindDisc(discId);
         if (attemptedTitles is not null && !attemptedTitles.Add(value.Id)) return;
         if (value.Status == "matched")
         {
@@ -25,31 +26,32 @@ public sealed partial class MetadataService(LibraryStore libraries, MetadataStor
             return;
         }
         if (value.AttemptedUtc is not null && value.Status != "error" && value.MatchingVersion >= MetadataMatcher.Version) return;
-        log.Write("INFO", $"Matching metadata v{MetadataMatcher.Version}: query={JsonSerializer.Serialize(value.QueryName)} year={value.QueryYear?.ToString() ?? "unknown"}", libraryId, discId);
+        log.Write("INFO", $"Matching metadata v{MetadataMatcher.Version}: query={JsonSerializer.Serialize(value.QueryName)} year={value.QueryYear?.ToString() ?? "unknown"}", libraryId, discId, logContext?.Disc.Name, logContext?.Library.Name);
         var results = await LookupAsync(value.QueryName, value.QueryYear, token).ConfigureAwait(false);
         var assessments = results.Results.Select(r => MetadataMatcher.Assess(value.QueryName, value.QueryYear, r)).ToArray();
         foreach (var assessment in assessments)
             log.Write("INFO", "Metadata candidate: " + JsonSerializer.Serialize(new {
                 assessment.Candidate.Name, assessment.Candidate.Year, assessment.Candidate.Type,
-                assessment.Candidate.ProviderName, assessment.Eligible, assessment.Plausible, assessment.Reason }), libraryId, discId);
+                assessment.Candidate.ProviderName, assessment.Eligible, assessment.Plausible, assessment.Strength, assessment.Reason }), libraryId, discId, logContext?.Disc.Name, logContext?.Library.Name);
         var plausible = assessments.Where(a => a.Plausible).ToArray();
+        var selection = MetadataMatcher.Select(assessments);
         value.AttemptedUtc = DateTimeOffset.UtcNow;
         value.MatchingVersion = MetadataMatcher.Version;
         // Never choose a movie merely because the series provider was unavailable (or vice versa).
-        if (plausible.Length == 1 && plausible[0].Eligible && results.Errors.Count == 0)
-            await ApplyCandidateAsync(value, plausible[0].Candidate, "automatic", token).ConfigureAwait(false);
+        if (selection.Candidate is not null && results.Errors.Count == 0)
+            await ApplyCandidateAsync(value, selection.Candidate, "automatic", token).ConfigureAwait(false);
         else
         {
             value.Status = results.Errors.Count > 0 ? "error" : "unmatched";
             value.Message = results.Errors.Count > 0 ? string.Join(" ", results.Errors)
                 : results.Results.Count == 0 ? "Providers returned no candidates. Use Identify to search again."
-                : plausible.Length > 1 ? $"Ambiguous metadata: {plausible.Length} plausible candidates across movies/series. Use Identify."
-                : plausible.Length == 1 ? plausible[0].Reason + " Use Identify."
-                : "No strong title match with a compatible year. Use Identify.";
+                : selection.Reason;
             metadata.Save(value);
         }
         log.Write("INFO", "Metadata " + value.Status + ": " + JsonSerializer.Serialize(new {
-            value.Name, candidates = assessments.Length, plausible = plausible.Length, value.Message }), libraryId, discId);
+            value.Name, candidates = assessments.Length, plausible = plausible.Length, value.Message,
+            selectedProvider = results.Errors.Count == 0 ? selection.Candidate?.ProviderName : null,
+            selectionReason = results.Errors.Count == 0 ? selection.Reason : "Provider lookup failed; automatic selection withheld." }), libraryId, discId, logContext?.Disc.Name, logContext?.Library.Name);
     }
 
     private Guid LockKey(Guid libraryId, Guid discId)
@@ -72,7 +74,7 @@ public sealed partial class MetadataService(LibraryStore libraries, MetadataStor
         if (id != identity.Id && metadata.Read(id)?.Status != "matched")
         {
             id = identity.Id;
-            log.Write("INFO", "Regrouping unresolved metadata under title: " + identity.Name, libraryId, discId);
+            log.Write("INFO", "Regrouping unresolved metadata under title: " + identity.Name, libraryId, discId, disc.Name, library.Name);
         }
         var value = metadata.Read(id) ?? new DvdMetadata { Id = id, Name = identity.Name,
             Year = identity.Year, QueryName = identity.Name, QueryYear = identity.Year };
@@ -114,17 +116,22 @@ public sealed partial class MetadataService(LibraryStore libraries, MetadataStor
         var unique = new List<MetadataCandidate>();
         foreach (var candidate in result.Results)
         {
-            int index = unique.FindIndex(existing => existing.Type == candidate.Type && existing.ProviderIds.Any(id =>
+            int index = unique.FindIndex(existing => existing.Type == candidate.Type && !MetadataMatcher.ConflictingIds(existing, candidate) && existing.ProviderIds.Any(id =>
                 candidate.ProviderIds.Any(other => string.Equals(id.Key, other.Key, StringComparison.OrdinalIgnoreCase)
                     && !string.IsNullOrWhiteSpace(id.Value) && string.Equals(id.Value, other.Value, StringComparison.OrdinalIgnoreCase))));
             if (index < 0) unique.Add(candidate);
             else
             {
                 var current = unique[index];
+                var preferred = MetadataMatcher.IsTmdb(candidate) && !MetadataMatcher.IsTmdb(current) ? candidate : current;
+                var fallback = ReferenceEquals(preferred, candidate) ? current : candidate;
                 var ids = new Dictionary<string, string>(current.ProviderIds, StringComparer.OrdinalIgnoreCase);
                 foreach (var id in candidate.ProviderIds) ids.TryAdd(id.Key, id.Value);
-                unique[index] = current with { ProviderIds = ids, ImageUrl = current.ImageUrl ?? candidate.ImageUrl,
-                    Overview = current.Overview ?? candidate.Overview };
+                // Shared IDs establish identity, so retain a known year when the
+                // preferred provider omits it. Text-only equivalence never enters
+                // this merge, and a supplied preferred year is not overwritten.
+                unique[index] = preferred with { ProviderIds = ids, Year = preferred.Year ?? fallback.Year, ImageUrl = preferred.ImageUrl ?? fallback.ImageUrl,
+                    Overview = preferred.Overview ?? fallback.Overview };
             }
         }
         return new(unique, result.Errors);
@@ -158,10 +165,11 @@ public sealed partial class MetadataService(LibraryStore libraries, MetadataStor
         using var libraryLease = libraries.BeginMetadata(libraryId);
         using var lease = await _locks.AcquireAsync(LockKey(libraryId, discId), token).ConfigureAwait(false);
         var value = EnsureRecord(libraryId, discId);
+        var logContext = libraries.FindDisc(discId);
         var choice = Candidate(candidateId);
         if (choice.MetadataId != value.Id) throw new ArgumentException("Search result belongs to another title.");
         await ApplyCandidateAsync(value, choice.Candidate, "manual", token).ConfigureAwait(false);
-        log.Write("INFO", "Metadata identified: " + value.Name + " (" + value.Type + ")", libraryId, discId);
+        log.Write("INFO", "Metadata identified: " + value.Name + " (" + value.Type + ")", libraryId, discId, logContext?.Disc.Name, logContext?.Library.Name);
         return value;
     }
 

@@ -217,6 +217,7 @@
                     <button is="emby-button" type="button" id="logRefresh" class="raised">Refresh</button>
                     <button is="emby-button" type="button" id="logOlder" class="raised" disabled>Load older entries</button>
                     <button is="emby-button" type="button" id="logClear" class="raised">Clear Log</button>
+                    <label style="display:inline-flex;align-items:center;gap:.5em;margin:.5em 1em"><input type="checkbox" id="logTechnical" /> Show technical details</label>
                     <p id="logMessage" role="status"></p>
                     <pre id="logContent" tabindex="0" style="max-height:30em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></pre>
                 </section>
@@ -861,6 +862,78 @@
         function openIdentify(libraryId, disc) { return identifyController.open(libraryId, disc); }
         function createLogController() {
             var logTicket = 0, logCursor = null, logLines = [];
+        function readableLogDetail(detail) {
+            var rest = detail, context = {}, found = false;
+            // New names are JSON strings; consume the whole quoted token before
+            // looking for separators. Keep legacy unquoted names readable too.
+            while (true) {
+                var field = /^(libraryName|library|disc|name)=/.exec(rest);
+                if (!field) return found ? detail : readableLogEvent(detail);
+                found = true;
+                var key = field[1]; rest = rest.slice(field[0].length);
+                var value;
+                if (key === 'library' || key === 'disc') {
+                    var id = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?(?= |$)/i.exec(rest);
+                    if (!id) return detail;
+                    value = id[0]; rest = rest.slice(value.length);
+                } else if (rest.charAt(0) === '"') {
+                    var quoted = /^"(?:[^"\\]|\\.)*"/.exec(rest);
+                    if (!quoted) return detail;
+                    try { value = JSON.parse(quoted[0]); } catch (_) { return detail; }
+                    rest = rest.slice(quoted[0].length);
+                } else {
+                    var end = rest.indexOf(' | ');
+                    if (end < 0) return detail;
+                    value = rest.slice(0, end); rest = rest.slice(end);
+                }
+                context[key] = value;
+                if (rest.indexOf(' | ') === 0) {
+                    var parts = [];
+                    if (context.libraryName) parts.push('Library: ' + context.libraryName);
+                    if (context.name) parts.push((context.library && !context.disc && !context.libraryName ? 'Library: ' : 'Title: ') + context.name);
+                    parts.push(readableLogEvent(rest.slice(3)));
+                    return parts.join(' | ');
+                }
+                if (rest.charAt(0) !== ' ') return detail;
+                rest = rest.slice(1);
+            }
+        }
+        function readableLogEvent(message) {
+            var session = /^(?:DVD session|Session) [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:: | )(.*)$/i.exec(message);
+            if (!session) return message;
+            var event = session[1];
+            if (/^DVD session [0-9a-f-]+ started$/i.test(message)) return 'DVD session opened';
+            var labels = { starting: 'Starting', preparingPlayback: 'Preparing playback', playing: 'Playing',
+                awaitingCompletion: 'Waiting for playback to finish', menu: 'DVD menu', still: 'Still screen',
+                stopped: 'Stopped', failed: 'Failed', started: 'Playback started', pause: 'Paused', resume: 'Unpaused',
+                returnToLastMenu: 'Returning to last menu', button: 'DVD menu selection', complete: 'Playback completed',
+                stillComplete: 'Still screen completed', playbackFailed: 'Client playback failed', stop: 'Stopping' };
+            return Object.prototype.hasOwnProperty.call(labels, event) ? labels[event] : 'DVD session: ' + event;
+        }
+        function displayLogLine(line) {
+            var separator = line.indexOf(' | ');
+            if (separator < 0) return line;
+            // Format only the display; retain raw entries and pagination cursors.
+            // .NET timestamps carry more fractional digits than browsers need.
+            var stamp = line.slice(0, separator).replace(/(\.\d{3})\d+/, '$1');
+            var date = new Date(stamp);
+            if (isNaN(date.getTime())) return line;
+            function pad(value) { return String(value).padStart(2, '0'); }
+            var hour = date.getHours();
+            var suffix = line.slice(separator);
+            if (!el('logTechnical').checked) {
+                var severityEnd = line.indexOf(' | ', separator + 3);
+                if (severityEnd >= 0) suffix = line.slice(separator, severityEnd + 3) + readableLogDetail(line.slice(severityEnd + 3));
+            }
+            return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) +
+                ' · ' + pad(hour % 12 || 12) + ':' + pad(date.getMinutes()) + ':' + pad(date.getSeconds()) +
+                (hour < 12 ? ' AM' : ' PM') + suffix;
+        }
+        function renderLog() {
+            var content = el('logContent'), top = content.scrollTop, left = content.scrollLeft;
+            text('logContent', logLines.map(displayLogLine).join('\n'));
+            content.scrollTop = top; content.scrollLeft = left;
+        }
         async function readLog(older) {
             var ticket = ++logTicket, life = epoch;
             el('logOlder').disabled = true; text('logMessage', 'Loading log…');
@@ -868,7 +941,7 @@
                 var result = await api('GET', 'Log' + (older && logCursor ? '?before=' + encodeURIComponent(logCursor) : ''));
                 if (!active || ticket !== logTicket || life !== epoch) return;
                 logLines = older ? result.lines.concat(logLines) : result.lines;
-                logCursor = result.before; text('logContent', logLines.join('\n'));
+                logCursor = result.before; renderLog();
                 el('logOlder').disabled = !result.hasOlder;
                 text('logMessage', logLines.length ? 'Showing retained entries, oldest to newest.' : 'The log is empty.');
                 if (!older) el('logContent').scrollTop = el('logContent').scrollHeight;
@@ -878,6 +951,7 @@
             if (active && event.detail === 'starfinLogsTab') readLog(false);
         });
         el('logRefresh').addEventListener('click', function () { readLog(false); });
+        el('logTechnical').addEventListener('change', renderLog);
         el('logOlder').addEventListener('click', function () { readLog(true); });
         el('logClear').addEventListener('click', async function () {
             if (!window.confirm('Clear the current and previous operation logs? Scanning will continue and new entries will still be logged.')) return;

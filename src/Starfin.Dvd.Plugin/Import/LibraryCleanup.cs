@@ -17,11 +17,11 @@ public sealed class LibraryCleanup(LibraryStore libraries, ArtworkStore artwork,
             {
                 // Do not let broken artwork settings strand large DVD assets.
                 // Keep the job until both independently retryable halves succeed.
-                bool artworkDone = Attempt("Library artwork", () => artwork.DeleteRemovedLibrary(job.LibraryId), job.LibraryId);
-                bool dataDone = Attempt("Library generated data", () => libraries.DeleteLibraryData(job.LibraryId), job.LibraryId);
-                if (artworkDone && dataDone && Attempt("Library completion", () => libraries.CompleteDeletion(job.LibraryId), job.LibraryId))
+                bool artworkDone = Attempt("Library artwork", () => artwork.DeleteRemovedLibrary(job.LibraryId), job.LibraryId, job.Name);
+                bool dataDone = Attempt("Library generated data", () => libraries.DeleteLibraryData(job.LibraryId), job.LibraryId, job.Name);
+                if (artworkDone && dataDone && Attempt("Library completion", () => libraries.CompleteDeletion(job.LibraryId), job.LibraryId, job.Name))
                 {
-                    log.Write("INFO", "Removed library and unshared generated assets/metadata; source ISO files preserved.", library: job.LibraryId, name: job.Name);
+                    log.Write("INFO", "Removed library and unshared generated assets/metadata; source ISO files preserved.", library: job.LibraryId, libraryName: job.Name);
                 }
             }
             Attempt("Retired metadata", () => libraries.ReconcileRetiredMetadata(DateTimeOffset.UtcNow));
@@ -30,11 +30,11 @@ public sealed class LibraryCleanup(LibraryStore libraries, ArtworkStore artwork,
                 .Select(d => d.MetadataId!.Value).Distinct()) Attempt("Title artwork " + id, () => metadata.PruneArtwork(id));
         }
     }
-    private bool Attempt(string operation, Action action, Guid? library = null)
+    private bool Attempt(string operation, Action action, Guid? library = null, string? libraryName = null)
     {
         try { action(); return true; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException)
-        { log.Write("WARN", operation + " cleanup will retry: " + e.Message, library: library); return false; }
+        { log.Write("WARN", operation + " cleanup will retry: " + e.Message, library: library, libraryName: libraryName); return false; }
     }
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {

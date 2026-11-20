@@ -108,17 +108,40 @@ sealed partial class DvdEngine
         var data = point.Data.AsSpan(0, point.Length);
         lock (checkpointGate)
         {
-            for (int i = 0; i + 14 <= data.Length; i++)
+            // DVD sectors contain an MPEG-2 pack followed by length-delimited
+            // packets. Never search inside their compressed payload: an ordinary
+            // video byte pattern can resemble a PES audio header (observed on
+            // The Visitation), falsely invalidate timestamps and freeze resume.
+            if (data.Length < 14 || data[0] != 0 || data[1] != 0 || data[2] != 1 || data[3] != 0xba || (data[4] & 0xc0) != 0x40)
+            { RejectTimestampPacket(); return; }
+            int next = 14 + (data[13] & 7);
+            if (next > data.Length) { RejectTimestampPacket(); return; }
+            while (next < data.Length)
             {
-                if (data[i] != 0 || data[i + 1] != 0 || data[i + 2] != 1) continue;
+                int i = next;
+                if (i + 4 > data.Length || data[i] != 0 || data[i + 1] != 0 || data[i + 2] != 1)
+                { RejectTimestampPacket(); return; }
                 int stream = data[i + 3];
+                if (stream == 0xb9) return; // Program end, with no length field.
+                if (stream < 0xbb || i + 6 > data.Length) { RejectTimestampPacket(); return; }
+                int length = (data[i + 4] << 8) | data[i + 5];
+                next = i + 6 + length;
+                // DVD PES packets are bounded by the sector. An unbounded or
+                // truncated packet cannot safely establish a resume time origin.
+                if (length == 0 || next > data.Length) { RejectTimestampPacket(); return; }
                 if (stream != 0xbd && stream is not (>= 0xc0 and <= 0xef)) continue;
-                if ((data[i + 6] & 0xc0) != 0x80 || (data[i + 7] & 0x80) == 0 || data[i + 8] < 5 ||
-                    (data[i + 9] & 0xe1) != 0x21 || (data[i + 11] & 1) == 0 || (data[i + 13] & 1) == 0) continue;
+                if (length < 3 || (data[i + 6] & 0xc0) != 0x80 || i + 9 + data[i + 8] > next)
+                { RejectTimestampPacket(); return; }
+                int flags = data[i + 7] >> 6;
+                if (flags == 0) continue; // This packet carries no timestamp.
+                if (flags == 1 || data[i + 8] < (flags == 3 ? 10 : 5) ||
+                    (data[i + 9] >> 4) != flags || (data[i + 9] & 1) == 0 ||
+                    (data[i + 11] & 1) == 0 || (data[i + 13] & 1) == 0)
+                { RejectTimestampPacket(); return; }
                 if (stream == 0xbd)
                 {
                     int payload = i + 9 + data[i + 8];
-                    if (payload >= data.Length || data[payload] is not (>= 0x80 and <= 0xaf)) continue;
+                    if (payload >= next || data[payload] is not (>= 0x80 and <= 0xaf)) continue;
                     stream = 0x100 + data[payload];
                 }
                 if (!initialStreams.Add(stream)) continue;
@@ -132,6 +155,13 @@ sealed partial class DvdEngine
                 if (stream is >= 0xe0 and <= 0xef) { originConfirmed = true; checkpointReason = "ready"; }
             }
         }
+    }
+
+    private void RejectTimestampPacket()
+    {
+        // Keep playing malformed input if FFmpeg can handle it, but never guess
+        // a bookmark position or resynchronize by scanning through its payload.
+        mappingValid = false; checkpointReason = "invalid-mpeg-packet"; checkpoints.Clear();
     }
 
     private void SaveProgress(JsonElement command)
