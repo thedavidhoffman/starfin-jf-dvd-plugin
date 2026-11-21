@@ -56,7 +56,8 @@ static class EncodingChecks
                 NativeChecks.Expect(ready, scenario + " publishes before stdin EOF, including sparse subtitles");
                 await output.CompleteAsync(timeout.Token);
                 NativeChecks.Expect(output.UsedSoftwareFallback == (scenario == "hardware-fallback"), scenario + " expected fallback behavior");
-                Console.WriteLine($"PLAYBACK BENCHMARK scenario={scenario} encoderCpuMs={output.Process.TotalProcessorTime.TotalMilliseconds:F0}");
+                if (OperatingSystem.IsWindows())
+                    Console.WriteLine($"PLAYBACK BENCHMARK scenario={scenario} encoderCpuMs={output.Process.TotalProcessorTime.TotalMilliseconds:F0}");
             }
             string playlist = Path.Combine(dir, "index.m3u8");
             NativeChecks.Expect(File.ReadAllText(playlist).Contains("#EXT-X-ENDLIST"), scenario + " HLS completes");

@@ -11,7 +11,9 @@ public sealed class NativeMenuExtraction : IAsyncDisposable
     private readonly Task<string> errors;
     public NativeMenuExtraction(string helper, string iso, string scratch)
     {
-        if (!OperatingSystem.IsWindows() || !File.Exists(helper))
+        if ((!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
+            || System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture != System.Runtime.InteropServices.Architecture.X64
+            || !File.Exists(helper))
             throw new IOException("Native DVD extraction helper is unavailable. Supply a compatible helper with its complete dvdnav dependencies.");
         Directory.CreateDirectory(scratch);
         var start = new ProcessStartInfo(helper) { WorkingDirectory = Path.GetDirectoryName(helper)!, UseShellExecute = false, CreateNoWindow = true,

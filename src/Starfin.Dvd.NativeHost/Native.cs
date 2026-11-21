@@ -2,6 +2,23 @@ using System.Runtime.InteropServices;
 
 static class Native
 {
+    static Native()
+    {
+        NativeLibrary.SetDllImportResolver(typeof(Native).Assembly, (name, _, _) => name switch
+        {
+            "libdvdnav-4.dll" when OperatingSystem.IsLinux() => NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory, "libdvdnav.so.4")),
+            "libdvdread-8.dll" when OperatingSystem.IsLinux() => NativeLibrary.Load(Path.Combine(AppContext.BaseDirectory, "libdvdread.so.8")),
+            _ => 0
+        });
+    }
+
+    public static void Initialize()
+    {
+        if ((!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
+            || RuntimeInformation.ProcessArchitecture != Architecture.X64)
+            throw new PlatformNotSupportedException("Windows x64 or Linux x64 is required.");
+        if (OperatingSystem.IsWindows()) SetDllDirectory(AppContext.BaseDirectory);
+    }
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate void Logger(nint context, int level, nint format, nint arguments);
     [StructLayout(LayoutKind.Sequential)] public struct LogCallbacks { public nint Log; }
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern int dvdnav_open2(out nint h, nint context, ref LogCallbacks callbacks, [MarshalAs(UnmanagedType.LPUTF8Str)] string path);

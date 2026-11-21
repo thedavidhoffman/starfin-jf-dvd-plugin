@@ -64,11 +64,11 @@ public sealed class DvdFfmpegDiscovery(IMediaEncoder encoder, IHostApplicationLi
 
     private IEnumerable<string> Candidates()
     {
-        if (OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.X64)
+        if ((OperatingSystem.IsWindows() || OperatingSystem.IsLinux()) && RuntimeInformation.ProcessArchitecture == Architecture.X64)
         {
             string? directory = Path.GetDirectoryName(typeof(DvdFfmpegDiscovery).Assembly.Location);
             if (!string.IsNullOrEmpty(directory))
-                yield return Path.Combine(directory, "ffmpeg", "ffmpeg.exe");
+                yield return Path.Combine(directory, "ffmpeg", OperatingSystem.IsWindows() ? "ffmpeg.exe" : "ffmpeg");
         }
         if (!string.IsNullOrWhiteSpace(encoder.EncoderPath)) yield return encoder.EncoderPath;
         string file = OperatingSystem.IsWindows() ? "ffmpeg.exe" : "ffmpeg";

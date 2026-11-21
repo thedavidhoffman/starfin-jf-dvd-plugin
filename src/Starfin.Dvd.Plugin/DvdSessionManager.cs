@@ -33,8 +33,11 @@ public sealed partial class DvdSessionManager : IDisposable
     private readonly Timer timer;
     private readonly CancellationTokenRegistration stopping;
     private volatile bool disposed;
-    public string HelperPath { get; } = Path.Combine(Path.GetDirectoryName(typeof(DvdSessionManager).Assembly.Location)!, "dvdnav", "Starfin.Dvd.NativeHost.exe");
-    public bool Available => OperatingSystem.IsWindows() && File.Exists(HelperPath);
+    public string HelperPath { get; } = Path.Combine(Path.GetDirectoryName(typeof(DvdSessionManager).Assembly.Location)!, "dvdnav",
+        OperatingSystem.IsWindows() ? "Starfin.Dvd.NativeHost.exe" : "Starfin.Dvd.NativeHost");
+    public bool Available => (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
+        && System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.X64
+        && File.Exists(HelperPath);
 
     public DvdSessionManager(IDvdDiscProvider provider, DvdPlaybackSource source, OperationLog log, IApplicationPaths paths, IHostApplicationLifetime lifetime, DvdBookmarkStore? bookmarks = null, DvdEncodingSettings? encodingSettings = null)
     {

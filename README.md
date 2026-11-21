@@ -101,16 +101,16 @@ The initial release targets **Windows x64 and Linux x64**:
 | Platform | Status |
 | --- | --- |
 | Windows x64 | Current development builds and packages are available. |
-| Linux x64 | Planned for the initial release; packaging and compatibility verification are still required. |
+| Linux x64 | Alpha package tested in the official Jellyfin 12.4.0 Docker image; Synology hardware validation remains pending. |
 
-Specific Linux distributions and Jellyfin container environments will be listed
-once verified. ARM64 and macOS are outside the initial release targets.
+The Linux alpha targets the official Debian-based Jellyfin container. ARM64 and
+macOS are outside the initial release targets.
 
 ## Installation
 
 The alpha uses **manual ZIP installation**; there is no plugin repository URL to
 add in Jellyfin. These instructions cover the current **Windows x64** package.
-Linux x64 installation instructions will follow when its package is available.
+For Linux x64 Docker installation, see [Linux package](LINUX-PACKAGE.md).
 
 ### Requirements
 
@@ -151,7 +151,7 @@ determine whether the selected backend can be used.
 
 ### Install on Windows
 
-1. Obtain `Starfin.Dvd.Plugin-<version>-win-x64.zip`. If building it yourself,
+1. Obtain `Starfin.Dvd.Plugin-win-x64.alpha.01.zip`. If building it yourself,
    follow [Build and package](#build-and-package); the ZIP is created in `artifacts`.
 2. Stop the Jellyfin server, including its Windows service if installed as one.
 3. Locate the server's configured `plugins` directory. A common Windows location
@@ -323,7 +323,8 @@ Windows packaging additionally requires the DVD-capable FFmpeg acquired using
 
 Packaging also acquires the pinned [native DVD libraries and sources](tools/dvdnav/README.md).
 
-Output: `artifacts/Starfin.Dvd.Plugin-<version>-win-x64.zip`. Follow
+Output: `artifacts/Starfin.Dvd.Plugin-win-x64.alpha.01.zip`. Use `-Runtime linux-x64`
+with Docker's Linux engine for the Linux alpha. Follow
 [Installation](#installation) to install it. Packaging does not deploy the plugin.
 
 See [native sessions and Starfin handoff](docs/native-sessions.md)

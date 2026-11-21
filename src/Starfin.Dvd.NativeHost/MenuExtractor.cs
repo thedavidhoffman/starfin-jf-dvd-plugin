@@ -10,8 +10,7 @@ static class MenuExtractor
         Native.Logger logger = (_, level, format, _) => Console.Error.WriteLine($"libdvdread[{level}]: {Marshal.PtrToStringUTF8(format)}");
         try
         {
-            if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess) throw new PlatformNotSupportedException("Windows x64 is required.");
-            Native.SetDllDirectory(AppContext.BaseDirectory);
+            Native.Initialize();
             directory = Path.GetFullPath(directory);
             Directory.CreateDirectory(directory);
             var callbacks = new Native.LogCallbacks { Log = Marshal.GetFunctionPointerForDelegate(logger) };

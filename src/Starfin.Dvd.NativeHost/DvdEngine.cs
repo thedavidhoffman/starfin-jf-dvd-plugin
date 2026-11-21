@@ -42,8 +42,7 @@ sealed partial class DvdEngine : IDisposable
         encodingPreferences = config.TryGetProperty("encoding", out var encodingConfig)
             ? encodingConfig.Deserialize<Starfin.Dvd.DvdEncodingPreferences>() ?? new() : new();
         ReadMenuTiming(config);
-        if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess) throw new PlatformNotSupportedException("Windows x64 is required.");
-        Native.SetDllDirectory(AppContext.BaseDirectory);
+        Native.Initialize();
         // Do not format native va_list in managed code or mix native printf with the JSON channel.
         logger = (_, level, format, _) => Console.Error.WriteLine($"libdvdnav[{level}]: {Marshal.PtrToStringUTF8(format)}");
         OpenDisc();

@@ -1,8 +1,24 @@
-param([ValidateSet('win-x64')][string]$Runtime = 'win-x64', [switch]$NoRestore)
+param([ValidateSet('win-x64','linux-x64')][string]$Runtime = 'win-x64', [switch]$NoRestore,
+    [ValidatePattern('^[a-z]+\.[0-9]+$')][string]$ReleaseLabel = 'alpha.02')
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path $PSScriptRoot -Parent
 Push-Location $projectRoot
 try {
+    if ($Runtime -eq 'linux-x64') {
+        $linuxOutput = Join-Path $projectRoot ('artifacts/linux-alpha-' + [Guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Force $linuxOutput | Out-Null
+        docker build -t starfin-dvd-linux-builder:alpha01 scripts/linux
+        if ($LASTEXITCODE -ne 0) { throw 'Linux build image failed.' }
+        docker run --rm --mount "type=bind,source=$projectRoot,target=/repo,readonly" --mount "type=bind,source=$linuxOutput,target=/out" starfin-dvd-linux-builder:alpha01 bash /repo/scripts/linux/build.sh
+        if ($LASTEXITCODE -ne 0) { throw 'Linux build or validation failed.' }
+        docker run --rm --network none --entrypoint /bin/sh --mount "type=bind,source=$projectRoot,target=/repo,readonly" --mount "type=bind,source=$linuxOutput,target=/out" jellyfin/jellyfin@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771 /repo/scripts/linux/container-smoke.sh
+        if ($LASTEXITCODE -ne 0) { throw 'Official Jellyfin container playback validation failed.' }
+        $zip = Join-Path $projectRoot "artifacts/Starfin.Dvd.Plugin-linux-x64.$ReleaseLabel.zip"
+        Copy-Item -LiteralPath (Join-Path $linuxOutput 'Starfin.Dvd.Plugin-linux-x64.alpha.02.zip') -Destination $zip
+        Get-Item $zip | Select-Object FullName, Length
+        Get-FileHash $zip -Algorithm SHA256
+        return
+    }
     $bundledRoot = Join-Path $projectRoot "tools/ffmpeg/$Runtime"
     $bundledExe = Join-Path $bundledRoot 'ffmpeg.exe'
     $provenance = Get-Content (Join-Path $bundledRoot 'provenance.json') -Raw | ConvertFrom-Json
@@ -51,7 +67,7 @@ try {
         description = 'Play DVD ISO images through the Starfin Roku client for Jellyfin, with interactive original DVD menus, chapter navigation, audio selection, and access to bonus features. Starfin DVD handles DVD processing and streaming on your Jellyfin server.'
         guid = 'ac620b96-557e-44ee-874f-59d66172a67b'
         name = 'Starfin DVD'; overview = 'DVD ISO support for compatible Starfin clients'
-        owner = 'Starfin'; targetAbi = '12.0.0.0'; version = '0.1.61.0'
+        owner = 'Starfin'; targetAbi = '12.0.0.0'; version = '0.1.62.0'
         imagePath = 'plugin-image.png'
         # Jellyfin recursively loads every DLL unless this list is supplied.
         # Native libraries and the isolated helper must only load in its process.
@@ -62,7 +78,7 @@ try {
     }
     # Windows PowerShell's Set-Content -Encoding UTF8 adds a BOM, which Jellyfin rejects.
     [IO.File]::WriteAllText((Join-Path $packageRoot 'meta.json'), ($manifest | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
-    $zip = Join-Path $projectRoot "artifacts/Starfin.Dvd.Plugin-0.1.61-$Runtime.zip"
+    $zip = Join-Path $projectRoot "artifacts/Starfin.Dvd.Plugin-$Runtime.$ReleaseLabel.zip"
     # Keep NOTICE.md and WINDOWS-PACKAGE.md in the project, not in distributed ZIPs.
     $files = (@('Starfin.Dvd.Plugin.dll', 'ffmpeg', 'dvdnav', 'LICENSE', 'meta.json', 'plugin-image.png') + $scannerAssemblies) | ForEach-Object { Join-Path $packageRoot $_ }
     Compress-Archive -LiteralPath $files -DestinationPath $zip -Force

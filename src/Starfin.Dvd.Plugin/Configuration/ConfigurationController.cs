@@ -22,10 +22,10 @@ public sealed class ConfigurationController(DvdFfmpegDiscovery discovery) : Cont
             ?? throw new InvalidOperationException("Native package record is missing.");
         using var ffmpeg = JsonDocument.Parse(ffmpegStream);
         using var native = JsonDocument.Parse(nativeStream);
-        // The current distributable is Windows x64; use the same pinned acquisition record.
-        var ffmpegPackage = ffmpeg.RootElement.EnumerateArray().Single(p => p.GetProperty("rid").GetString() == "win-x64");
+        string runtime = OperatingSystem.IsLinux() ? "linux-x64" : "win-x64";
+        var ffmpegPackage = ffmpeg.RootElement.EnumerateArray().Single(p => p.GetProperty("rid").GetString() == runtime);
         var archive = ffmpegPackage.GetProperty("archive").GetString()!;
-        var platformIndex = archive.IndexOf("-win64-", StringComparison.Ordinal);
+        var platformIndex = archive.IndexOf(OperatingSystem.IsLinux() ? "-linux64-" : "-win64-", StringComparison.Ordinal);
         var ffmpegVersion = archive.StartsWith("ffmpeg-", StringComparison.Ordinal) && platformIndex > 7
             ? archive[7..platformIndex] : ffmpegPackage.GetProperty("release").GetString() ?? "Unknown";
         string NativeVersion(string name)

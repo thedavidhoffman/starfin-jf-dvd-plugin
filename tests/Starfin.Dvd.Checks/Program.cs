@@ -3,6 +3,7 @@ using Starfin.Dvd;
 
 if (args.FirstOrDefault() == "--highlight-iso") { await MenuHighlightChecks.Scan(args); return; }
 if (args.FirstOrDefault() == "--encoding-ffmpeg") { await EncodingPolicyChecks.Ffmpeg(args[1], args[2]); return; }
+if (args.FirstOrDefault() == "--native-extraction") { await NativeExtractionChecks.Run(args[1], args[2], args[3]); return; }
 int passed = 0;
 void Check(bool condition, string name)
 {
