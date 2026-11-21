@@ -63,11 +63,11 @@ try {
     $upstreamDirectory = [IO.Path]::GetFileNameWithoutExtension($provenance.archive)
     Copy-Item -LiteralPath (Join-Path $bundledRoot "upstream/$upstreamDirectory/LICENSE.txt") -Destination $ffmpegRoot
     $manifest = [ordered]@{
-        category = 'General'; changelog = 'Follow Jellyfin hardware-encoding preferences for DVD H.264 encoding, validate the selected encoder, and fall back to software during scan or playback startup failures. Log capability probes, cache results, encoder selection, and exact FFmpeg arguments. Replace the complete dvdnav folder.'
+        category = 'General'; changelog = 'Add always-on playback start and bookmark resume logging, plus optional HLS request and checkpoint diagnostics. Fix diagnostic toggle recovery after page navigation during a save. Replace the complete dvdnav folder.'
         description = 'Play DVD ISO images through the Starfin Roku client for Jellyfin, with interactive original DVD menus, chapter navigation, audio selection, and access to bonus features. Starfin DVD handles DVD processing and streaming on your Jellyfin server.'
         guid = 'ac620b96-557e-44ee-874f-59d66172a67b'
         name = 'Starfin DVD'; overview = 'DVD ISO support for compatible Starfin clients'
-        owner = 'Starfin'; targetAbi = '12.0.0.0'; version = '0.1.62.0'
+        owner = 'Starfin'; targetAbi = '12.0.0.0'; version = '0.1.63.0'
         imagePath = 'plugin-image.png'
         # Jellyfin recursively loads every DLL unless this list is supplied.
         # Native libraries and the isolated helper must only load in its process.

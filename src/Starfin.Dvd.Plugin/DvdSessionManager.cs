@@ -91,7 +91,10 @@ public sealed partial class DvdSessionManager : IDisposable
             }
             Directory.CreateDirectory(session.Directory);
             JsonElement? resume = null;
+            log.Write("INFO", $"DVD session {session.Id}: start requested; mode={startMode}", disc: Guid.Parse(discId), name: session.Disc.Name);
             if (startMode == "resume") resume = this.bookmarks.Load(userId, session.Disc) ?? throw Error(409, "resume-unavailable", "Saved DVD progress is missing or incompatible. Open the DVD normally.");
+            if (resume is JsonElement bookmark)
+                log.Write("INFO", $"DVD session {session.Id}: bookmark resume requested; DVD title={bookmark.GetProperty("TitleNumber")}; program-chain positionSeconds={bookmark.GetProperty("PgcPositionSeconds")}", disc: Guid.Parse(discId), name: session.Disc.Name);
             if (startMode == "startOver") this.bookmarks.Clear(userId, Guid.Parse(discId));
             session.Lease = new FileStream(Path.Combine(session.Directory, ".owner"), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
             string configuration = Path.Combine(session.Directory, "host.json");
@@ -115,7 +118,11 @@ public sealed partial class DvdSessionManager : IDisposable
             log.Write("INFO", $"DVD session {session.Id} started", disc: Guid.Parse(discId), name: session.Disc.Name);
             return Snapshot(session);
         }
-        catch { Retire(session); throw; }
+        catch
+        {
+            if (startMode == "resume") log.Write("ERROR", $"DVD session {session.Id}: bookmark resume could not start", disc: Guid.Parse(discId), name: session.Disc?.Name);
+            Retire(session); throw;
+        }
         finally { Monitor.Exit(session.Sync); }
     }
     public object Status(string owner, string discId, Guid id)
@@ -196,7 +203,7 @@ public sealed partial class DvdSessionManager : IDisposable
             s.Commands.Add(command.RequestId, fingerprint);
             // Bounded replay storage; old requests still carry revisions/playback identities.
             if (s.Commands.Count > 256) s.Commands.Remove(s.Commands.Keys.First());
-            if (command.Action != "progress") log.Write("INFO", $"DVD session {id}: {command.Action}", disc: Guid.Parse(discId), name: s.Disc?.Name);
+            if (command.Action != "progress") log.Write("INFO", $"DVD session {id}: {(command.Action == "resume" ? "unpaused" : command.Action)}; playbackId={command.PlaybackId}", disc: Guid.Parse(discId), name: s.Disc?.Name);
             return Snapshot(s);
         }
     }
@@ -289,8 +296,10 @@ public sealed partial class DvdSessionManager : IDisposable
                     string tail = s.LastDiagnostic + line + "\n";
                     s.LastDiagnostic = tail.Length > 1024 ? tail[^1024..] : tail;
                 }
-                if (line.StartsWith("DVD playback encoder:", StringComparison.Ordinal) || DvdEncodingLog.IsDiagnostic(line))
-                    log.Write("INFO", line, disc: Guid.Parse(s.Disc.DiscId), name: s.Disc.Name);
+                if (line.StartsWith("DVD playback encoder:", StringComparison.Ordinal) || line.StartsWith("DVD bookmark resume:", StringComparison.Ordinal) || DvdEncodingLog.IsDiagnostic(line))
+                    log.Write(line == "DVD bookmark resume: restoration failed" ? "ERROR" : "INFO",
+                        line.StartsWith("DVD bookmark resume:", StringComparison.Ordinal) ? $"DVD session {s.Id}: {line}" : line,
+                        disc: Guid.Parse(s.Disc.DiscId), name: s.Disc.Name);
             }
         }
         catch (IOException) { }

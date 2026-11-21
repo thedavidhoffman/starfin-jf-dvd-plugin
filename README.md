@@ -139,6 +139,15 @@ These are diagnostic arguments, not a shell command to paste directly. Settings 
 read for each disc processed and each new playback session; existing scanned media
 is reused without forcing a rescan just because the encoder settings changed.
 
+Session start mode and bookmark resume requests/restoration are always logged.
+Resume entries label the DVD title and position within its program chain;
+unpausing is logged separately. In the plugin's Logs tab, **Enable playback
+diagnostics** adds HLS request results, client position reports, and checkpoint
+save/skip/timeout outcomes to both plugin and Jellyfin logs. It defaults off and
+applies immediately to active sessions. HLS entries describe prepared responses,
+not confirmed client delivery. Authentication tokens and native checkpoint
+payloads are excluded.
+
 Hardware output uses a separate bitrate profile (6 Mbps for menus, 8 Mbps for
 playback, capped at 8 Mbps) and can be larger than software CRF output. Failed scan
 encodes retry in software. Playback startup can retry from up to 16 MiB of buffered

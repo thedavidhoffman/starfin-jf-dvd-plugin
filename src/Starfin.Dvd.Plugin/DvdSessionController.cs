@@ -25,8 +25,23 @@ public sealed class DvdSessionController(DvdSessionManager sessions) : Controlle
     [HttpPost("{sessionId:guid}/Heartbeat")] public IActionResult Heartbeat(Guid discId, Guid sessionId) => Execute(owner => { sessions.Heartbeat(owner, discId.ToString("D"), sessionId); return NoContent(); });
     [HttpDelete("{sessionId:guid}")] public IActionResult Stop(Guid discId, Guid sessionId) => Execute(owner => { sessions.Stop(owner, discId.ToString("D"), sessionId); return NoContent(); });
     [HttpGet("{sessionId:guid}/Media/{playbackId:guid}/{file}")]
-    public IActionResult Media(Guid discId, Guid sessionId, Guid playbackId, string file) => Execute(owner =>
-    { var media = sessions.Media(owner, discId.ToString("D"), sessionId, playbackId, file); return File(media.Data, media.Mime); });
+    public IActionResult Media(Guid discId, Guid sessionId, Guid playbackId, string file)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        int status = 500, bytes = 0;
+        try
+        {
+            var result = Execute(owner =>
+            {
+                var media = sessions.Media(owner, discId.ToString("D"), sessionId, playbackId, file);
+                bytes = media.Data.Length;
+                return File(media.Data, media.Mime);
+            });
+            status = result switch { ObjectResult value => value.StatusCode ?? 200, StatusCodeResult value => value.StatusCode, _ => 200 };
+            return result;
+        }
+        finally { sessions.LogMediaRequest(discId, sessionId, playbackId, file, status, bytes, clock.Elapsed.TotalMilliseconds); }
+    }
     private IActionResult Execute(Func<string, IActionResult> action)
     {
         Response.Headers.CacheControl = "no-store";

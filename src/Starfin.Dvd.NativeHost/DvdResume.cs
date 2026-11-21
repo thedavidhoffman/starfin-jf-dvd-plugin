@@ -68,6 +68,7 @@ sealed partial class DvdEngine
         }
         if (Native.starfin_checkpoint_restore(handle, bundle.Native, bundle.Native.Length) != 1)
             throw new IOException("Saved DVD playback is incompatible with this disc.");
+        Console.Error.WriteLine(FormattableString.Invariant($"DVD bookmark resume: restored; DVD title={bundle.TitleNumber}; program-chain positionSeconds={bundle.PgcPositionSeconds}"));
         opening = false;
         restoreBundle = null;
     }

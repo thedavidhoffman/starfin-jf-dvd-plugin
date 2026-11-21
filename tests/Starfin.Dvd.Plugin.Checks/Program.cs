@@ -40,6 +40,7 @@ if (catalogData is not null)
 var paths = System.Reflection.DispatchProxy.Create<MediaBrowser.Common.Configuration.IApplicationPaths, TestPaths>();
 ((TestPaths)(object)paths).Root = Path.GetFullPath("artifacts/client-checks-" + Guid.NewGuid().ToString("N"));
 builder.Services.AddSingleton(paths);
+PlaybackDiagnosticsSettingsChecks.Run(paths);
 builder.Services.AddSingleton(System.Reflection.DispatchProxy.Create<MediaBrowser.Controller.MediaEncoding.IMediaEncoder, TestEncoder>());
 builder.Services.AddSingleton(System.Reflection.DispatchProxy.Create<MediaBrowser.Controller.Drawing.IImageProcessor, ArtworkProcessor>());
 builder.Services.AddSingleton(new DvdPlaybackSettings { FfmpegPath = Path.GetFullPath("tools/ffmpeg/win-x64/ffmpeg.exe") });

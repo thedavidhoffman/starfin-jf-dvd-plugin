@@ -15,7 +15,12 @@ public sealed partial class DvdSessionManager
         // A retried stop must wait for the first stop's checkpoint before teardown;
         // reusing its ID with different fields must not perform another save.
         await s.CommandGate.WaitAsync();
-        try { return await ExecuteCommandAsync(s, owner, discId, id, command); }
+        try
+        {
+            Diagnostic(s, command, "position-report", "received");
+            return await ExecuteCommandAsync(s, owner, discId, id, command);
+        }
+        catch (PlaybackException e) { Diagnostic(s, command, "position-report", e.Code); throw; }
         finally { s.CommandGate.Release(); }
     }
 
@@ -28,6 +33,7 @@ public sealed partial class DvdSessionManager
             if (s.Commands.TryGetValue(command.RequestId, out var prior))
             {
                 if (prior != JsonSerializer.Serialize(command)) throw Error(409, "request-id-conflict", "Command identity was reused.");
+                Diagnostic(s, command, "position-report", "duplicate");
                 return Snapshot(s);
             }
             save = command.Action is "started" or "progress" || command.PositionSeconds.HasValue && command.Action is ("pause" or "menu" or "returnToLastMenu" or "stop");
@@ -63,13 +69,16 @@ public sealed partial class DvdSessionManager
             // Native events can replace playback between validation and this lock.
             // Never reinterpret an old report against the replacement stream.
             if (command.PlaybackId != s.Playback) throw Error(409, "stale-playback", "Playback identity is no longer current.");
-            if (s.UserId == Guid.Empty || !s.BookmarkStarted || !s.CheckpointEligible || s.Playback is not Guid current) return;
-            if (position < s.LastReportedPosition) return; // Out-of-order reports cannot rewind the bookmark.
-            if (command.Action == "progress" && position - s.LastSavedPosition < 15) return;
-            if (s.CheckpointRequests.Count >= 2) { s.BookmarkStatus = "unavailable"; return; }
+            if (s.UserId == Guid.Empty || !s.BookmarkStarted || !s.CheckpointEligible || s.Playback is not Guid current)
+            { Diagnostic(s, command, "checkpoint", "skipped-not-eligible"); return; }
+            if (position < s.LastReportedPosition) { Diagnostic(s, command, "checkpoint", "skipped-out-of-order"); return; }
+            if (command.Action == "progress" && position - s.LastSavedPosition < 15)
+            { Diagnostic(s, command, "checkpoint", "skipped-save-interval"); return; }
+            if (s.CheckpointRequests.Count >= 2) { s.BookmarkStatus = "unavailable"; Diagnostic(s, command, "checkpoint", "skipped-request-limit"); return; }
             playback = current;
             completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            if (!s.CheckpointRequests.TryAdd(command.RequestId, completion)) return;
+            if (!s.CheckpointRequests.TryAdd(command.RequestId, completion)) { Diagnostic(s, command, "checkpoint", "skipped-duplicate-request"); return; }
+            Diagnostic(s, command, "checkpoint", "requested");
             Send(s, new { action = "checkpoint", requestId = command.RequestId, playbackId = playback, positionSeconds = position });
         }
         try
@@ -77,17 +86,23 @@ public sealed partial class DvdSessionManager
             var checkpoint = await completion.Task.WaitAsync(TimeSpan.FromSeconds(5));
             lock (s.Sync)
             {
-                if (s.ResourcesReleased || s.Playback != playback || !provider.IsAvailable(s.DiscId) || position < s.LastReportedPosition) return;
+                if (s.ResourcesReleased || s.Playback != playback || !provider.IsAvailable(s.DiscId) || position < s.LastReportedPosition)
+                { Diagnostic(s, command, "checkpoint", "skipped-obsolete-result"); return; }
                 bool saved = false;
                 if (checkpoint is JsonElement value)
                     TryBookmark(s, () => saved = bookmarks.Save(s.UserId, s.Disc, s.Id, playback, value, s.DurationSeconds.HasValue));
                 s.BookmarkStatus = saved ? "saved" : "unavailable";
+                Diagnostic(s, command, "checkpoint", saved ? "saved" : "unavailable", saved ? checkpoint : null);
                 if (saved) s.LastReportedPosition = s.LastSavedPosition = position;
                 // Saving user data must not invalidate the menu command whose
                 // final position we are saving. DVD state revisions stay separate.
             }
         }
-        catch (TimeoutException) { lock (s.Sync) if (s.Playback == playback && !s.ResourcesReleased) s.BookmarkStatus = "unavailable"; }
+        catch (TimeoutException)
+        {
+            lock (s.Sync) if (s.Playback == playback && !s.ResourcesReleased) s.BookmarkStatus = "unavailable";
+            Diagnostic(s, command, "checkpoint", "timed-out");
+        }
         finally { lock (s.Sync) s.CheckpointRequests.Remove(command.RequestId); }
     }
 

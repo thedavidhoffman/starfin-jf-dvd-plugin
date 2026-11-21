@@ -218,6 +218,9 @@
                     <button is="emby-button" type="button" id="logOlder" class="raised" disabled>Load older entries</button>
                     <button is="emby-button" type="button" id="logClear" class="raised">Clear Log</button>
                     <label style="display:inline-flex;align-items:center;gap:.5em;margin:.5em 1em"><input type="checkbox" id="logTechnical" /> Show technical details</label>
+                    <label style="display:block;margin:.5em 0"><input type="checkbox" id="playbackDiagnostics" disabled /> Enable playback diagnostics</label>
+                    <p>Records HLS requests and resume-position updates in the plugin and Jellyfin logs. Applies immediately to active playback; leave off during normal use.</p>
+                    <p id="playbackDiagnosticsMessage" role="status"></p>
                     <p id="logMessage" role="status"></p>
                     <pre id="logContent" tabindex="0" style="max-height:30em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere"></pre>
                 </section>
@@ -935,6 +938,7 @@
             content.scrollTop = top; content.scrollLeft = left;
         }
         async function readLog(older) {
+            if (!older) loadPlaybackDiagnostics();
             var ticket = ++logTicket, life = epoch;
             el('logOlder').disabled = true; text('logMessage', 'Loading log…');
             try {
@@ -952,6 +956,35 @@
         });
         el('logRefresh').addEventListener('click', function () { readLog(false); });
         el('logTechnical').addEventListener('change', renderLog);
+        var diagnosticsSaving = false, diagnosticsTicket = 0;
+        async function loadPlaybackDiagnostics() {
+            if (diagnosticsSaving) return;
+            var ticket = ++diagnosticsTicket, life = epoch;
+            el('playbackDiagnostics').disabled = true;
+            try {
+                var settings = await api('GET', 'PlaybackDiagnostics');
+                if (!active || life !== epoch || ticket !== diagnosticsTicket) return;
+                el('playbackDiagnostics').checked = settings.enabled;
+                el('playbackDiagnostics').disabled = false;
+                text('playbackDiagnosticsMessage', '');
+            } catch (error) { if (active && life === epoch && ticket === diagnosticsTicket) text('playbackDiagnosticsMessage', errorMessage(error)); }
+        }
+        el('playbackDiagnostics').addEventListener('change', async function () {
+            var life = epoch, enabled = el('playbackDiagnostics').checked;
+            diagnosticsSaving = true; diagnosticsTicket++; el('playbackDiagnostics').disabled = true;
+            try {
+                var settings = await api('PUT', 'PlaybackDiagnostics', { enabled: enabled });
+                if (!active || life !== epoch) return;
+                el('playbackDiagnostics').checked = settings.enabled;
+                text('playbackDiagnosticsMessage', settings.enabled ? 'Playback diagnostics enabled.' : 'Playback diagnostics disabled.');
+            } catch (error) {
+                if (active && life === epoch) { el('playbackDiagnostics').checked = !enabled; text('playbackDiagnosticsMessage', errorMessage(error)); }
+            } finally {
+                diagnosticsSaving = false;
+                if (active && life === epoch) el('playbackDiagnostics').disabled = false;
+                else if (active) loadPlaybackDiagnostics();
+            }
+        });
         el('logOlder').addEventListener('click', function () { readLog(true); });
         el('logClear').addEventListener('click', async function () {
             if (!window.confirm('Clear the current and previous operation logs? Scanning will continue and new entries will still be logged.')) return;
@@ -964,7 +997,10 @@
             } catch (error) { if (life === epoch) text('logMessage', errorMessage(error)); }
             finally { if (life === epoch) el('logClear').disabled = false; }
         });
-            return { dispose: function () { logTicket++; }, reset: function () { el('logClear').disabled = false; } };
+            return { dispose: function () { logTicket++; }, reset: function () {
+                el('logClear').disabled = false;
+                if (!el('starfinLogsPanel').hidden) loadPlaybackDiagnostics();
+            } };
         }
         var logController = createLogController();
         page.addEventListener('pageshow', async function () {

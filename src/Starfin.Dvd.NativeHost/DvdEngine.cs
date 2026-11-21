@@ -47,7 +47,12 @@ sealed partial class DvdEngine : IDisposable
         logger = (_, level, format, _) => Console.Error.WriteLine($"libdvdnav[{level}]: {Marshal.PtrToStringUTF8(format)}");
         OpenDisc();
         try { ConfigureResume(config); RestoreCheckpoint(); }
-        catch { CloseDisc(); throw; }
+        catch
+        {
+            if (config.TryGetProperty("resume", out var resume) && resume.ValueKind == JsonValueKind.Object)
+                Console.Error.WriteLine("DVD bookmark resume: restoration failed");
+            CloseDisc(); throw;
+        }
     }
 
     private void OpenDisc()

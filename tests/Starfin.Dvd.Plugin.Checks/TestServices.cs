@@ -2,7 +2,7 @@ using System.Reflection;
 public class TestPaths : DispatchProxy
 {
     public string Root { get; set; } = "";
-    protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => targetMethod?.Name is "get_TempDirectory" or "get_DataPath" or "get_CachePath"
+    protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) => targetMethod?.Name is "get_TempDirectory" or "get_DataPath" or "get_CachePath" or "get_PluginsPath" or "get_PluginConfigurationsPath"
         ? Root : throw new NotSupportedException(targetMethod?.Name);
 }
 

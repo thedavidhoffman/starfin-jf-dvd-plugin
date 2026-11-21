@@ -2,6 +2,7 @@ import ctypes
 import hashlib
 import json
 import shutil
+import xml.etree.ElementTree as ET
 from pathlib import Path
 import zipfile
 
@@ -15,7 +16,7 @@ assert lib.starfin_checkpoint_version() == 1
 manifest = dict(category='General', changelog='Fix Linux scans rejected by the scanner extraction wrapper. Includes packaged-helper regression coverage.',
     description='DVD ISO support for Starfin clients.', guid='ac620b96-557e-44ee-874f-59d66172a67b',
     name='Starfin DVD', overview='DVD ISO support for compatible Starfin clients', owner='Starfin',
-    targetAbi='12.0.0.0', version='0.1.62.0', imagePath='plugin-image.png',
+    targetAbi='12.0.0.0', version=ET.parse(root / 'src/Starfin.Dvd.Plugin/Starfin.Dvd.Plugin.csproj').findtext('.//Version') + '.0', imagePath='plugin-image.png',
     assemblies=sorted(p.name for p in stage.glob('*.dll')))
 (stage / 'meta.json').write_text(json.dumps(manifest, indent=2) + '\n')
 build = dict(checkpointAbi=1, libdvdnav='7.0.0', runtime='linux-x64',

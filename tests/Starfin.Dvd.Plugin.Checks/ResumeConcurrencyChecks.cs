@@ -18,6 +18,66 @@ static class ResumeConcurrencyChecks
             catch (PlaybackException e) { Check(e.Code == code, "Expected " + code + ", received " + e.Code); }
         }
 
+        var logField = typeof(DvdSessionManager).GetField("log", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var previousLog = logField.GetValue(manager);
+        bool diagnosticsEnabled = false;
+        var capture = new DiagnosticLogger();
+        var diagnosticLog = new OperationLog(paths, capture, () => diagnosticsEnabled);
+        logField.SetValue(manager, diagnosticLog);
+        try
+        {
+            using var f = new Fixture(manager, store, disc, paths, user);
+            var controller = new DvdSessionController(manager) { ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext
+                { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext() } };
+            var media = controller.Media(Guid.Parse(disc.DiscId), f.Id, f.Playback, "index.m3u8");
+            Check(media is Microsoft.AspNetCore.Mvc.UnauthorizedResult && capture.Messages.Count == 0, "Diagnostics disabled preserves HLS rejection without verbose logging");
+            diagnosticsEnabled = true;
+            controller.Media(Guid.Parse(disc.DiscId), f.Id, f.Playback, "index.m3u8");
+            Check(capture.Messages.Any(m => m.Contains("hls-request") && m.Contains("401")), "HLS status logged when diagnostics enabled");
+            const string token = "diagnostic-test-token";
+            f.Set("Owner", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token))));
+            controller.HttpContext.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+                [new System.Security.Claims.Claim("Jellyfin-Token", token)], "test"));
+            string mediaDirectory = Path.Combine(f.Get<string>("Directory"), f.Playback.ToString("N"));
+            Directory.CreateDirectory(mediaDirectory);
+            File.WriteAllBytes(Path.Combine(mediaDirectory, "segment-1.ts"), new byte[2048]);
+            File.WriteAllText(Path.Combine(mediaDirectory, "index.m3u8"), "#EXTM3U\n");
+            Check(controller.Media(Guid.Parse(disc.DiscId), f.Id, f.Playback, "segment-1.ts") is Microsoft.AspNetCore.Mvc.FileContentResult,
+                "Diagnostic HLS segment retains its response");
+            Check(controller.Media(Guid.Parse(disc.DiscId), f.Id, f.Playback, "index.m3u8") is Microsoft.AspNetCore.Mvc.FileContentResult,
+                "Diagnostic HLS playlist retains its response");
+            Check(controller.Media(Guid.Parse(disc.DiscId), f.Id, f.Playback, "segment-999.ts") is Microsoft.AspNetCore.Mvc.ObjectResult { StatusCode: 503 },
+                "Diagnostic missing media retains retry status");
+            Check(capture.Messages.All(m => !m.Contains(token)), "HLS authentication token excluded");
+            f.Set("Owner", "resume-check");
+            Check(capture.Messages.Any(m => m.Contains("response-prepared") && m.Contains("2048")), "HLS log identifies prepared bytes without claiming delivery");
+            f.Set("LastSavedPosition", 0d);
+            var throttled = f.Request("progress", 1);
+            await f.Send(throttled);
+            await f.Send(throttled);
+            Check(capture.Messages.Any(m => m.Contains("skipped-save-interval")) && capture.Messages.Any(m => m.Contains("duplicate")), "Throttled and duplicate reports explained");
+            var save = f.Request("progress", 20);
+            var pending = f.Send(save); await f.ReadRequest(); f.Reply(save, checkpoint); await pending;
+            Check(capture.Messages.Any(m => m.Contains("\"outcome\":\"saved\"") && m.Contains("3271.3") && m.Contains("reportedStreamPositionSeconds\":20")), "Saved DVD position distinguished from reported stream position");
+            var rejected = f.Request("progress", 40);
+            pending = f.Send(rejected); await f.ReadRequest(); f.Reply(rejected, null); await pending;
+            Check(capture.Messages.Any(m => m.Contains("\"outcome\":\"unavailable\"")), "Unavailable checkpoint logged");
+            var timeout = f.Request("progress", 60);
+            pending = f.Send(timeout); await f.ReadRequest(); await pending;
+            Check(capture.Messages.Any(m => m.Contains("timed-out")), "Checkpoint timeout logged");
+            var stale = f.Request("progress", 70); stale.PlaybackId = Guid.NewGuid();
+            await Reject(f.Send(stale), "stale-playback");
+            Check(capture.Messages.Any(m => m.Contains("stale-playback")), "Stale playback report logged");
+            Check(capture.Messages.All(m => !m.Contains("resume-check") && !m.Contains(Convert.ToBase64String(checkpoint.GetProperty("Native").GetBytesFromBase64()))), "Diagnostics exclude owner token and native checkpoint payload");
+            diagnosticsEnabled = false;
+            int before = capture.Messages.Count;
+            await f.Send(f.Request("progress", 21));
+            manager.LogMediaRequest(Guid.Parse(disc.DiscId), f.Id, f.Playback, "segment-2.ts", 200, 2048, 1);
+            Check(capture.Messages.Count == before, "Disabling diagnostics affects the active session immediately");
+            Check(diagnosticLog.Read(null, 500).Lines.Any(l => l.Contains("hls-request")), "Diagnostics also reach plugin operation log");
+        }
+        finally { logField.SetValue(manager, previousLog); }
+
         // Hold the helper reply so the duplicate really overlaps the final save.
         using (var f = new Fixture(manager, store, disc, paths, user))
         {
@@ -89,6 +149,15 @@ static class ResumeConcurrencyChecks
             Check(f.Get<double>("LastSavedPosition") == 15, "Continuation can replace progress once mapping is valid");
         }
         Console.WriteLine($"Resume concurrency checks passed: {count}");
+    }
+
+    private sealed class DiagnosticLogger : Microsoft.Extensions.Logging.ILogger<OperationLog>
+    {
+        public List<string> Messages { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel level) => true;
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel level, Microsoft.Extensions.Logging.EventId id,
+            TState state, Exception? exception, Func<TState, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
     }
 
     private sealed class Fixture : IDisposable

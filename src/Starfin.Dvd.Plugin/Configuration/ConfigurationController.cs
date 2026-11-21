@@ -11,6 +11,28 @@ namespace Starfin.Dvd.Plugin.Configuration;
 [Route("Starfin/Dvd/Configuration")]
 public sealed class ConfigurationController(DvdFfmpegDiscovery discovery) : ControllerBase
 {
+    public sealed record DiagnosticsSettings(bool Enabled);
+
+    [HttpGet("PlaybackDiagnostics")]
+    public IActionResult PlaybackDiagnostics()
+    {
+        Response.Headers.CacheControl = "no-store";
+        return new JsonResult(new DiagnosticsSettings(Plugin.Instance?.Configuration.EnablePlaybackDiagnostics == true), LibraryStore.Json);
+    }
+
+    [HttpPut("PlaybackDiagnostics")]
+    public IActionResult SetPlaybackDiagnostics([FromBody] DiagnosticsSettings settings)
+    {
+        var plugin = Plugin.Instance ?? throw new InvalidOperationException("Plugin is unavailable.");
+        lock (plugin)
+        {
+            bool previous = plugin.Configuration.EnablePlaybackDiagnostics;
+            plugin.Configuration.EnablePlaybackDiagnostics = settings.Enabled;
+            try { plugin.SaveConfiguration(); }
+            catch { plugin.Configuration.EnablePlaybackDiagnostics = previous; throw; }
+        }
+        return PlaybackDiagnostics();
+    }
     [HttpGet("About")]
     public IActionResult About([FromServices] ImportPaths paths)
     {
