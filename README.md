@@ -125,6 +125,30 @@ Linux x64 installation instructions will follow when its package is available.
 The ZIP includes the DVD-capable FFmpeg and native DVD navigation dependencies;
 you do not need to install a separate FFmpeg.
 
+DVD H.264 encoding follows Jellyfin's hardware acceleration backend and hardware
+encoding switch. Windows supports QSV, NVENC, and AMF; unsupported backends use
+software. The plugin tests its own FFmpeg with CPU filters and the selected encoder
+before use, and follows the configured QSV device. ISO reading, DVD decoding,
+deinterlacing, scaling, subtitles, and highlight extraction remain on the CPU.
+Scan logs and session logs report requested settings/device, fresh probes versus
+cached results, the applied encoder, and fallback reasons. Each FFmpeg launch
+(probe, image, menu video, playback, or retry) logs its executable, working directory,
+and exact argument array as JSON. Long commands use numbered parts with a shared
+ID to avoid log-entry truncation; concatenate those parts to recover the JSON.
+These are diagnostic arguments, not a shell command to paste directly. Settings are
+read for each disc processed and each new playback session; existing scanned media
+is reused without forcing a rescan just because the encoder settings changed.
+
+Hardware output uses a separate bitrate profile (6 Mbps for menus, 8 Mbps for
+playback, capped at 8 Mbps) and can be larger than software CRF output. Failed scan
+encodes retry in software. Playback startup can retry from up to 16 MiB of buffered
+input before video is published; failures after playback begins are reported
+normally rather than restarting already-presented video. Capability results expire
+after 30 minutes (5 minutes for failures) and are invalidated by relevant settings
+or FFmpeg path, size, or modification-time changes. The native helper keeps its own
+cache for the session. GPU/driver availability and container permissions still
+determine whether the selected backend can be used.
+
 ### Install on Windows
 
 1. Obtain `Starfin.Dvd.Plugin-<version>-win-x64.zip`. If building it yourself,

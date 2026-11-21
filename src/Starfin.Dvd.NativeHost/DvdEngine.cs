@@ -8,6 +8,8 @@ using Starfin.Dvd;
 sealed partial class DvdEngine : IDisposable
 {
     private readonly string iso, ffmpeg, root;
+    private readonly Starfin.Dvd.DvdEncodingPreferences encodingPreferences = new();
+    private bool softwareEncodingOnly;
     private readonly object outputGate = new();
     private JsonObject? lastEvent;
     private Guid? menuInstance;
@@ -37,6 +39,8 @@ sealed partial class DvdEngine : IDisposable
         iso = config.GetProperty("iso").GetString()!;
         ffmpeg = config.GetProperty("ffmpeg").GetString()!;
         root = config.GetProperty("output").GetString()!;
+        encodingPreferences = config.TryGetProperty("encoding", out var encodingConfig)
+            ? encodingConfig.Deserialize<Starfin.Dvd.DvdEncodingPreferences>() ?? new() : new();
         ReadMenuTiming(config);
         if (!OperatingSystem.IsWindows() || !Environment.Is64BitProcess) throw new PlatformNotSupportedException("Windows x64 is required.");
         Native.SetDllDirectory(AppContext.BaseDirectory);
@@ -467,8 +471,9 @@ sealed partial class DvdEngine : IDisposable
         BeginCheckpointTimeline(first);
         string directory = Path.Combine(root, playback.ToString("N")); Directory.CreateDirectory(directory);
         var subpicture = DvdSubpicture.Select(first.Subtitle, first.Palette, first.Domain == 2);
-        using var output = new DvdTranscoder(ffmpeg, directory, first.Audio, first.AudioFormat, token, subpicture);
-        var process = output.Process; encoder = process;
+        var encoding = softwareEncodingOnly ? Starfin.Dvd.DvdEncodingPlan.Software("Earlier hardware failure in this session.")
+            : await Starfin.Dvd.DvdEncodingPolicy.Shared.SelectAsync(ffmpeg, encodingPreferences, true, token, log: Console.Error.WriteLine);
+        using var output = new DvdTranscoder(ffmpeg, directory, first.Audio, first.AudioFormat, token, subpicture, encoding, p => encoder = p);
         state = "preparingPlayback";
         Emit(new { state, playbackId = playback, title = first.Title, titleSet = first.Vts,
             pgc = first.Pgc, domain = first.Domain, chapter = first.Chapter, audio = first.Audio,
@@ -485,9 +490,9 @@ sealed partial class DvdEngine : IDisposable
                 while (paused) await Task.Delay(100, token);
                 if (point.Event is 0 or 7)
                 {
-                    await process.StandardInput.BaseStream.WriteAsync(point.Data.AsMemory(0, point.Length), token);
+                    await output.WriteAsync(point.Data.AsMemory(0, point.Length), token);
                     if (ReferenceEquals(point, first) && subpicture is not null)
-                        await process.StandardInput.BaseStream.WriteAsync(subpicture.InitializationPacket(point.Data.AsSpan(0, point.Length)), token);
+                        await output.WriteAsync(subpicture.InitializationPacket(point.Data.AsSpan(0, point.Length)), token);
                     eventCount = 0; eventWatch.Restart();
                 }
                 if (!ready && output.Ready())
@@ -505,7 +510,7 @@ sealed partial class DvdEngine : IDisposable
             state = "awaitingCompletion";
             Emit(new { state, playbackId = playback, encodingComplete = true });
         }
-        finally { encoder = null; }
+        finally { softwareEncodingOnly |= output.UsedSoftwareFallback; encoder = null; }
     }
 
     // Each encoder has a fixed stream/palette selection. End the unit before a

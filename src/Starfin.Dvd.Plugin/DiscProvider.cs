@@ -31,6 +31,7 @@ public sealed class ServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<IDvdDiscProvider>(s => s.GetRequiredService<ScannedDiscProvider>());
         serviceCollection.AddSingleton<MenuLoopManager>();
         serviceCollection.AddSingleton<DvdFfmpegDiscovery>();
+        serviceCollection.AddSingleton<DvdEncodingSettings>();
         serviceCollection.AddHostedService<DvdReaderWarmup>();
         serviceCollection.AddSingleton<ImportPaths>();
         serviceCollection.AddSingleton<LibraryStore>();

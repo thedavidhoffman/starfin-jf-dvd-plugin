@@ -5,7 +5,7 @@ using Starfin.Dvd.Plugin.Configuration;
 namespace Starfin.Dvd.Plugin.Import;
 
 public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, OperationLog log,
-    DvdFfmpegDiscovery discovery, MetadataService? metadata = null) : IHostedService
+    DvdFfmpegDiscovery discovery, MetadataService? metadata = null, DvdEncodingSettings? encodingSettings = null) : IHostedService
 {
     private readonly object _gate = new();
     private CancellationTokenSource? _cancel;
@@ -209,7 +209,7 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
             disc.State = "scanning"; disc.Error = null; Persist();
             void Progress(string message)
             {
-                Set(s => s with { Stage = message });
+                if (!DvdEncodingLog.IsDiagnostic(message)) Set(s => s with { Stage = message });
                 log.Write(message.StartsWith("Asset failed", StringComparison.Ordinal) ? "ERROR" : "INFO", message, library.Id, disc.Id, disc.Name, library.Name);
             }
             Directory.CreateDirectory(staging);
@@ -240,7 +240,9 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
                 Progress("Reading menu video through native DVD reader");
                 string helper = Path.Combine(Path.GetDirectoryName(typeof(LibraryScanner).Assembly.Location)!, "dvdnav", "Starfin.Dvd.NativeHost.exe");
                 await using var extraction = new NativeMenuExtraction(helper, file, scratch);
-                int failures = await MenuAssetProcessor.ExportAsync(inspector, manifest, staging, scratch, ffmpeg, Progress, token, extraction.ExtractAsync).ConfigureAwait(false);
+                var encoding = await DvdEncodingPolicy.Shared.SelectAsync(ffmpeg, encodingSettings?.Snapshot() ?? new(), false, token, log: Progress).ConfigureAwait(false);
+                int failures = await MenuAssetProcessor.ExportAsync(inspector, manifest, staging, scratch, ffmpeg, Progress, token,
+                    extraction.ExtractAsync, encoding: encoding).ConfigureAwait(false);
                 if (failures != 0) throw new IOException($"{failures} menu assets failed conversion. Previous results retained; see log.");
             }
             Progress("Preparing native DVD session assets");

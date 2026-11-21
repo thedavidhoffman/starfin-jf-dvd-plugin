@@ -28,6 +28,7 @@ public sealed partial class DvdSessionManager : IDisposable
     private readonly IDvdDiscProvider provider;
     private readonly DvdPlaybackSource source;
     private readonly OperationLog log;
+    private readonly DvdEncodingSettings? encodingSettings;
     private readonly string root;
     private readonly Timer timer;
     private readonly CancellationTokenRegistration stopping;
@@ -35,9 +36,10 @@ public sealed partial class DvdSessionManager : IDisposable
     public string HelperPath { get; } = Path.Combine(Path.GetDirectoryName(typeof(DvdSessionManager).Assembly.Location)!, "dvdnav", "Starfin.Dvd.NativeHost.exe");
     public bool Available => OperatingSystem.IsWindows() && File.Exists(HelperPath);
 
-    public DvdSessionManager(IDvdDiscProvider provider, DvdPlaybackSource source, OperationLog log, IApplicationPaths paths, IHostApplicationLifetime lifetime, DvdBookmarkStore? bookmarks = null)
+    public DvdSessionManager(IDvdDiscProvider provider, DvdPlaybackSource source, OperationLog log, IApplicationPaths paths, IHostApplicationLifetime lifetime, DvdBookmarkStore? bookmarks = null, DvdEncodingSettings? encodingSettings = null)
     {
         this.provider = provider; this.source = source; this.log = log;
+        this.encodingSettings = encodingSettings;
         this.bookmarks = bookmarks ?? new DvdBookmarkStore(new ImportPaths(paths), log);
         root = Path.Combine(paths.TempDirectory, "starfin-dvd-sessions"); Directory.CreateDirectory(root);
         foreach (string directory in Directory.EnumerateDirectories(root))
@@ -99,7 +101,8 @@ public sealed partial class DvdSessionManager : IDisposable
                     videoManagerMenus = vmg,
                     titleSets = sets.EnumerateArray().Select(s => new { number = s.GetProperty("number"), menus = s.GetProperty("menus") }).ToArray()
                 } : null;
-            File.WriteAllText(configuration, JsonSerializer.Serialize(new { iso = session.Disc.SourcePath, ffmpeg = session.Ffmpeg, output = session.Directory, menuTiming, checkpointEnabled = userId != Guid.Empty, resume }));
+            File.WriteAllText(configuration, JsonSerializer.Serialize(new { iso = session.Disc.SourcePath, ffmpeg = session.Ffmpeg,
+                encoding = encodingSettings?.Snapshot() ?? new(), output = session.Directory, menuTiming, checkpointEnabled = userId != Guid.Empty, resume }));
             var start = new ProcessStartInfo(HelperPath) { WorkingDirectory = Path.GetDirectoryName(HelperPath)!, UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
             start.ArgumentList.Add(configuration);
@@ -274,16 +277,18 @@ public sealed partial class DvdSessionManager : IDisposable
     }
     private async Task DrainErrors(Session s)
     {
-        var buffer = new char[1024];
         try
         {
-            int count;
-            while ((count = await s.Process!.StandardError.ReadAsync(buffer.AsMemory())) > 0)
+            while (await s.Process!.StandardError.ReadLineAsync() is string line)
+            {
                 lock (s.Sync)
                 {
-                    string tail = s.LastDiagnostic + new string(buffer, 0, count);
+                    string tail = s.LastDiagnostic + line + "\n";
                     s.LastDiagnostic = tail.Length > 1024 ? tail[^1024..] : tail;
                 }
+                if (line.StartsWith("DVD playback encoder:", StringComparison.Ordinal) || DvdEncodingLog.IsDiagnostic(line))
+                    log.Write("INFO", line, disc: Guid.Parse(s.Disc.DiscId), name: s.Disc.Name);
+            }
         }
         catch (IOException) { }
     }

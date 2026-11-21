@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using Starfin.Dvd;
 
 if (args.FirstOrDefault() == "--highlight-iso") { await MenuHighlightChecks.Scan(args); return; }
+if (args.FirstOrDefault() == "--encoding-ffmpeg") { await EncodingPolicyChecks.Ffmpeg(args[1], args[2]); return; }
 int passed = 0;
 void Check(bool condition, string name)
 {
@@ -101,5 +102,6 @@ sector.AsSpan(0, 986).CopyTo(packedSector.AsSpan(14));
 Check(NavReader.ParseSector(packedSector, 8)?.Buttons[0].X == 100, "PCI after pack header decoded");
 MenuAssetSelectionChecks.Run(Check);
 MenuHighlightChecks.Run(Check);
+await EncodingPolicyChecks.Run(Check);
 foreach (string manifestPath in args) MenuAssetSelectionChecks.Saved(manifestPath, Check);
 Console.WriteLine($"{passed} parser and asset-selection checks passed.");

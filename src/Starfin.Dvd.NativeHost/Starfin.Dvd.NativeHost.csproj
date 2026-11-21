@@ -4,6 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Starfin.Dvd.Core/DvdEncodingPolicy.cs" Link="DvdEncodingPolicy.cs" />
     <Compile Include="../Starfin.Dvd.Core/DvdPalette.cs" Link="DvdPalette.cs" />
     <Compile Include="../Starfin.Dvd.Core/NavReader.cs" Link="NavReader.cs" />
     <Compile Include="../Starfin.Dvd.Core/Models.cs" Link="Models.cs" />

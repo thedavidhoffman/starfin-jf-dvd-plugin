@@ -32,7 +32,7 @@ try {
     $managed = Join-Path $nativeRoot 'sources/managed/src'
     New-Item -ItemType Directory -Force (Join-Path $managed 'Starfin.Dvd.NativeHost'), (Join-Path $managed 'Starfin.Dvd.Core') | Out-Null
     Get-ChildItem src/Starfin.Dvd.NativeHost -File | Copy-Item -Destination (Join-Path $managed 'Starfin.Dvd.NativeHost')
-    Copy-Item src/Starfin.Dvd.Core/NavReader.cs, src/Starfin.Dvd.Core/Models.cs, src/Starfin.Dvd.Core/DvdPalette.cs (Join-Path $managed 'Starfin.Dvd.Core')
+    Copy-Item src/Starfin.Dvd.Core/NavReader.cs, src/Starfin.Dvd.Core/Models.cs, src/Starfin.Dvd.Core/DvdPalette.cs, src/Starfin.Dvd.Core/DvdEncodingPolicy.cs (Join-Path $managed 'Starfin.Dvd.Core')
     Copy-Item src/Starfin.Dvd.Plugin/LICENSE (Join-Path $nativeRoot 'sources/managed')
     Copy-Item -LiteralPath 'src/Starfin.Dvd.Plugin/bin/Release/net10.0/Starfin.Dvd.Plugin.dll' -Destination $packageRoot
     $scannerAssemblies = @('Starfin.Dvd.Core.dll', 'DiscUtils.Core.dll', 'DiscUtils.Iso9660.dll', 'DiscUtils.Streams.dll', 'DiscUtils.Udf.dll', 'LTRData.Extensions.dll')
@@ -47,11 +47,11 @@ try {
     $upstreamDirectory = [IO.Path]::GetFileNameWithoutExtension($provenance.archive)
     Copy-Item -LiteralPath (Join-Path $bundledRoot "upstream/$upstreamDirectory/LICENSE.txt") -Destination $ffmpegRoot
     $manifest = [ordered]@{
-        category = 'General'; changelog = 'Continue scanning discs with reversed cell sector ranges, preserving authored navigation with warnings and unknown timing for affected PGCs. Invalid menu ranges are excluded from extraction. Includes prior highlight fallback fixes; replace the complete dvdnav folder.'
+        category = 'General'; changelog = 'Follow Jellyfin hardware-encoding preferences for DVD H.264 encoding, validate the selected encoder, and fall back to software during scan or playback startup failures. Log capability probes, cache results, encoder selection, and exact FFmpeg arguments. Replace the complete dvdnav folder.'
         description = 'Play DVD ISO images through the Starfin Roku client for Jellyfin, with interactive original DVD menus, chapter navigation, audio selection, and access to bonus features. Starfin DVD handles DVD processing and streaming on your Jellyfin server.'
         guid = 'ac620b96-557e-44ee-874f-59d66172a67b'
         name = 'Starfin DVD'; overview = 'DVD ISO support for compatible Starfin clients'
-        owner = 'Starfin'; targetAbi = '12.0.0.0'; version = '0.1.60.0'
+        owner = 'Starfin'; targetAbi = '12.0.0.0'; version = '0.1.61.0'
         imagePath = 'plugin-image.png'
         # Jellyfin recursively loads every DLL unless this list is supplied.
         # Native libraries and the isolated helper must only load in its process.
@@ -62,7 +62,7 @@ try {
     }
     # Windows PowerShell's Set-Content -Encoding UTF8 adds a BOM, which Jellyfin rejects.
     [IO.File]::WriteAllText((Join-Path $packageRoot 'meta.json'), ($manifest | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
-    $zip = Join-Path $projectRoot "artifacts/Starfin.Dvd.Plugin-0.1.60-$Runtime.zip"
+    $zip = Join-Path $projectRoot "artifacts/Starfin.Dvd.Plugin-0.1.61-$Runtime.zip"
     # Keep NOTICE.md and WINDOWS-PACKAGE.md in the project, not in distributed ZIPs.
     $files = (@('Starfin.Dvd.Plugin.dll', 'ffmpeg', 'dvdnav', 'LICENSE', 'meta.json', 'plugin-image.png') + $scannerAssemblies) | ForEach-Object { Join-Path $packageRoot $_ }
     Compress-Archive -LiteralPath $files -DestinationPath $zip -Force

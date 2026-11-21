@@ -24,6 +24,16 @@ string? Option(string name) { int i = Array.IndexOf(args, name); return i >= 0 &
 builder.WebHost.UseTestServer();
 builder.Logging.ClearProviders();
 new ServiceRegistrator().RegisterServices(builder.Services, null!);
+var encodingConfig = System.Reflection.DispatchProxy.Create<MediaBrowser.Controller.Configuration.IServerConfigurationManager, TestEncodingConfiguration>();
+builder.Services.AddSingleton(encodingConfig);
+var encodingSettings = new DvdEncodingSettings(encodingConfig);
+var mutableEncoding = ((TestEncodingConfiguration)(object)encodingConfig).Options;
+mutableEncoding.HardwareAccelerationType = MediaBrowser.Model.Entities.HardwareAccelerationType.qsv;
+mutableEncoding.EnableHardwareEncoding = true; mutableEncoding.QsvDevice = "2";
+if (encodingSettings.Snapshot() is not { Backend: "qsv", Enabled: true, QsvDevice: "2" }) throw new Exception("Jellyfin encoding settings not followed");
+mutableEncoding.EnableHardwareEncoding = false;
+if (encodingSettings.Snapshot().Enabled) throw new Exception("Updated Jellyfin settings not observed");
+Console.WriteLine("PASS Jellyfin encoding preferences and settings refresh");
 string? catalogData = Option("--catalog-data");
 if (catalogData is not null)
     builder.Services.AddSingleton(new Starfin.Dvd.Plugin.Import.ImportPaths(catalogData, Path.GetFullPath("artifacts/client-checks-scratch")));

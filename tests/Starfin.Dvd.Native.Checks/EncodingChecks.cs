@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
+using Starfin.Dvd;
 
 static class EncodingChecks
 {
@@ -19,31 +20,43 @@ static class EncodingChecks
         string palette = string.Join(',', Enumerable.Repeat("ffffff", 16));
         var baseline = new DvdSubpicture(0, false, palette);
         var results = new Dictionary<string, double[]>();
-        foreach (string scenario in new[] { "enabled", "forced-only", "absent", "late", "palette-red" })
+        DvdEncodingPlan? availableHardware = null;
+        foreach (string backend in new[] { "qsv", "nvenc", "amf" })
+        {
+            var plan = await DvdEncodingPolicy.Shared.SelectAsync(ffmpeg, new(backend, true), true, default);
+            Console.WriteLine("Hardware probe: " + plan.Reason);
+            if (plan.Hardware) availableHardware ??= plan;
+        }
+        var scenarios = new List<string> { "enabled", "forced-only", "absent", "late", "palette-red", "hardware-fallback" };
+        if (availableHardware is not null) scenarios.Add("hardware");
+        foreach (string scenario in scenarios)
         {
             string dir = Path.Combine(root, scenario); Directory.CreateDirectory(dir);
             var settings = baseline with { ForcedOnly = scenario == "forced-only" };
             if (scenario == "palette-red") settings = settings with { Palette = string.Join(',', Enumerable.Repeat("ff0000", 16)) };
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            using (var output = new DvdTranscoder(ffmpeg, dir, 0, 0, timeout.Token, settings))
+            var encoding = scenario == "hardware-fallback" ? new DvdEncodingPlan("invalid_hardware_encoder", [], "", "Injected startup failure")
+                : scenario == "hardware" ? availableHardware : null;
+            using (var output = new DvdTranscoder(ffmpeg, dir, 0, 0, timeout.Token, settings, encoding))
             {
-                var input = output.Process.StandardInput.BaseStream;
                 int header = 14 + (media[13] & 7);
-                await input.WriteAsync(media.AsMemory(0, header), timeout.Token);
-                await input.WriteAsync(settings.InitializationPacket(nav), timeout.Token);
+                await output.WriteAsync(media.AsMemory(0, header), timeout.Token);
+                await output.WriteAsync(settings.InitializationPacket(nav), timeout.Token);
                 if (scenario != "absent")
                 {
                     // Future timestamps deliberately arrive before video; the
                     // filter must still pass early video and clear at stop time.
-                    if (scenario != "late") await input.WriteAsync(Packet(start + 90000, false), timeout.Token);
-                    await input.WriteAsync(Packet(start + (scenario == "late" ? 7u : 4u) * 90000, true), timeout.Token);
+                    if (scenario != "late") await output.WriteAsync(Packet(start + 90000, false), timeout.Token);
+                    await output.WriteAsync(Packet(start + (scenario == "late" ? 7u : 4u) * 90000, true), timeout.Token);
                 }
-                await input.WriteAsync(media.AsMemory(header), timeout.Token);
+                await output.WriteAsync(media.AsMemory(header), timeout.Token);
                 var startup = Stopwatch.StartNew();
                 bool ready;
                 while (!(ready = output.Ready()) && startup.Elapsed < TimeSpan.FromSeconds(10)) await Task.Delay(50, timeout.Token);
                 NativeChecks.Expect(ready, scenario + " publishes before stdin EOF, including sparse subtitles");
                 await output.CompleteAsync(timeout.Token);
+                NativeChecks.Expect(output.UsedSoftwareFallback == (scenario == "hardware-fallback"), scenario + " expected fallback behavior");
+                Console.WriteLine($"PLAYBACK BENCHMARK scenario={scenario} encoderCpuMs={output.Process.TotalProcessorTime.TotalMilliseconds:F0}");
             }
             string playlist = Path.Combine(dir, "index.m3u8");
             NativeChecks.Expect(File.ReadAllText(playlist).Contains("#EXT-X-ENDLIST"), scenario + " HLS completes");
@@ -65,6 +78,29 @@ static class EncodingChecks
         NativeChecks.Expect(White("enabled", 3), "Enabled also shows forced bitmap");
         NativeChecks.Expect(results["absent"].All(v => v < 10), "Absent subtitle packets leave video transparent throughout");
         NativeChecks.Expect(!White("late", 0) && !White("late", 3) && White("late", 5) && !White("late", 6), "Late caption does not hold first video and clears");
+        NativeChecks.Expect(results["hardware-fallback"].Zip(results["enabled"]).All(p => Math.Abs(p.First - p.Second) < 2), "Hardware startup fallback replays complete video and subtitle input");
+        if (availableHardware is not null)
+            NativeChecks.Expect(!White("hardware", 0) && White("hardware", 1) && !White("hardware", 2) && White("hardware", 3), "Hardware encoder preserves subtitle start/stop timing");
+        string cancelDirectory = Path.Combine(root, "cancelled"); Directory.CreateDirectory(cancelDirectory);
+        using var cancel = new CancellationTokenSource();
+        using (var output = new DvdTranscoder(ffmpeg, cancelDirectory, 0, 0, cancel.Token, encoding:
+            new DvdEncodingPlan("invalid_hardware_encoder", [], "", "Cancellation check")))
+        {
+            cancel.Cancel();
+            try { await output.WriteAsync(media, cancel.Token); throw new Exception("Playback cancellation ignored"); }
+            catch (OperationCanceledException) { NativeChecks.Expect(!output.UsedSoftwareFallback, "Playback cancellation never starts software retry"); }
+        }
+        if (availableHardware is not null)
+        {
+            string dir = Path.Combine(root, "published-failure"); Directory.CreateDirectory(dir);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            using var output = new DvdTranscoder(ffmpeg, dir, 0, 0, timeout.Token, encoding: availableHardware);
+            await output.WriteAsync(media, timeout.Token);
+            while (!output.Ready()) await Task.Delay(50, timeout.Token);
+            output.Process.Kill(true); await output.Process.WaitForExitAsync(timeout.Token);
+            try { await output.CompleteAsync(timeout.Token); throw new Exception("Injected failure was not reported"); }
+            catch (IOException) { NativeChecks.Expect(!output.UsedSoftwareFallback, "Published playback is never restarted or rewound for software fallback"); }
+        }
         Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(results));
     }
 

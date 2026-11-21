@@ -10,7 +10,8 @@ public static class MenuAssetProcessor
 
     public static async Task<int> ExportAsync(DiscInspector inspector, DiscManifest manifest, string output,
         string scratch, string ffmpeg, Action<string> progress, CancellationToken cancellationToken,
-        Func<MenuAsset, string, CancellationToken, Task>? extract = null, bool inspectionLayout = false)
+        Func<MenuAsset, string, CancellationToken, Task>? extract = null, bool inspectionLayout = false,
+        DvdEncodingPlan? encoding = null)
     {
         string imageFolder = inspectionLayout ? "assets" : "images";
         string videoFolder = inspectionLayout ? "assets" : "menus";
@@ -18,6 +19,8 @@ public static class MenuAssetProcessor
         Directory.CreateDirectory(Path.Combine(output, videoFolder));
         Directory.CreateDirectory(scratch);
         int failures = 0;
+        encoding ??= DvdEncodingPlan.Software();
+        progress($"DVD scan encoder: {encoding.Encoder}. {encoding.Reason}");
         var selected = MenuAssetSelection.Select(manifest);
         progress($"Preparing {selected.Count} menu assets; {manifest.MenuAssets.Count - selected.Count} cells left for native DVD navigation/playback");
         int index = 0;
@@ -36,7 +39,7 @@ public static class MenuAssetProcessor
                 else await extract(asset, vob, cancellationToken).ConfigureAwait(false);
                 async Task Frame(string time) => await RunAsync(ffmpeg,
                     ["-i", vob, "-ss", time, "-map", "0:v:0", "-frames:v", "1", "-vf",
-                     "bwdif=mode=send_frame,scale=w='trunc(576*dar/2)*2':h=576:out_range=full,setsar=1,format=yuvj420p", image], cancellationToken);
+                     "bwdif=mode=send_frame,scale=w='trunc(576*dar/2)*2':h=576:out_range=full,setsar=1,format=yuvj420p", image], cancellationToken, progress, "menu frame");
                 string seek = asset.Seconds > 3 ? "2" : "0";
                 await Frame(seek).ConfigureAwait(false);
                 bool sparse = !HasData(image);
@@ -50,13 +53,8 @@ public static class MenuAssetProcessor
                 else if (asset.Seconds >= 3)
                 {
                     progress($"Encoding full menu video {asset.Id} ({index}/{selected.Count}, {asset.Seconds:F1}s source)");
-                    await RunAsync(ffmpeg, ["-i", vob, "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
-                        "-vf", "bwdif=mode=send_frame,scale=w='trunc(576*dar/2)*2':h=576,setsar=1",
-                        "-c:v", "libx264", "-preset", "fast", "-crf", "22", "-pix_fmt", "yuv420p",
-                        "-r", "30", "-fps_mode", "cfr", "-g", "60", "-keyint_min", "60", "-sc_threshold", "0",
-                        "-bf", "0", "-flags", "+cgop", "-x264-params", "open-gop=0",
-                        "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", video], cancellationToken).ConfigureAwait(false);
-                    if (!HasData(video)) throw new IOException("No menu video could be decoded.");
+                    encoding = await EncodeVideoAsync(ffmpeg, vob, video, encoding, progress, cancellationToken,
+                        fallback => encoding = fallback).ConfigureAwait(false);
                     asset.PreviewVideo = videoFolder + "/" + asset.Id + ".mp4";
                 }
             }
@@ -77,16 +75,47 @@ public static class MenuAssetProcessor
         return failures;
     }
 
+    internal static async Task<DvdEncodingPlan> EncodeVideoAsync(string ffmpeg, string vob, string video,
+        DvdEncodingPlan encoding, Action<string> progress, CancellationToken cancellationToken,
+        Action<DvdEncodingPlan>? onFallback = null)
+    {
+        async Task Encode() => await RunAsync(ffmpeg, [.. encoding.DeviceArguments, "-i", vob, "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
+            "-vf", "bwdif=mode=send_frame,scale=w='trunc(576*dar/2)*2':h=576,setsar=1" + encoding.FilterSuffix,
+            .. encoding.VideoArguments(false),
+            "-r", "30", "-fps_mode", "cfr", "-g", "60", "-keyint_min", "60", "-sc_threshold", "0",
+            "-bf", "0", "-flags", "+cgop", "-force_key_frames", "expr:gte(t,n_forced*2)",
+            .. (encoding.Hardware ? Array.Empty<string>() : new[] { "-x264-params", "open-gop=0" }),
+            "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", video], cancellationToken, progress, "menu video " + encoding.Encoder).ConfigureAwait(false);
+        try
+        {
+            await Encode().ConfigureAwait(false);
+            if (!HasData(video)) throw new IOException("No menu video could be decoded.");
+        }
+        catch (IOException e) when (encoding.Hardware && !cancellationToken.IsCancellationRequested)
+        {
+            progress($"DVD scan encoder {encoding.Encoder} failed; retrying with libx264: {e.Message}");
+            encoding = DvdEncodingPlan.Software("Hardware encode failed for this disc.");
+            // Persist the disc-wide choice even if cleanup or the software retry fails.
+            onFallback?.Invoke(encoding);
+            File.Delete(video);
+            await Encode().ConfigureAwait(false);
+        }
+        if (!HasData(video)) throw new IOException("No menu video could be decoded.");
+        return encoding;
+    }
+
     private static bool HasData(string path) => File.Exists(path) && new FileInfo(path).Length > 0;
 
-    private static async Task RunAsync(string executable, string[] arguments, CancellationToken cancellationToken)
+    private static async Task RunAsync(string executable, string[] arguments, CancellationToken cancellationToken, Action<string> log, string purpose)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromMinutes(30));
         var start = new ProcessStartInfo(executable)
         { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
         foreach (var argument in new[] { "-hide_banner", "-loglevel", "error", "-nostdin", "-y" }.Concat(arguments))
             start.ArgumentList.Add(argument);
+        DvdEncodingLog.Command(log, purpose, start);
         using var process = new Process { StartInfo = start };
         if (!process.Start()) throw new IOException("Could not start the DVD reader.");
         Task<string> errors = DrainAsync(process.StandardError);
