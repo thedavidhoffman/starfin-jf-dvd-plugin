@@ -80,7 +80,12 @@ public sealed class IfoReader(byte[] data, Action<string>? warning = null)
         {
             int c = o + cellOffset + i * 24, p = o + positionOffset + i * 4;
             uint first = U32(c + 8), last = U32(c + 20);
-            if (last < first) throw new InvalidDataException("Reversed cell sector range.");
+            if (last < first)
+            {
+                string message = $"Reversed cell sector range in PGC {number} at IFO offset {o}, cell {i + 1}: first {first}, last {last}. Authored cell retained; range cannot be extracted.";
+                if (warning is null) throw new InvalidDataException(message);
+                warning(message);
+            }
             parsedCells.Add(new(i + 1, DvdTime(Bytes(c + 4, 4)), first, last, U16(p), U8(p + 3),
                 (U8(c) >> 4) & 3, U8(c) >> 6, U8(c + 2), U8(c + 3)));
         }
@@ -171,7 +176,7 @@ public sealed class IfoReader(byte[] data, Action<string>? warning = null)
                 result.Add(new(result.Count + 1, pgcNumber, program, startCell, null));
                 continue;
             }
-            double? seconds = pgc.Cells.Any(c => c.BlockType != 0) || pgc.PlaybackMode != 0 ? null :
+            double? seconds = pgc.Cells.Any(c => c.BlockType != 0 || c.LastSector < c.FirstSector) || pgc.PlaybackMode != 0 ? null :
                 Math.Round(pgc.Cells.Where(c => c.Number < startCell).Sum(c => c.Seconds), 6);
             result.Add(new(result.Count + 1, pgcNumber, program, startCell, seconds));
         }

@@ -47,11 +47,11 @@ try {
     $upstreamDirectory = [IO.Path]::GetFileNameWithoutExtension($provenance.archive)
     Copy-Item -LiteralPath (Join-Path $bundledRoot "upstream/$upstreamDirectory/LICENSE.txt") -Destination $ffmpegRoot
     $manifest = [ordered]@{
-        category = 'General'; changelog = 'Use rectangle highlights when optional highlight extraction encounters malformed MPEG packets or exceeds the variant limit, preserving menu media and allowing the disc scan to continue. Includes the malformed program mapping fix; replace the complete dvdnav folder.'
+        category = 'General'; changelog = 'Continue scanning discs with reversed cell sector ranges, preserving authored navigation with warnings and unknown timing for affected PGCs. Invalid menu ranges are excluded from extraction. Includes prior highlight fallback fixes; replace the complete dvdnav folder.'
         description = 'Play DVD ISO images through the Starfin Roku client for Jellyfin, with interactive original DVD menus, chapter navigation, audio selection, and access to bonus features. Starfin DVD handles DVD processing and streaming on your Jellyfin server.'
         guid = 'ac620b96-557e-44ee-874f-59d66172a67b'
         name = 'Starfin DVD'; overview = 'DVD ISO support for compatible Starfin clients'
-        owner = 'Starfin'; targetAbi = '12.0.0.0'; version = '0.1.59.0'
+        owner = 'Starfin'; targetAbi = '12.0.0.0'; version = '0.1.60.0'
         imagePath = 'plugin-image.png'
         # Jellyfin recursively loads every DLL unless this list is supplied.
         # Native libraries and the isolated helper must only load in its process.
@@ -62,7 +62,7 @@ try {
     }
     # Windows PowerShell's Set-Content -Encoding UTF8 adds a BOM, which Jellyfin rejects.
     [IO.File]::WriteAllText((Join-Path $packageRoot 'meta.json'), ($manifest | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
-    $zip = Join-Path $projectRoot "artifacts/Starfin.Dvd.Plugin-0.1.59-$Runtime.zip"
+    $zip = Join-Path $projectRoot "artifacts/Starfin.Dvd.Plugin-0.1.60-$Runtime.zip"
     # Keep NOTICE.md and WINDOWS-PACKAGE.md in the project, not in distributed ZIPs.
     $files = (@('Starfin.Dvd.Plugin.dll', 'ffmpeg', 'dvdnav', 'LICENSE', 'meta.json', 'plugin-image.png') + $scannerAssemblies) | ForEach-Object { Join-Path $packageRoot $_ }
     Compress-Archive -LiteralPath $files -DestinationPath $zip -Force

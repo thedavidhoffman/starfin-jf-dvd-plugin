@@ -61,12 +61,15 @@ public sealed class DiscInspector : IDisposable
             var chapters = readers[vts].Chapters(localTitle, set.ProgramChains);
             var pgcs = chapters.Select(x => x.Pgc).Distinct().ToList();
             var pgc = pgcs.Count == 1 ? set.ProgramChains.Single(x => x.Number == pgcs[0]) : null;
-            bool linear = pgc != null && pgc.PlaybackMode == 0 && pgc.Cells.All(c => c.BlockType == 0)
+            bool reversedCells = set.ProgramChains.Where(c => pgcs.Contains(c.Number))
+                .Any(c => c.Cells.Any(cell => cell.LastSector < cell.FirstSector));
+            bool linear = !reversedCells && pgc != null && pgc.PlaybackMode == 0 && pgc.Cells.All(c => c.BlockType == 0)
                 && pgc.ProgramStartCells.All(c => c >= 1 && c <= pgc.Cells.Count) && (manager.U8(p) & 0x40) == 0;
             titles.Add(new() { Number = i + 1, TitleSet = vts, TitleWithinSet = localTitle, Angles = manager.U8(p + 1),
                 PlaybackFlags = manager.U8(p), DeclaredChapterCount = manager.U16(p + 2), Chapters = chapters, Pgcs = pgcs,
                 LinearDurationSeconds = linear ? pgc!.Seconds : null,
-                DurationBasis = linear ? "Single sequential PGC declared duration; navigation commands not executed." : "Nonlinear or multiple-PGC title: no duration inferred." });
+                DurationBasis = reversedCells ? "Reversed cell sector range in a referenced PGC: chapter timing and linear duration unavailable."
+                    : linear ? "Single sequential PGC declared duration; navigation commands not executed." : "Nonlinear or multiple-PGC title: no duration inferred." });
         }
         var main = titles.Where(t => t.LinearDurationSeconds > 60).MaxBy(t => t.LinearDurationSeconds);
         foreach (var t in titles)
@@ -76,24 +79,8 @@ public sealed class DiscInspector : IDisposable
         }
         var menus = manager.Menus(manager.SectorPointer(0xc8));
         var assets = new Dictionary<string, MenuAsset>();
-        void AddAssets(int vts, List<MenuLanguage> languages)
-        {
-            string vob = vts == 0 ? @"\VIDEO_TS\VIDEO_TS.VOB" : $@"\VIDEO_TS\VTS_{vts:00}_0.VOB";
-            foreach (var language in languages)
-            foreach (var pgc in language.ProgramChains)
-            foreach (var cell in pgc.Cells)
-            {
-                string id = $"menu-vts{vts:00}-s{cell.FirstSector}-e{cell.LastSector}";
-                if (!assets.TryGetValue(id, out var asset))
-                {
-                    asset = new() { Id = id, TitleSet = vts, SourceFile = vob, FirstSector = cell.FirstSector,
-                        LastSector = cell.LastSector, Seconds = cell.Seconds };
-                    assets.Add(id, asset);
-                }
-                asset.UsedBy.Add($"{language.Language}/pgc{pgc.Number}/cell{cell.Number}");
-            }
-        }
-        AddAssets(0, menus); foreach (var set in sets) AddAssets(set.Number, set.Menus);
+        AddMenuAssets(assets, 0, menus, structureWarnings);
+        foreach (var set in sets) AddMenuAssets(assets, set.Number, set.Menus, structureWarnings);
         timing?.Invoke("ifoReadAndStructureMs", clock.Elapsed.TotalMilliseconds);
         clock.Restart();
         progress?.Invoke("Scanning menus");
@@ -117,6 +104,30 @@ public sealed class DiscInspector : IDisposable
             manifest.Warnings.Add($"Title {t.Number}: declared chapter count differs from PTT table.");
         return manifest;
     }
+    internal static void AddMenuAssets(Dictionary<string, MenuAsset> assets, int vts,
+        List<MenuLanguage> languages, List<string> warnings)
+    {
+        string vob = vts == 0 ? @"\VIDEO_TS\VIDEO_TS.VOB" : $@"\VIDEO_TS\VTS_{vts:00}_0.VOB";
+        foreach (var language in languages)
+        foreach (var pgc in language.ProgramChains)
+        foreach (var cell in pgc.Cells)
+        {
+            if (cell.LastSector < cell.FirstSector)
+            {
+                warnings.Add($"VTS {vts}, {language.Language}/pgc{pgc.Number}/cell{cell.Number}: reversed cell sector range {cell.FirstSector}..{cell.LastSector}; menu asset skipped.");
+                continue;
+            }
+            string id = $"menu-vts{vts:00}-s{cell.FirstSector}-e{cell.LastSector}";
+            if (!assets.TryGetValue(id, out var asset))
+            {
+                asset = new() { Id = id, TitleSet = vts, SourceFile = vob, FirstSector = cell.FirstSector,
+                    LastSector = cell.LastSector, Seconds = cell.Seconds };
+                assets.Add(id, asset);
+            }
+            asset.UsedBy.Add($"{language.Language}/pgc{pgc.Number}/cell{cell.Number}");
+        }
+    }
+
     public void Extract(MenuAsset asset, string destination, CancellationToken cancellationToken = default)
     {
         using var input = fs.OpenFile(asset.SourceFile, FileMode.Open, FileAccess.Read);

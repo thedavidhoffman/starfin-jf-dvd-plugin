@@ -50,6 +50,29 @@ Check(preservedChapters.Count == 2 && preservedChapters[0].StartSecondsInPgc == 
     && preservedChapters[1] is { Number: 2, Program: 2, StartCell: 0, StartSecondsInPgc: null }
     && mappingWarnings.Count == 2, "Invalid chapter retains numbering without fabricated timing");
 Reject(() => new IfoReader(chapterBytes).Chapters(1, [malformedPgc]), "Strict chapter parsing rejects invalid cell");
+bytes[237] = 2; U32(248, 32862); U32(260, 27846);
+Reject(() => new IfoReader(bytes).ProgramChain(0, 1), "Strict parsing rejects reversed cell sectors");
+var rangeWarnings = new List<string>();
+var reversedPgc = new IfoReader(bytes, rangeWarnings.Add).ProgramChain(0, 1);
+Check(reversedPgc.Cells.Count == 2 && reversedPgc.ProgramStartCells.SequenceEqual([1, 2])
+    && reversedPgc.Cells[0] is { Number: 1, FirstSector: 32862, LastSector: 27846 }
+    && reversedPgc.Cells[1] is { Number: 2, FirstSector: 10, LastSector: 19 }
+    && rangeWarnings.Single().Contains("PGC 1 at IFO offset 0, cell 1"),
+    "Tolerant parsing preserves reversed sectors and cell/program numbering with context");
+var reversedChapters = new IfoReader(chapterBytes, rangeWarnings.Add).Chapters(1, [reversedPgc]);
+Check(reversedChapters.Select(c => c.StartCell).SequenceEqual([1, 2])
+    && reversedChapters.All(c => c.StartSecondsInPgc is null),
+    "Reversed PGC has no inferred chapter times, including chapters after invalid cell");
+var rangeAssets = new Dictionary<string, MenuAsset>();
+DiscInspector.AddMenuAssets(rangeAssets, 1, [new("en", 0, [reversedPgc])], rangeWarnings);
+Check(rangeAssets.Count == 1 && rangeAssets.Values.Single() is { FirstSector: 10, LastSector: 19 }
+    && rangeAssets.Values.Single().UsedBy.SequenceEqual(["en/pgc1/cell2"])
+    && reversedPgc.Cells.Count == 2 && rangeWarnings.Last().Contains("menu asset skipped"),
+    "Reversed menu cell excluded from extraction while valid cell and authored structure survive");
+U32(248, 0); U32(260, 9);
+var validChapters = new IfoReader(chapterBytes).Chapters(1, [new IfoReader(bytes).ProgramChain(0, 1)]);
+Check(validChapters.Select(c => c.StartSecondsInPgc).SequenceEqual(new double?[] { 0, 1 }),
+    "Valid sequential chapter timing remains unchanged");
 var sector = new byte[2048];
 sector[2] = 1; sector[3] = 0xbf; sector[4] = 3; sector[5] = 0xd4;
 int pci = 7;
