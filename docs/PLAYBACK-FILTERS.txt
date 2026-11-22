@@ -1,0 +1,157 @@
+DVD playback filter API
+=======================
+
+All routes use the existing Jellyfin authentication and session ownership rules.
+Prepend Jellyfin's configured base path when applicable.
+
+GET /Starfin/Dvd/Filters
+Returns defaultFilterId (none), filters [{id, name, description}], and
+capabilities.videoFilters. The catalog contains the 12 retained Slang presets
+plus None. Descriptions are English text for client display.
+
+GET /Starfin/Dvd/Info
+Retains version and homeImageTag and returns the same capabilities.videoFilters
+object as Filters. Both endpoints require authentication and use no-store.
+Example:
+{"capabilities":{"videoFilters":{"state":"available",
+ "message":"Video filters are available.","checkedAtUtc":"2026-11-22T15:00:00Z"}}}
+
+The shared status has exactly state, message, and checkedAtUtc (explicit null
+while checking). States: checking, available, unavailable. Detailed failures
+are logged on the server, not exposed as paths or raw errors in this response.
+
+One background probe starts with Jellyfin, rendering two generated 320x240
+frames through the bundled Slang executable and Grain preset. Linux uses the
+same driver-discovery wrapper as playback. The probe has a 10-second deadline
+and terminates its process tree on timeout/shutdown. Success is cached until
+server restart. Failure is cached for five minutes, then the next capability
+request triggers one background retry. Concurrent requests share that job.
+
+This is a basic renderer compatibility check, not a per-preset certification
+or real-time performance benchmark. An available renderer can still encounter
+playback failures. None remains selectable and requires no Slang/Vulkan probe
+result. Keep the full list visible if useful, disabling shader choices until
+the state is available. Capability requests do not wait for the render test.
+
+New shader-enabled sessions and actual changes to a shader return 503
+filters-checking or 409 filters-unavailable when appropriate, before creating
+a session or sending a filter change to the native helper. The current stream
+is retained. Existing successful request replays and same-filter no-ops remain
+idempotent. Selecting None continues to obey normal checkpoint/position rules.
+
+POST /Starfin/Dvd/Discs/{discId}/Sessions
+Existing fields requestId and startMode remain unchanged. Optional filterId
+selects a catalog ID. Missing filterId means none. Unknown IDs return 400.
+Example: {"requestId":"<uuid>","startMode":"normal","filterId":"newpixie"}
+The choice belongs to this session and survives DVD navigation. It is not a
+saved user preference. Authored menus and their separate highlights stay
+unfiltered. There is no automatic cycling or on-screen preset label.
+
+POST /Starfin/Dvd/Discs/{discId}/Sessions/{sessionId}/Commands
+Example:
+{"requestId":"<uuid>","action":"setFilter","revision":12,
+ "filterId":"grain","playbackId":"<current uuid>","positionSeconds":37.2}
+
+Use the current revision and a new requestId. An exact successful request retry
+is idempotent. Reusing that ID with different fields is rejected. Refresh after
+409 stale-revision/stale-playback rather than resending an outdated selection.
+
+Changing the filter during title playback always restores a checkpoint and
+creates a new playbackId/URL, including shader -> shader changes. There is no
+in-place switching option or restart flag. Supply the current playbackId and
+player positionSeconds for every actual title filter change. Selecting the
+same filter is a no-op. Selections made in menus apply to subsequent title
+playback without restarting the menu.
+
+A fresh stream avoids waiting for already-buffered frames of the previous
+shader. It incurs ordinary replacement-stream startup and may rewind up to
+2.5 seconds. Actual startup delay depends on shader and encoder initialization
+and server speed. Unavailable checkpoint restoration rejects the request while
+retaining the existing stream and selection. Pause, native audio/subtitle state,
+and the saved menu-return state use the existing checkpoint restoration path.
+
+None -> shader or shader -> None changes the resolution and replaces the stream.
+The current playbackId and finite, nonnegative positionSeconds from the PLAYER
+are required for every title filter change. Do not use encoder progress. None retains
+DVD pixel dimensions/aspect and source timing; shaders use aspect-correct
+1440x1080 or 1920x1080 output at 30000/1001 fps.
+
+Before interruption, the native helper locates and validates a restorable DVD VM
+checkpoint. If unavailable, 409 filter-checkpoint-unavailable leaves the stream
+and selection unchanged. Checkpoints are conservative: playback may rewind up
+to 2.5 seconds. This is not exact-frame seeking. The title/audio/subtitle/DVD
+register state and saved menu checkpoint are restored, and pause is preserved.
+
+The accepted replacement initially reports state starting with no playback.
+Poll as usual; when a new playbackId/URL becomes playable, replace the client
+media source and honor paused. The replacement media timeline starts at zero;
+do NOT seek it to the old positionSeconds. Send subsequent playback events
+against the new playbackId and its local player position.
+
+Snapshots include filter:
+  selectedId: requested session preference
+  appliedId: last filter rendered in this playback unit (may be absent)
+  pending: selected preference differs from the last reported applied filter
+  playbackId: current unit (may be absent)
+  appliesFromSeconds: first output-frame position for appliedId (may be absent)
+The applied timestamp describes encoder output, not the viewer's wall clock.
+Menus can have a pending title preference until title playback begins.
+
+Session snapshots also include a separate top-level filterChange field:
+  null before any admitted setFilter command
+  {requestId, state, errorCode, message} afterward
+States are pending, accepted, and rejected. errorCode and message are explicit
+null for pending/accepted; rejected contains a machine-readable error and a
+user-facing message. Request IDs are UUIDs. Changes advance session revision.
+
+This tracks command acknowledgment, NOT whether the effect is visible. It stays
+pending across a filter-change-pending timeout and changes when the late native
+reply arrives. Accepted means the choice was accepted, even if filter.pending
+is still true because the replacement renderer has not produced frames yet. Rejected means the command
+failed; use errorCode/message instead of inferring failure from selectedId.
+
+The latest terminal result remains until the next admitted filter command,
+including a same-filter no-op (accepted immediately). Validation/capability
+errors and commands blocked by an outstanding request return ordinary HTTP
+errors without replacing this object. Session termination resolves an
+outstanding command as rejected/session-ended while its snapshot is retained.
+Successful request retries retain existing idempotency. An exact retry of the
+latest rejected command repeats its error without resending it to the helper.
+To make another attempt, refresh session state and use a new requestId.
+
+After a timeout, poll the session statusPath every 1-2 seconds while awaiting
+acknowledgment. Match filterChange.requestId to your submitted requestId:
+- pending: continue polling; do not submit another change.
+- accepted: stop waiting for acknowledgment; follow normal playback replacement
+  and selected/applied rendering handling.
+- rejected: stop waiting, display message, and synchronize the picker to selectedId.
+A different ID means this field describes another request; it is not proof of
+your request's result. Serialize changes in the client and consume each outcome
+before issuing another. This field is a latest-command status, not a history.
+A terminal/expired session stops polling and follows normal session recovery.
+
+The API waits for native acknowledgment. A 503 filter-change-pending means the
+request may still complete; poll status. Navigation/another selection is blocked
+until acknowledgment, but ending the session remains available. This prevents
+an uncertain change from silently mutating a newer playback generation.
+
+Hardware encoder startup fallback retains the selected Slang filter while
+retrying software encoding. Shader failures never silently substitute None or
+libplacebo. The old libplacebo and FFmpeg experiments remain parked in
+DvdTranscoder; automatic preset cycling is retained only for explicit offline
+test/experiment entry points.
+
+Validation
+----------
+Plugin checks exercise the catalog and session selection/rejection transitions.
+Native checks --ffmpeg validate unfiltered subtitles and hardware fallback.
+Offline renderer checks (not the live session switching policy):
+Native checks --filters <ffmpeg> <fresh-output-folder> exercise a 28-second
+synthetic HLS stream, holding one preset beyond 15 seconds and then applying two
+changes; they verify frame counts, process continuity and selected-shader
+software-encoder retry.
+tests/filter-vm-check.py <helper> <ffmpeg> <synthetic-smoke.iso> <output-folder>
+uses the synthetic menu-movie -> title ISO produced by scripts/linux/smoke.sh
+to exercise paused None -> shader -> shader -> None native checkpoint transitions
+and rejection with an unavailable checkpoint.
+These do not replace frontend/Roku or Synology device testing.

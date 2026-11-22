@@ -29,12 +29,15 @@ PY
     meson compile -C "$source/build"
     meson install -C "$source/build"
 done
+python3 /repo/scripts/linux/prepare-slang.py
+export VK_DRIVER_FILES="${VK_DRIVER_FILES:-/out/test-vulkan/lvp.json}"
+export LD_LIBRARY_PATH=/out/test-vulkan/lib
 cd /work/repo
 dotnet build src/Starfin.Dvd.Plugin -c Release
 dotnet publish src/Starfin.Dvd.NativeHost -c Release -r linux-x64 --self-contained true -o /work/helper
 stage=/out/package
 mkdir -p "$stage/dvdnav/sources/managed/src" "$stage/ffmpeg"
-cp /work/helper/* "$stage/dvdnav/"
+cp -r /work/helper/. "$stage/dvdnav/"
 for lib in libdvdnav.so.4 libdvdread.so.8 libdvdcss.so.2; do
     cp -L "/work/prefix/lib/$lib" "$stage/dvdnav/$lib"
     patchelf --set-rpath '$ORIGIN' "$stage/dvdnav/$lib"
@@ -43,7 +46,7 @@ cp /repo/tools/dvdnav/win-x64/sources/*.tar.gz /repo/tools/dvdnav/checkpoint.c /
 cp -r /repo/src/Starfin.Dvd.NativeHost "$stage/dvdnav/sources/managed/src/"
 find "$stage/dvdnav/sources/managed/src/Starfin.Dvd.NativeHost" -type d \( -name bin -o -name obj \) -prune -exec rm -rf '{}' +
 mkdir -p "$stage/dvdnav/sources/managed/src/Starfin.Dvd.Core"
-cp /repo/src/Starfin.Dvd.Core/{DvdEncodingPolicy,DvdPalette,NavReader,Models}.cs "$stage/dvdnav/sources/managed/src/Starfin.Dvd.Core/"
+cp /repo/src/Starfin.Dvd.Core/{DvdEncodingPolicy,DvdFilterCatalog,DvdPalette,NavReader,Models}.cs "$stage/dvdnav/sources/managed/src/Starfin.Dvd.Core/"
 cp /repo/src/Starfin.Dvd.Plugin/LICENSE "$stage/dvdnav/sources/managed/"
 mkdir -p "$stage/dvdnav/licenses"
 for component in libdvdcss-1.6.0 libdvdread-7.1.1 libdvdnav-7.0.0; do cp "/work/native/$component/COPYING" "$stage/dvdnav/licenses/$component.txt"; done
@@ -67,8 +70,15 @@ cp /repo/src/Starfin.Dvd.Plugin/LICENSE "$stage/"
 cp /repo/src/Starfin.Dvd.Plugin/Assets/plugin-image.png "$stage/"
 chmod 755 "$stage/dvdnav/Starfin.Dvd.NativeHost" "$stage/ffmpeg/ffmpeg" "$stage/ffmpeg/ffmpeg.bin"
 dotnet run --project tests/Starfin.Dvd.Checks -c Release
-dotnet run --project tests/Starfin.Dvd.Native.Checks -c Release -- --ffmpeg "$stage/ffmpeg/ffmpeg" /out/encoding-checks
+dotnet run --project tests/Starfin.Dvd.Native.Checks -c Release
+if [ "${STARFIN_RUN_LEGACY_GPU_CHECKS:-0}" = 1 ]; then
+    dotnet run --project tests/Starfin.Dvd.Native.Checks -c Release -- --ffmpeg "$stage/ffmpeg/ffmpeg" /out/encoding-checks
+else
+    echo "Legacy libplacebo GPU subtitle/fallback tests require hardware Vulkan; not run by this CPU-only Slang build."
+fi
 bash /repo/scripts/linux/smoke.sh
 dotnet publish tests/Starfin.Dvd.Checks -c Release -r linux-x64 --self-contained true -o /out/wrapper-checks
 /out/wrapper-checks/Starfin.Dvd.Checks --native-extraction "$stage/dvdnav/Starfin.Dvd.NativeHost" /out/smoke/test.iso /out/smoke/wrapper
+dotnet publish tests/Starfin.Dvd.Native.Checks -c Release -r linux-x64 --self-contained true -o /out/native-checks
+python3 /repo/scripts/linux/check-slang.py
 python3 /repo/scripts/linux/package.py

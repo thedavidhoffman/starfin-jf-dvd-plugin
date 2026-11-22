@@ -30,6 +30,11 @@ public sealed partial class DvdSessionManager
         lock (s.Sync)
         {
             if (command.RequestId == Guid.Empty) throw Error(400, "request-id-required", "A command requestId is required.");
+            if (s.LastFilterChange is { State: "rejected" } rejected && rejected.RequestId == command.RequestId)
+            {
+                if (rejected.Fingerprint != JsonSerializer.Serialize(command)) throw Error(409, "request-id-conflict", "Command identity was reused.");
+                throw Error(rejected.StatusCode, rejected.ErrorCode!, rejected.Message!);
+            }
             if (s.Commands.TryGetValue(command.RequestId, out var prior))
             {
                 if (prior != JsonSerializer.Serialize(command)) throw Error(409, "request-id-conflict", "Command identity was reused.");
@@ -55,6 +60,7 @@ public sealed partial class DvdSessionManager
                 }
             }
         }
+        if (command.Action == "setFilter") return await SetFilterAsync(s, command);
         if (save) await SaveBookmark(s, command);
         return Command(owner, discId, id, command);
     }

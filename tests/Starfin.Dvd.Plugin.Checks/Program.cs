@@ -12,6 +12,9 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Starfin.Dvd.Plugin;
 
+if (args.Length == 2 && args[0] == "--filter-probe-child") { await FilterCapabilityChecks.Child(args[1]); return; }
+if (args.Length == 3 && args[0] is "--measure-filter-probe" or "--measure-filter-unavailable") { await FilterCapabilityChecks.Measure(args[1], args[2], args[0] == "--measure-filter-probe"); return; }
+
 // Isolated pipe peer for resume transaction checks; never opens a DVD or encoder.
 if (args.Contains("--resume-command-sink"))
 {
@@ -19,11 +22,13 @@ if (args.Contains("--resume-command-sink"))
     return;
 }
 
+await FilterCapabilityChecks.Run();
 var builder = WebApplication.CreateBuilder();
 string? Option(string name) { int i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
 builder.WebHost.UseTestServer();
 builder.Logging.ClearProviders();
 new ServiceRegistrator().RegisterServices(builder.Services, null!);
+builder.Services.AddSingleton(await FilterCapabilityChecks.Ready());
 var encodingConfig = System.Reflection.DispatchProxy.Create<MediaBrowser.Controller.Configuration.IServerConfigurationManager, TestEncodingConfiguration>();
 builder.Services.AddSingleton(encodingConfig);
 var encodingSettings = new DvdEncodingSettings(encodingConfig);
@@ -60,6 +65,45 @@ app.UseAuthorization();
 app.MapControllers();
 await app.StartAsync();
 using var client = app.GetTestClient();
+if ((await client.GetAsync("/jellyfin/Starfin/Dvd/Filters")).StatusCode != HttpStatusCode.Unauthorized) throw new Exception("Filter catalog requires authentication");
+client.DefaultRequestHeaders.Add("X-Test-User", "filter-check");
+using (var catalog = JsonDocument.Parse(await client.GetStringAsync("/jellyfin/Starfin/Dvd/Filters")))
+{
+    var value = catalog.RootElement;
+    using var info = JsonDocument.Parse(await client.GetStringAsync("/jellyfin/Starfin/Dvd/Info"));
+    if (info.RootElement.GetProperty("capabilities").GetRawText() != value.GetProperty("capabilities").GetRawText())
+        throw new Exception("Info and Filters capability shapes must match");
+    var capability = value.GetProperty("capabilities").GetProperty("videoFilters");
+    if (capability.GetProperty("state").GetString() != "available" || capability.EnumerateObject().Count() != 3)
+        throw new Exception("Unexpected filter capability fields");
+    if (value.GetProperty("defaultFilterId").GetString() != "none" || value.GetProperty("filters").GetArrayLength() != 13 ||
+        value.GetProperty("filters").EnumerateArray().Any(x => x.TryGetProperty("path", out _))) throw new Exception("Invalid filter catalog");
+    var expectedDescriptions = new Dictionary<string, string>
+    {
+        ["none"] = "Plays the video without an added visual effect.",
+        ["grain"] = "Adds animated film grain, especially in darker areas.",
+        ["mono"] = "Converts the picture to black and white.",
+        ["saturation"] = "Boosts color intensity for a more vivid picture.",
+        ["crt-tv"] = "Recreates a classic television with curved edges, scanlines, color bleed, and static.",
+        ["eink"] = "Simulates a paper display with limited gray tones and refresh ghosting.",
+        ["amber-terminal"] = "An amber monochrome display with scanlines, glow, and lingering image trails.",
+        ["green-terminal"] = "A green monochrome display with scanlines, glow, and lingering image trails.",
+        ["paper-terminal"] = "A crisp white monochrome display with scanlines and lighter glow and image trails.",
+        ["pvm-grille"] = "A sharp broadcast-monitor look with fine scanlines and subtle highlight glow.",
+        ["soft-crt"] = "Softens the picture with gentle glow, scanlines, and film grain.",
+        ["chroma-shift"] = "Adds colored fringes near the edges of the picture.",
+        ["newpixie"] = "Recreates an aged CRT display with curved edges, rolling scanlines, blur, and ghosting.",
+    };
+    foreach (var filter in value.GetProperty("filters").EnumerateArray())
+    {
+        string id = filter.GetProperty("id").GetString()!;
+        if (!expectedDescriptions.Remove(id, out var expected) || filter.GetProperty("description").GetString() != expected)
+            throw new Exception("Incorrect filter description: " + id);
+    }
+    if (expectedDescriptions.Count != 0) throw new Exception("Missing filter descriptions");
+    Console.WriteLine("PASS selectable filter catalog");
+}
+client.DefaultRequestHeaders.Remove("X-Test-User");
 try
 {
     if (args.Contains("--highlight-only"))

@@ -1,0 +1,10 @@
+{
+  "version": "v0.1.0-build.14",
+  "url": "https://github.com/SteveCastle/slangfx/releases/download/v0.1.0-build.14/slangfx-v0.1.0-build.14-windows-x86_64.zip",
+  "archiveSha256": "354e33190c5f9706bcbf51b1f1710a4c21c8ffc11ec35b6d19b09e811653a6d1",
+  "files": {
+    "LICENSE": "1e26ebe0cb37140c33af64579236a2ed68c2e277e9e5935ebb5849c516848b88",
+    "shaderc_shared.dll": "ff7eb3639f2c72e99b0d904af13401ff994c6471446b1e8792fe4c9250bb3d17",
+    "slangfx.exe": "91583da0ad4fa662a33a7b2539addc3a653230660aec782d8bd2420ca13d860f"
+  }
+}

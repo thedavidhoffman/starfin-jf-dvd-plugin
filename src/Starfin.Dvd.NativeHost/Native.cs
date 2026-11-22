@@ -22,6 +22,7 @@ static class Native
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate void Logger(nint context, int level, nint format, nint arguments);
     [StructLayout(LayoutKind.Sequential)] public struct LogCallbacks { public nint Log; }
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern int dvdnav_open2(out nint h, nint context, ref LogCallbacks callbacks, [MarshalAs(UnmanagedType.LPUTF8Str)] string path);
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern byte dvdnav_get_video_aspect(nint h);
     const string Dll = "libdvdnav-4.dll";
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern int starfin_checkpoint_version();
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)] public static extern int starfin_checkpoint_disc_id(nint h, [Out] byte[] id);

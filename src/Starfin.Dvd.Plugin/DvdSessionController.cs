@@ -10,8 +10,8 @@ namespace Starfin.Dvd.Plugin;
 [Route("Starfin/Dvd/Discs/{discId:guid}/Sessions")]
 public sealed class DvdSessionController(DvdSessionManager sessions) : ControllerBase
 {
-    public sealed class StartRequest { public Guid RequestId { get; set; } public string StartMode { get; set; } = "normal"; }
-    [HttpPost] public IActionResult Start(Guid discId, [FromBody] StartRequest request) => Execute(owner => StatusCode(201, sessions.Start(owner, discId.ToString("D"), request.RequestId, DvdBookmarkStore.UserId(User), request.StartMode)));
+    public sealed class StartRequest { public Guid RequestId { get; set; } public string StartMode { get; set; } = "normal"; public string? FilterId { get; set; } }
+    [HttpPost] public IActionResult Start(Guid discId, [FromBody] StartRequest request) => Execute(owner => StatusCode(201, sessions.Start(owner, discId.ToString("D"), request.RequestId, DvdBookmarkStore.UserId(User), request.StartMode, request.FilterId)));
     [HttpGet("{sessionId:guid}")] public IActionResult Status(Guid discId, Guid sessionId) => Execute(owner => new JsonResult(sessions.Status(owner, discId.ToString("D"), sessionId)));
     [HttpPost("{sessionId:guid}/Commands")] public async Task<IActionResult> Command(Guid discId, Guid sessionId, [FromBody] DvdSessionCommand command)
     {

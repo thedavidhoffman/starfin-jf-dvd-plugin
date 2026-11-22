@@ -1,0 +1,50 @@
+NEWPIXIE PLAYBACK POC (Windows x64, 0.1.69)
+
+NewPixie is hardwired on for title-domain playback through DvdTranscoder.UseNewPixiePoc.
+Set that constant to false to return to the retained libplacebo implementation.
+Original libplacebo snapshot: artifacts/slangfx-poc/parked-libplacebo-poc.zip.
+Exact pre-change DvdTranscoder: artifacts/newpixie-playback-poc/DvdTranscoder-libplacebo.cs.
+The legacy native-filter graph and all three previous embedded GLSL shaders remain in source.
+
+Pipeline:
+FFmpeg reads DVD VOB, burns selected DVD subtitles, deinterlaces, scales to square-pixel
+1440x1080 (4:3) or 1920x1080 (16:9), and normalizes video to 30000/1001 fps.
+Slangfx applies newpixie-crt.slangp with its default parameters.
+A final FFmpeg encodes with the selected Jellyfin encoder and publishes normal HLS.
+Selected audio is decoded once to 48kHz stereo PCM with FFmpeg timestamp compensation,
+forwarded over two private loopback TCP endpoints, and AAC-encoded by the final FFmpeg.
+Frame relays use bounded pooled buffers; output remains the existing bounded HLS window.
+No offline conversion or whole-title intermediate file is required.
+
+Lifecycle:
+All three process command lines are logged with their purpose. Stage diagnostics are
+saved to slangfx.log in the playback directory. Cancellation or any failed stage stops
+all three processes and closes the relays. Before publication, a Slang failure replays
+buffered DVD input through the preserved libplacebo path with software encoding.
+Failures after publication end playback rather than switching effects midstream.
+A missing runtime immediately selects the libplacebo fallback. Shader fallback still
+requires working libplacebo/Vulkan support; it is not a CPU-only fallback.
+
+Packaging:
+Run scripts/Prepare-SlangPoc.ps1 to acquire the pinned Windows Slangfx build. SHA256
+checks are in tools/slangfx/windows.lock.json. Only the renderer, shader compiler DLL,
+license and NewPixie assets are packaged, not the interactive tuner.
+Package-Plugin.ps1 -Runtime win-x64 -NoRestore -ReleaseLabel newpixie.01
+Install the complete package, including dvdnav/slangfx; do not replace only the plugin DLL.
+The Linux build keeps the fallback; a Linux Slang runtime/container test is not part of
+this Windows POC. No Jellyfin installation was changed by this work.
+
+Sources:
+https://github.com/SteveCastle/slangfx/releases/tag/v0.1.0-build.14
+https://github.com/libretro/slang-shaders/blob/master/crt/newpixie-crt.slangp
+NewPixie source copyright/license notices are retained in the shader files.
+
+Validation:
+Native checks --newpixie exercise actual three-process streaming, NTSC selected audio,
+PAL silent widescreen, HLS before input EOF, full output decoding, cancellation cleanup,
+and forced shader failure/replay through libplacebo. Timed flash/tone pairs at 2 and 28
+seconds check audio/video onset within 80ms. This does not establish feature-length sync.
+A captured Ark in Space DVD excerpt also streamed through NewPixie with selected audio
+and the forced-subpicture path, then passed full decoding.
+Resume/seek on a Roku, sustained concurrency, and Synology Vulkan performance still need
+interactive testing. Each playback unit starts a fresh shader history.

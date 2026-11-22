@@ -1,0 +1,9 @@
+{
+  "version": "v0.1.0-build.14",
+  "url": "https://github.com/SteveCastle/slangfx/releases/download/v0.1.0-build.14/slangfx-v0.1.0-build.14-linux-x86_64.tar.gz",
+  "archiveSha256": "0fcaccf60a1601f3db8a0513687447a822493ab516fa859b1655dc268745c87c",
+  "files": {
+    "slangfx": "299fd0e8e81f6845bbea020b183cc298d7a8845cc2a04f68b8609ddefa5b8319",
+    "LICENSE": "1e26ebe0cb37140c33af64579236a2ed68c2e277e9e5935ebb5849c516848b88"
+  }
+}

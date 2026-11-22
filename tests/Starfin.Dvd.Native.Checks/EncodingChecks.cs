@@ -37,7 +37,7 @@ static class EncodingChecks
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             var encoding = scenario == "hardware-fallback" ? new DvdEncodingPlan("invalid_hardware_encoder", [], "", "Injected startup failure")
                 : scenario == "hardware" ? availableHardware : null;
-            using (var output = new DvdTranscoder(ffmpeg, dir, 0, 0, timeout.Token, settings, encoding))
+            using (var output = new DvdTranscoder(ffmpeg, dir, 0, 0, timeout.Token, settings, encoding, useSlang: false))
             {
                 int header = 14 + (media[13] & 7);
                 await output.WriteAsync(media.AsMemory(0, header), timeout.Token);
@@ -64,16 +64,17 @@ static class EncodingChecks
             var values = new List<double>();
             foreach (double time in new[] { 0.2, 2.0, 3.5, 5.0, 6.5, 8.0, 9.5 })
             {
+                // Sample inside the warped bitmap and average across the CRT RGB mask.
                 byte[] pixel = await RunFfmpeg(ffmpeg, ["-i", playlist, "-ss", time.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    "-vf", "format=rgb24,crop=2:2:40:40", "-frames:v", "1", "-f", "rawvideo", "pipe:1"]);
-                NativeChecks.Expect(pixel.Length == 12, scenario + " complete frame at " + time);
+                    "-vf", DvdTranscoder.UseCrtShaderPoc ? "scale=720:480,format=rgb24,crop=6:2:48:40" : "format=rgb24,crop=2:2:48:40", "-frames:v", "1", "-f", "rawvideo", "pipe:1"]);
+                NativeChecks.Expect(pixel.Length == (DvdTranscoder.UseCrtShaderPoc ? 36 : 12), scenario + " complete frame at " + time);
                 if (scenario == "palette-red" && time == 2)
-                    NativeChecks.Expect(pixel[0] > 240 && pixel[1] < 10 && pixel[2] < 10, "Replacement palette changes bitmap color without changing its pixels");
+                    NativeChecks.Expect(Enumerable.Range(0, 3).Select(c => pixel.Where((_, i) => i % 3 == c).Average(v => (double)v)).ToArray() is var rgb && rgb[0] > 150 && rgb[1] < 15 && rgb[2] < 15, "Replacement palette changes bitmap color without changing its pixels");
                 values.Add(pixel.Where((_, i) => i % 3 == 0).Average(v => (double)v)); // Red: blue background=0, white overlay=255.
             }
             results[scenario] = values.ToArray();
         }
-        bool White(string scenario, int index) => results[scenario][index] > 240;
+        bool White(string scenario, int index) => results[scenario][index] > (DvdTranscoder.UseCrtShaderPoc ? 150 : 240);
         NativeChecks.Expect(!White("enabled", 0) && White("enabled", 1) && !White("enabled", 2), "Ordinary bitmap starts and clears on time");
         NativeChecks.Expect(!White("forced-only", 1) && White("forced-only", 3) && !White("forced-only", 4), "Off hides ordinary text but displays and clears forced bitmap");
         NativeChecks.Expect(White("enabled", 3), "Enabled also shows forced bitmap");
@@ -85,7 +86,7 @@ static class EncodingChecks
         string cancelDirectory = Path.Combine(root, "cancelled"); Directory.CreateDirectory(cancelDirectory);
         using var cancel = new CancellationTokenSource();
         using (var output = new DvdTranscoder(ffmpeg, cancelDirectory, 0, 0, cancel.Token, encoding:
-            new DvdEncodingPlan("invalid_hardware_encoder", [], "", "Cancellation check")))
+            new DvdEncodingPlan("invalid_hardware_encoder", [], "", "Cancellation check"), useSlang: false))
         {
             cancel.Cancel();
             try { await output.WriteAsync(media, cancel.Token); throw new Exception("Playback cancellation ignored"); }
@@ -95,7 +96,7 @@ static class EncodingChecks
         {
             string dir = Path.Combine(root, "published-failure"); Directory.CreateDirectory(dir);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            using var output = new DvdTranscoder(ffmpeg, dir, 0, 0, timeout.Token, encoding: availableHardware);
+            using var output = new DvdTranscoder(ffmpeg, dir, 0, 0, timeout.Token, encoding: availableHardware, useSlang: false);
             await output.WriteAsync(media, timeout.Token);
             while (!output.Ready()) await Task.Delay(50, timeout.Token);
             output.Process.Kill(true); await output.Process.WaitForExitAsync(timeout.Token);

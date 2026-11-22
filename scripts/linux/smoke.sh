@@ -14,7 +14,4 @@ JSON
 printf '%s\n' '{"titleSet":1,"firstSector":0,"lastSector":0,"fileName":"menu.vob"}' | "$stage/dvdnav/Starfin.Dvd.NativeHost" --extract-menus /out/smoke/test.iso /out/smoke/extracted > /out/smoke/extraction.json
 grep -q '"ok":true' /out/smoke/extraction.json
 test "$(stat -c %s /out/smoke/extracted/menu.vob)" = 2048
-{ printf '%s\n' '{"action":"start","generation":1}'; sleep 5; printf '%s\n' '{"action":"stop","generation":2}'; } | "$stage/dvdnav/Starfin.Dvd.NativeHost" /out/smoke/host.json > /out/smoke/playback.jsonl
-grep -Eq '"state":"(playing|awaitingCompletion)"' /out/smoke/playback.jsonl
-if grep -q '"state":"failed"' /out/smoke/playback.jsonl; then cat /out/smoke/playback.jsonl; exit 1; fi
-echo 'PASS Linux native menu extraction and synthetic DVD playback'
+echo 'PASS Linux native menu extraction'

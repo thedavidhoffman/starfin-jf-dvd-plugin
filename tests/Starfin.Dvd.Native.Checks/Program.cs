@@ -2,16 +2,42 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Text.Json;
 
+if (args.Length == 1 && args[0] == "--diagnostic-child")
+{
+    Console.Error.Write(new string('x', 20000));
+    Console.Error.Write("\nVulkan initialization failed\nmissing driver sentinel");
+    Environment.Exit(23);
+}
+await PlaybackDiagnosticChecks.Run();
 NativeChecks.Run();
+if (args.Length == 3 && args[0] == "--filters")
+    await SlangCycleChecks.Selectable(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
 DvdEngine.CheckResumeTimeline();
 DvdEngine.CheckMenuCoordinates();
 DvdEngine.CheckMenuTiming();
 DvdEngine.CheckMenuLoopIdentity();
 DvdEngine.CheckMenuLoopCommands();
 await DvdEngine.CheckMenuLifetime();
+if (args.Length == 4 && args[0] == "--filter-menu")
+{
+    string folder = Path.GetFullPath(args[3]); Directory.CreateDirectory(folder);
+    using var config = JsonDocument.Parse(JsonSerializer.Serialize(new { iso = Path.GetFullPath(args[1]), ffmpeg = Path.GetFullPath(args[2]), output = folder, checkpointEnabled = true }));
+    using var engine = new DvdEngine(config.RootElement);
+    await engine.CheckFilterMenu();
+}
 if (args.Length == 3 && args[0] == "--ffmpeg")
     await EncodingChecks.Run(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
-if (args.Length == 4)
+if (args.Length == 3 && args[0] == "--newpixie")
+    await NewPixieChecks.Run(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
+if (args.Length == 5 && args[0] == "--slang-cycle-fixture")
+    await NewPixieChecks.Fixture(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]), Path.GetFullPath(args[3]), Path.GetFullPath(args[4]), cyclePresets: true);
+if (args.Length == 5 && args[0] == "--newpixie-fixture")
+    await NewPixieChecks.Fixture(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]), Path.GetFullPath(args[3]), Path.GetFullPath(args[4]));
+if (args.Length == 4 && args[0] == "--slang-cycle")
+    await SlangCycleChecks.Run(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]), int.Parse(args[3]));
+if (args.Length == 4 && args[0] == "--slang-cycle-life")
+    await SlangCycleChecks.Lifecycle(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]), Path.GetFullPath(args[3]));
+if (args.Length == 4 && args[0] != "--slang-cycle" && args[0] != "--slang-cycle-life" && args[0] != "--filter-menu")
 {
     // Explicit fixture inputs only; never discovers or touches installed data.
     string folder = Path.GetFullPath(args[3]); Directory.CreateDirectory(folder);
@@ -60,13 +86,13 @@ static class NativeChecks
         string[] hidden = DvdTranscoder.EncoderArguments(0, 0, selected with { ForcedOnly = true }).ToArray();
         Expect(hidden[Array.IndexOf(hidden, "-forced_subs_only") + 1] == "1", "Decoder filters non-forced captions when off");
         string[] absent = DvdTranscoder.EncoderArguments(-1, 65535).ToArray();
-        Expect(absent.Contains("-an") && absent.Contains("-vf") && !absent.Contains("-filter_complex"), "No-subpicture/silent legacy path");
+        Expect(absent.Contains("-an") && !absent.Contains("-vf") && absent.Contains("-filter_complex"), "Silent CRT path without subtitles");
         foreach (string backend in new[] { "qsv", "nvenc", "amf", "vaapi" })
         {
             var plan = Starfin.Dvd.DvdEncodingPolicy.Candidate(new(backend, true), backend != "vaapi", backend == "vaapi");
             var hwArgs = DvdTranscoder.EncoderArguments(1, 0, selected, plan).ToArray();
             Expect(hwArgs.Contains(plan.Encoder) && !hwArgs.Contains("libx264") && !hwArgs.Contains("-crf") && !hwArgs.Contains("-hwaccel"), backend + " uses hardware encoding only");
-            Expect(hwArgs.Contains("0:i:0x81?") && hwArgs.Any(a => a.Contains("repeatlast=0" + plan.FilterSuffix + "[dvdVideo]")), backend + " preserves software overlay and audio selection");
+            Expect(hwArgs.Contains("0:i:0x81?") && hwArgs.Any(a => a.Contains("repeatlast=0" + (DvdTranscoder.UseCrtShaderPoc ? DvdTranscoder.ShaderFilter : "") + plan.FilterSuffix + "[dvdVideo]")), backend + " preserves software overlay and audio selection");
             Expect(hwArgs[Array.IndexOf(hwArgs, "-bf") + 1] == "0" && hwArgs.Contains("expr:gte(t,n_forced*2)"), backend + " preserves no B frames and forced keyframe schedule");
         }
         DvdEngine.CheckOverlayBoundaries(colors);

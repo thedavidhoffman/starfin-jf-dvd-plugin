@@ -13,6 +13,7 @@ public sealed class DvdSessionCommand
     public Guid RequestId { get; set; }
     public long Revision { get; set; }
     public string Action { get; set; } = "";
+    public string? FilterId { get; set; }
     public int? Button { get; set; }
     public Guid? PlaybackId { get; set; }
     public double? PositionSeconds { get; set; }
@@ -29,6 +30,7 @@ public sealed partial class DvdSessionManager : IDisposable
     private readonly DvdPlaybackSource source;
     private readonly OperationLog log;
     private readonly DvdEncodingSettings? encodingSettings;
+    private readonly DvdFilterCapabilities filterCapabilities;
     private readonly string root;
     private readonly Timer timer;
     private readonly CancellationTokenRegistration stopping;
@@ -39,10 +41,11 @@ public sealed partial class DvdSessionManager : IDisposable
         && System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.X64
         && File.Exists(HelperPath);
 
-    public DvdSessionManager(IDvdDiscProvider provider, DvdPlaybackSource source, OperationLog log, IApplicationPaths paths, IHostApplicationLifetime lifetime, DvdBookmarkStore? bookmarks = null, DvdEncodingSettings? encodingSettings = null)
+    public DvdSessionManager(IDvdDiscProvider provider, DvdPlaybackSource source, OperationLog log, IApplicationPaths paths, IHostApplicationLifetime lifetime, DvdFilterCapabilities filterCapabilities, DvdBookmarkStore? bookmarks = null, DvdEncodingSettings? encodingSettings = null)
     {
         this.provider = provider; this.source = source; this.log = log;
         this.encodingSettings = encodingSettings;
+        this.filterCapabilities = filterCapabilities;
         this.bookmarks = bookmarks ?? new DvdBookmarkStore(new ImportPaths(paths), log);
         root = Path.Combine(paths.TempDirectory, "starfin-dvd-sessions"); Directory.CreateDirectory(root);
         foreach (string directory in Directory.EnumerateDirectories(root))
@@ -54,8 +57,10 @@ public sealed partial class DvdSessionManager : IDisposable
         timer = new Timer(_ => SafeSweep(), null, 10000, 10000);
         stopping = lifetime.ApplicationStopping.Register(Dispose);
     }
-    public object Start(string owner, string discId, Guid requestId, Guid userId = default, string startMode = "normal")
+    public object Start(string owner, string discId, Guid requestId, Guid userId = default, string startMode = "normal", string? filterId = null)
     {
+        filterId ??= "none";
+        if (!Starfin.Dvd.DvdFilterCatalog.Contains(filterId)) throw Error(400, "invalid-filter", "Select a filter from the DVD filter catalog.");
         if (startMode is not ("normal" or "startOver" or "resume")) throw Error(400, "invalid-start-mode", "Use normal, startOver or resume.");
         if (startMode == "resume" && userId == Guid.Empty) throw Error(401, "user-required", "DVD resume requires an authenticated Jellyfin user.");
         if (requestId == Guid.Empty) throw Error(400, "request-id-required", "A new requestId is required.");
@@ -70,16 +75,18 @@ public sealed partial class DvdSessionManager : IDisposable
             created = !sessions.TryGetValue(requestId, out session!);
             if (created)
             {
+                RequireFilterAvailable(filterId);
                 if (!Available) throw Error(503, "native-unavailable", "Native DVD helper is unavailable.");
                 if (sessions.Values.Count(x => !x.ResourcesReleased) >= 2) throw Error(429, "session-limit", "At most two DVD sessions may be open.");
                 session = new(requestId, owner, discId, Path.Combine(root, requestId.ToString("N")));
+                session.SelectedFilter = session.InitialFilter = filterId;
                 session.UserId = userId; session.StartMode = startMode; session.ResumeInitial = startMode == "resume";
                 // Reserve capacity without doing disk/process work under the registry lock.
                 Monitor.Enter(session.Sync);
                 sessions[requestId] = session;
             }
         }
-        if (!created) { lock (session.Sync) { ValidateOwner(session, owner, discId); if (session.StartMode != startMode || session.UserId != userId) throw Error(409, "request-id-conflict", "Session request identity was reused."); Touch(session); return Snapshot(session); } }
+        if (!created) { lock (session.Sync) { ValidateOwner(session, owner, discId); if (session.StartMode != startMode || session.UserId != userId || session.InitialFilter != filterId) throw Error(409, "request-id-conflict", "Session request identity was reused."); Touch(session); return Snapshot(session); } }
         try
         {
             lock (DvdGenerationPins.Gate)
@@ -108,7 +115,7 @@ public sealed partial class DvdSessionManager : IDisposable
                     titleSets = sets.EnumerateArray().Select(s => new { number = s.GetProperty("number"), menus = s.GetProperty("menus") }).ToArray()
                 } : null;
             File.WriteAllText(configuration, JsonSerializer.Serialize(new { iso = session.Disc.SourcePath, ffmpeg = session.Ffmpeg,
-                encoding = encodingSettings?.Snapshot() ?? new(), output = session.Directory, menuTiming, checkpointEnabled = userId != Guid.Empty, resume }));
+                encoding = encodingSettings?.Snapshot() ?? new(), filterId = session.SelectedFilter, output = session.Directory, menuTiming, checkpointEnabled = userId != Guid.Empty, resume }));
             var start = new ProcessStartInfo(HelperPath) { WorkingDirectory = Path.GetDirectoryName(HelperPath)!, UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
             start.ArgumentList.Add(configuration);
@@ -158,6 +165,8 @@ public sealed partial class DvdSessionManager : IDisposable
                 throw Error(409, "playback-not-ready", "Pause/resume requires playable media.");
             if ((command.Action is "menu" or "returnToLastMenu") && s.State is not ("menu" or "playing" or "awaitingCompletion" or "still"))
                 throw Error(409, "navigation-not-ready", "Wait for the current transition before requesting the DVD menu.");
+            if (s.FilterRequest is not null && command.Action is ("button" or "menu" or "returnToLastMenu" or "stillComplete" or "complete" or "pause" or "resume"))
+                throw Error(409, "filter-change-pending", "Wait for the filter selection acknowledgment before navigating.");
             string? native = null;
             switch (command.Action)
             {
@@ -243,6 +252,7 @@ public sealed partial class DvdSessionManager : IDisposable
                     completion.TrySetResult(value.TryGetProperty("checkpoint", out var saved) && saved.ValueKind == JsonValueKind.Object ? saved.Clone() : null);
                 return;
             }
+            if (ApplyFilterEvent(s, value)) return;
             if (!value.TryGetProperty("state", out var state)) return;
             // Queued events from the interrupted encoder must never restore
             // its playback ID or overwrite the replacement menu/state.
@@ -251,7 +261,7 @@ public sealed partial class DvdSessionManager : IDisposable
             if (generation.GetInt64() != s.NativeGeneration) return;
             s.State = state.GetString()!; s.Revision++; s.Changed = DateTimeOffset.UtcNow;
             Guid? nextPlayback = value.TryGetProperty("playbackId", out var playback) ? playback.GetGuid() : null;
-            if (nextPlayback != s.Playback || nextPlayback is null) s.DurationSeconds = null;
+            if (nextPlayback != s.Playback || nextPlayback is null) { s.DurationSeconds = null; s.AppliedFilter = null; s.FilterPosition = null; }
             s.Playback = nextPlayback;
             if (s.State == "preparingPlayback" && s.Playback is not null)
             {
@@ -265,7 +275,9 @@ public sealed partial class DvdSessionManager : IDisposable
                 }
             }
             s.HasMenuCheckpoint = value.TryGetProperty("hasMenuCheckpoint", out var checkpoint) && checkpoint.GetBoolean();
-            if (s.State is not ("playing" or "awaitingCompletion" or "preparingPlayback")) s.Paused = false;
+            if (value.TryGetProperty("paused", out var paused)) s.Paused = paused.GetBoolean();
+            if (s.State == "playing" && s.SelectedFilter == "none") { s.AppliedFilter = "none"; s.FilterPosition = 0; }
+            if (s.State is not ("starting" or "playing" or "awaitingCompletion" or "preparingPlayback")) s.Paused = false;
             if (value.TryGetProperty("error", out var error)) s.Error = error.GetString();
             if (value.TryGetProperty("errorCode", out var errorCode)) s.ErrorCode = errorCode.GetString();
             if (value.TryGetProperty("menu", out var menu)) s.Menu = BuildMenu(s, menu);
@@ -376,12 +388,15 @@ public sealed partial class DvdSessionManager : IDisposable
         string route = $"{s.Disc.Route}/Sessions/{s.Id:D}";
         return new { schemaVersion = "starfin-dvd-session/1", sessionId = s.Id, revision = s.Revision, state = s.State, error = s.Error, errorCode = s.ErrorCode,
             serverTimeUtc = DateTimeOffset.UtcNow,
+            filter = new { selectedId = s.SelectedFilter, appliedId = s.AppliedFilter, pending = s.SelectedFilter != (s.AppliedFilter ?? "none"), playbackId = s.Playback, appliesFromSeconds = s.FilterPosition },
+            filterChange = JsonSerializer.SerializeToElement(s.LastFilterChange is { } change
+                ? new { requestId = change.RequestId, state = change.State, errorCode = change.ErrorCode, message = change.Message } : null),
             // JsonElement preserves explicit JSON null even with IgnoreNull serialization.
             automaticContinuation = JsonSerializer.SerializeToElement(s.State == "menu" ? s.AutomaticContinuation : null),
             statusPath = route, commandPath = route + "/Commands", heartbeatPath = route + "/Heartbeat", stopPath = route,
             heartbeatIntervalSeconds = 30, idleTimeoutSeconds = 120, paused = s.Paused,
             capabilities = new { canPause = true, canSeek = false, canResume = s.UserId != Guid.Empty, subtitles = true, angleSwitching = false, dvdMenu = true,
-                transportVersion = 1, returnToLastMenu = true, previous = false, next = false, chapterSelection = false, titleTimeline = false },
+                transportVersion = 1, filterSelection = true, returnToLastMenu = true, previous = false, next = false, chapterSelection = false, titleTimeline = false },
             transport = new { canPause = s.Playback != null && s.State is ("playing" or "awaitingCompletion"),
                 canRequestMenu = s.State is "menu" or "playing" or "awaitingCompletion" or "still",
                 canReturnToLastMenu = s.State is "menu" or "playing" or "awaitingCompletion" or "still",
@@ -467,6 +482,12 @@ public sealed partial class DvdSessionManager : IDisposable
         bookmarks.Release(s.UserId, Guid.Parse(s.DiscId), s.Id);
         foreach (var pending in s.CheckpointRequests.Values) pending.TrySetResult(null);
         s.CheckpointRequests.Clear();
+        if (s.FilterRequest is { } filterRequest)
+        {
+            SetFilterChange(s, filterRequest.Command, "rejected", "session-ended", "The DVD session ended before the filter change was acknowledged.");
+            filterRequest.Completion.TrySetResult(JsonSerializer.SerializeToElement(new { accepted = false, reason = "session-ended" }));
+        }
+        s.FilterRequest = null;
         s.ResourcesReleased = true; s.TerminalSince = DateTimeOffset.UtcNow;
         s.Playback = null; s.DurationSeconds = null; s.Menu = null; s.AutomaticContinuation = null; s.Paused = false;
         if (s.Pinned) { DvdGenerationPins.Release(s.Disc); s.Pinned = false; }
@@ -519,6 +540,11 @@ public sealed partial class DvdSessionManager : IDisposable
 
     private sealed class Session(Guid id, string owner, string discId, string directory)
     {
+        public string SelectedFilter = "none", InitialFilter = "none";
+        public string? AppliedFilter;
+        public double? FilterPosition;
+        public (DvdSessionCommand Command, TaskCompletionSource<JsonElement> Completion)? FilterRequest;
+        public FilterChangeResult? LastFilterChange;
         public readonly object Sync = new();
         public readonly SemaphoreSlim CommandGate = new(1, 1);
         public Dictionary<string, DateTimeOffset> ObsoleteMedia = [];

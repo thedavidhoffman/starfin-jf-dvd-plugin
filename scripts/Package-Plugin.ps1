@@ -5,6 +5,7 @@ $projectRoot = Split-Path $PSScriptRoot -Parent
 Push-Location $projectRoot
 try {
     if ($Runtime -eq 'linux-x64') {
+        & (Join-Path $PSScriptRoot 'Prepare-SlangPoc.ps1') -Runtime linux-x64
         $linuxOutput = Join-Path $projectRoot ('artifacts/linux-alpha-' + [Guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Force $linuxOutput | Out-Null
         docker build -t starfin-dvd-linux-builder:alpha01 scripts/linux
@@ -14,11 +15,12 @@ try {
         docker run --rm --network none --entrypoint /bin/sh --mount "type=bind,source=$projectRoot,target=/repo,readonly" --mount "type=bind,source=$linuxOutput,target=/out" jellyfin/jellyfin@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771 /repo/scripts/linux/container-smoke.sh
         if ($LASTEXITCODE -ne 0) { throw 'Official Jellyfin container playback validation failed.' }
         $zip = Join-Path $projectRoot "artifacts/Starfin.Dvd.Plugin-linux-x64.$ReleaseLabel.zip"
-        Copy-Item -LiteralPath (Join-Path $linuxOutput 'Starfin.Dvd.Plugin-linux-x64.alpha.02.zip') -Destination $zip
+        Copy-Item -LiteralPath (Join-Path $linuxOutput 'Starfin.Dvd.Plugin-linux-x64.slangcycle.02.zip') -Destination $zip
         Get-Item $zip | Select-Object FullName, Length
         Get-FileHash $zip -Algorithm SHA256
         return
     }
+    & (Join-Path $PSScriptRoot 'Prepare-SlangPoc.ps1')
     $bundledRoot = Join-Path $projectRoot "tools/ffmpeg/$Runtime"
     $bundledExe = Join-Path $bundledRoot 'ffmpeg.exe'
     $provenance = Get-Content (Join-Path $bundledRoot 'provenance.json') -Raw | ConvertFrom-Json
@@ -44,11 +46,13 @@ try {
     foreach ($name in @('Starfin.Dvd.NativeHost.exe','Starfin.Dvd.NativeHost.dll','Starfin.Dvd.NativeHost.deps.json','Starfin.Dvd.NativeHost.runtimeconfig.json')) {
         Copy-Item (Join-Path 'src/Starfin.Dvd.NativeHost/bin/Release/net10.0' $name) $nativeRoot
     }
+    Copy-Item src/Starfin.Dvd.NativeHost/bin/Release/net10.0/slangfx (Join-Path $nativeRoot 'slangfx') -Recurse
     # Include corresponding helper sources with their original relative project layout.
     $managed = Join-Path $nativeRoot 'sources/managed/src'
     New-Item -ItemType Directory -Force (Join-Path $managed 'Starfin.Dvd.NativeHost'), (Join-Path $managed 'Starfin.Dvd.Core') | Out-Null
+    Copy-Item src/Starfin.Dvd.NativeHost/Shaders (Join-Path $managed 'Starfin.Dvd.NativeHost/Shaders') -Recurse
     Get-ChildItem src/Starfin.Dvd.NativeHost -File | Copy-Item -Destination (Join-Path $managed 'Starfin.Dvd.NativeHost')
-    Copy-Item src/Starfin.Dvd.Core/NavReader.cs, src/Starfin.Dvd.Core/Models.cs, src/Starfin.Dvd.Core/DvdPalette.cs, src/Starfin.Dvd.Core/DvdEncodingPolicy.cs (Join-Path $managed 'Starfin.Dvd.Core')
+    Copy-Item src/Starfin.Dvd.Core/DvdFilterCatalog.cs, src/Starfin.Dvd.Core/NavReader.cs, src/Starfin.Dvd.Core/Models.cs, src/Starfin.Dvd.Core/DvdPalette.cs, src/Starfin.Dvd.Core/DvdEncodingPolicy.cs (Join-Path $managed 'Starfin.Dvd.Core')
     Copy-Item src/Starfin.Dvd.Plugin/LICENSE (Join-Path $nativeRoot 'sources/managed')
     Copy-Item -LiteralPath 'src/Starfin.Dvd.Plugin/bin/Release/net10.0/Starfin.Dvd.Plugin.dll' -Destination $packageRoot
     $scannerAssemblies = @('Starfin.Dvd.Core.dll', 'DiscUtils.Core.dll', 'DiscUtils.Iso9660.dll', 'DiscUtils.Streams.dll', 'DiscUtils.Udf.dll', 'LTRData.Extensions.dll')
@@ -63,11 +67,11 @@ try {
     $upstreamDirectory = [IO.Path]::GetFileNameWithoutExtension($provenance.archive)
     Copy-Item -LiteralPath (Join-Path $bundledRoot "upstream/$upstreamDirectory/LICENSE.txt") -Destination $ffmpegRoot
     $manifest = [ordered]@{
-        category = 'General'; changelog = 'Add always-on playback start and bookmark resume logging, plus optional HLS request and checkpoint diagnostics. Fix diagnostic toggle recovery after page navigation during a save. Replace the complete dvdnav folder.'
+        category = 'General'; changelog = 'Selectable video filters with descriptions, cached Vulkan capability discovery, and filter-change acknowledgment status. Every title filter change uses checkpoint-based stream replacement, preserving pause and DVD state. Replace the complete dvdnav folder, including slangfx.'
         description = 'Play DVD ISO images through the Starfin Roku client for Jellyfin, with interactive original DVD menus, chapter navigation, audio selection, and access to bonus features. Starfin DVD handles DVD processing and streaming on your Jellyfin server.'
         guid = 'ac620b96-557e-44ee-874f-59d66172a67b'
         name = 'Starfin DVD'; overview = 'DVD ISO support for compatible Starfin clients'
-        owner = 'Starfin'; targetAbi = '12.0.0.0'; version = '0.1.63.0'
+        owner = 'Starfin'; targetAbi = '12.0.0.0'; version = '0.1.72.0'
         imagePath = 'plugin-image.png'
         # Jellyfin recursively loads every DLL unless this list is supplied.
         # Native libraries and the isolated helper must only load in its process.
@@ -84,6 +88,14 @@ try {
     Compress-Archive -LiteralPath $files -DestinationPath $zip -Force
     Get-Item $zip | Select-Object FullName, Length
     Get-FileHash $zip -Algorithm SHA256
+    # Only remove this run's staging directory after archive creation and hashing succeed.
+    $stagingPath = (Resolve-Path -LiteralPath $packageRoot).ProviderPath
+    $artifactsPath = (Resolve-Path -LiteralPath (Join-Path $projectRoot 'artifacts')).ProviderPath
+    if ((Split-Path $stagingPath -Parent) -ne $artifactsPath -or
+        (Split-Path $stagingPath -Leaf) -notmatch '^plugin-package-win-x64-[0-9a-f]{32}$') {
+        throw "Refusing to clean unexpected staging directory: $stagingPath"
+    }
+    Remove-Item -LiteralPath $stagingPath -Recurse -Force
 } finally {
     Pop-Location
 }

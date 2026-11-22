@@ -28,7 +28,7 @@ static class LibraryChecks
             Check(version.RootElement.GetProperty("homeImageTag").GetString() == artwork.HomeImageTag
                 && artwork.Get(null).ImagePath == "Starfin/Dvd/Images/Home?tag=" + artwork.HomeImageTag,
                 "Discovery tag matches Home artwork without loading libraries");
-            Check(version.RootElement.EnumerateObject().Count() == 2, "Discovery exposes only version and home image tag");
+            Check(version.RootElement.EnumerateObject().Count() == 3 && version.RootElement.TryGetProperty("capabilities", out _), "Discovery exposes version, home image tag and capabilities");
         }
         Check((await client.GetAsync(prefix + "Version")).StatusCode == HttpStatusCode.NotFound, "Removed Version route has no alias");
         using var catalog = JsonDocument.Parse(await client.GetStringAsync(prefix + "Libraries"));

@@ -41,6 +41,8 @@ sealed partial class DvdEngine : IDisposable
         root = config.GetProperty("output").GetString()!;
         encodingPreferences = config.TryGetProperty("encoding", out var encodingConfig)
             ? encodingConfig.Deserialize<Starfin.Dvd.DvdEncodingPreferences>() ?? new() : new();
+        selectedFilter = config.TryGetProperty("filterId", out var filter) && filter.ValueKind == JsonValueKind.String ? filter.GetString()! : "none";
+        if (!DvdFilterCatalog.Contains(selectedFilter)) throw new IOException("Unknown DVD filter.");
         ReadMenuTiming(config);
         Native.Initialize();
         // Do not format native va_list in managed code or mix native printf with the JSON channel.
@@ -81,6 +83,7 @@ sealed partial class DvdEngine : IDisposable
         {
             var message = JsonSerializer.SerializeToNode(value)!.AsObject();
             message["generation"] = generation;
+            if (message.ContainsKey("state")) message["paused"] = paused;
             message["hasMenuCheckpoint"] = menuCheckpoint != 0;
             if (message.ContainsKey("state"))
                 message["automaticContinuation"] = JsonSerializer.SerializeToNode(
@@ -98,6 +101,7 @@ sealed partial class DvdEngine : IDisposable
         try
         {
             string action = command.GetProperty("action").GetString()!;
+            if (action == "setFilter") { await SetFilter(command); return; }
             if (action == "checkpoint") { SaveProgress(command); return; }
             if (action == "button" && command.TryGetProperty("menuInstance", out var expectedMenu)
                 && expectedMenu.ValueKind == JsonValueKind.String && expectedMenu.GetGuid() != menuInstance)
@@ -199,9 +203,9 @@ sealed partial class DvdEngine : IDisposable
         }
         else throw new InvalidOperationException("Unsupported native session command.");
     }
-    private void Begin()
+    private void Begin(bool preservePaused = false)
     {
-        cancellation?.Dispose(); cancellation = new(); paused = false;
+        cancellation?.Dispose(); cancellation = new(); if (!preservePaused) { paused = false; pauseAfterReady = false; }
         state = "starting"; Emit(new { state });
         eventCount = 0; eventWatch.Restart();
         var token = cancellation.Token;
@@ -472,16 +476,22 @@ sealed partial class DvdEngine : IDisposable
     private async Task Stream(Point first, CancellationToken token)
     {
         playback = Guid.NewGuid();
+        streamDomain = first.Domain;
         BeginCheckpointTimeline(first);
         string directory = Path.Combine(root, playback.ToString("N")); Directory.CreateDirectory(directory);
         var subpicture = DvdSubpicture.Select(first.Subtitle, first.Palette, first.Domain == 2);
         var encoding = softwareEncodingOnly ? Starfin.Dvd.DvdEncodingPlan.Software("Earlier hardware failure in this session.")
             : await Starfin.Dvd.DvdEncodingPolicy.Shared.SelectAsync(ffmpeg, encodingPreferences, true, token, log: Console.Error.WriteLine);
-        using var output = new DvdTranscoder(ffmpeg, directory, first.Audio, first.AudioFormat, token, subpicture, encoding, p => encoder = p);
-        state = "preparingPlayback";
-        Emit(new { state, playbackId = playback, title = first.Title, titleSet = first.Vts,
-            pgc = first.Pgc, domain = first.Domain, chapter = first.Chapter, audio = first.Audio,
-            subpictureStream = subpicture?.Stream, forcedSubpicturesOnly = subpicture?.ForcedOnly });
+        DvdTranscoder output;
+        lock (filterGate)
+        {
+            output = new DvdTranscoder(ffmpeg, directory, first.Audio, first.AudioFormat, token, subpicture, encoding, p => encoder = p, Native.dvdnav_get_video_aspect(handle) == 3 ? 1920 : 1440, filterId: first.Domain == 2 ? selectedFilter : "none", filterApplied: (id, seconds) => Emit(new { signal = "filterApplied", playbackId = playback, filterId = id, positionSeconds = seconds }));
+            state = "preparingPlayback";
+            Emit(new { state, playbackId = playback, title = first.Title, titleSet = first.Vts,
+                pgc = first.Pgc, domain = first.Domain, chapter = first.Chapter, audio = first.Audio,
+                subpictureStream = subpicture?.Stream, forcedSubpicturesOnly = subpicture?.ForcedOnly, filterId = first.Domain == 2 ? selectedFilter : "none" });
+        }
+        using var outputLifetime = output;
         var point = first;
         bool ready = false;
         try
@@ -491,7 +501,7 @@ sealed partial class DvdEngine : IDisposable
                 IndexCheckpoint(point);
                 ObserveInputTimestamps(point);
                 token.ThrowIfCancellationRequested();
-                while (paused) await Task.Delay(100, token);
+                while (paused && !pauseAfterReady) await Task.Delay(100, token);
                 if (point.Event is 0 or 7)
                 {
                     await output.WriteAsync(point.Data.AsMemory(0, point.Length), token);
@@ -500,7 +510,7 @@ sealed partial class DvdEngine : IDisposable
                     eventCount = 0; eventWatch.Restart();
                 }
                 if (!ready && output.Ready())
-                { ready = true; state = "playing"; Emit(new { state, playbackId = playback }); }
+                { ready = true; pauseAfterReady = false; state = "playing"; Emit(new { state, playbackId = playback }); }
                 point = Read();
                 // Title video may contain timed button overlays (e.g. Fast Play).
                 // Only menu-domain buttons end playback for our menu presenter.
