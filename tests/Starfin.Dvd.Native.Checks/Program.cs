@@ -2,6 +2,25 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Text.Json;
 
+if (args.Length == 2 && args[0] is "--filter-benchmark" or "--capture-benchmark" or "--buffer-pacing" or "--buffer-native")
+{
+    using var config = JsonDocument.Parse(File.ReadAllText(args[1]));
+    if (args[0] == "--buffer-pacing") await BufferPacingExperiment.Run(config.RootElement);
+    else if (args[0] == "--buffer-native")
+    {
+        using var engine = new DvdEngine(config.RootElement);
+        await engine.CheckBufferedNative();
+        Console.WriteLine("PASS buffered native replacement, pause/resume, stale reports and menu return");
+    }
+    else if (args[0] == "--filter-benchmark") await FilterBenchmark.Run(config.RootElement);
+    else
+    {
+        using var engine = new DvdEngine(config.RootElement);
+        engine.CaptureBenchmark(config.RootElement.GetProperty("startSeconds").GetDouble(), config.RootElement.GetProperty("durationSeconds").GetDouble());
+    }
+    return;
+}
+
 if (args.Length == 1 && args[0] == "--diagnostic-child")
 {
     Console.Error.Write(new string('x', 20000));
@@ -9,6 +28,7 @@ if (args.Length == 1 && args[0] == "--diagnostic-child")
     Environment.Exit(23);
 }
 await PlaybackDiagnosticChecks.Run();
+await PlaybackBufferChecks.Run();
 NativeChecks.Run();
 if (args.Length == 3 && args[0] == "--filters")
     await SlangCycleChecks.Selectable(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));

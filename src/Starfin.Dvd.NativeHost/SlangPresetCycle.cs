@@ -14,7 +14,7 @@ sealed class SlangPresetCycle : IDisposable
     internal static int Index(long frame) => (int)(frame * 1001 / (SecondsPerPreset * 30000L) % Presets.Length);
     private readonly object gate = new();
     private readonly string executable, runtime, directory;
-    private readonly int width, frameBytes;
+    private readonly int width, height, frameBytes;
     private Process? active;
     private Task<string>? errors;
     private bool stopped;
@@ -30,12 +30,13 @@ sealed class SlangPresetCycle : IDisposable
     internal int[] ProcessIds { get { lock (gate) return active is null ? [] : [active.Id]; } }
     internal bool Healthy { get { lock (gate) return completed || !stopped && (active is null || !active.HasExited || active.ExitCode == 0); } }
 
-    public SlangPresetCycle(string executable, string runtime, string directory, int width, string filterId = "newpixie", bool timedCycle = true, Action<string, double>? applied = null)
+    public SlangPresetCycle(string executable, string runtime, string directory, int width, string filterId = "newpixie", bool timedCycle = true, Action<string, double>? applied = null, int height = 1080)
     {
         this.timedCycle = timedCycle; this.desired = filterId; this.applied = applied;
         DvdFilterCatalog.Get(filterId);
         this.executable = executable; this.runtime = runtime; this.directory = directory; this.width = width;
-        frameBytes = checked(width * 1080 * 4);
+        this.height = height;
+        frameBytes = checked(width * height * 4);
         foreach (var preset in Presets)
             if (!File.Exists(Path.Combine(runtime, preset.Path))) throw new IOException("Missing Slang cycle preset: " + preset.Name);
         try { Start(0); } catch { Dispose(); throw; }
@@ -50,7 +51,7 @@ sealed class SlangPresetCycle : IDisposable
             current = preset.Name;
             var start = new ProcessStartInfo(executable) { WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true,
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
-            foreach (string arg in new[] { "--preset", Path.Combine(runtime, preset.Path), "--width", width.ToString(CultureInfo.InvariantCulture), "--height", "1080" }) start.ArgumentList.Add(arg);
+            foreach (string arg in new[] { "--preset", Path.Combine(runtime, preset.Path), "--width", width.ToString(CultureInfo.InvariantCulture), "--height", height.ToString(CultureInfo.InvariantCulture) }) start.ArgumentList.Add(arg);
             if (preset.Parameters is not null) { start.ArgumentList.Add("--params"); start.ArgumentList.Add(preset.Parameters); }
             DvdEncodingLog.Command(Console.Error.WriteLine, "Slang preset " + preset.Name, start);
             active = Process.Start(start) ?? throw new IOException("Slang cycle renderer did not start.");

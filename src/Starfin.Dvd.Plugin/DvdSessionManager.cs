@@ -201,7 +201,7 @@ public sealed partial class DvdSessionManager : IDisposable
                 // instance, which also guard a button racing with timer expiry.
                 if (native is not ("pause" or "resume")) s.NativeGeneration++;
                 Send(s, new { action = native, button = command.Button, playbackId = command.PlaybackId, generation = s.NativeGeneration,
-                    menuInstance = native == "button" ? s.MenuInstance : null });
+                    positionSeconds = command.PositionSeconds, menuInstance = native == "button" ? s.MenuInstance : null });
                 if (native is "pause" or "resume")
                 {
                     bool paused = native == "pause";
@@ -308,8 +308,13 @@ public sealed partial class DvdSessionManager : IDisposable
                     string tail = s.LastDiagnostic + line + "\n";
                     s.LastDiagnostic = tail.Length > 1024 ? tail[^1024..] : tail;
                 }
+                if (line.StartsWith("DVD buffer diagnostic:", StringComparison.Ordinal))
+                {
+                    LogBufferDiagnostic(s, line);
+                    continue;
+                }
                 if (line.StartsWith("DVD playback encoder:", StringComparison.Ordinal) || line.StartsWith("DVD bookmark resume:", StringComparison.Ordinal) || DvdEncodingLog.IsDiagnostic(line))
-                    log.Write(line == "DVD bookmark resume: restoration failed" ? "ERROR" : "INFO",
+                    log.Write(line == "DVD bookmark resume: restoration failed" || line.Contains("; filtered playback failed:", StringComparison.Ordinal) ? "ERROR" : "INFO",
                         line.StartsWith("DVD bookmark resume:", StringComparison.Ordinal) ? $"DVD session {s.Id}: {line}" : line,
                         disc: Guid.Parse(s.Disc.DiscId), name: s.Disc.Name);
             }

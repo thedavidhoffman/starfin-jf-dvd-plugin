@@ -19,6 +19,24 @@ static class ResumeConcurrencyChecks
         }
 
         var logField = typeof(DvdSessionManager).GetField("log", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        using (var f = new Fixture(manager, store, disc, paths, user))
+        {
+            f.Set("SelectedFilter", "grain"); f.Set("LastSavedPosition", 0d);
+            var progress = f.Request("progress", 1);
+            await f.Send(progress);
+            var forwarded = await f.ReadRequest();
+            Check(forwarded.GetProperty("action").GetString() == "bufferPosition" && forwarded.GetProperty("positionSeconds").GetDouble() == 1,
+                "Pacing receives reports skipped by bookmark save interval");
+            await f.Send(progress); // An idempotent retry must not forward twice.
+            f.Set("UserId", Guid.Empty);
+            await f.Send(f.Request("progress", 5));
+            forwarded = await f.ReadRequest();
+            Check(forwarded.GetProperty("positionSeconds").GetDouble() == 5, "Pacing works without bookmark eligibility and ignores duplicate commands");
+            var old = f.Request("progress", 8); old.PlaybackId = Guid.NewGuid();
+            await Reject(f.Send(old), "stale-playback");
+            await f.Send(f.Request("progress", 10));
+            Check((await f.ReadRequest()).GetProperty("positionSeconds").GetDouble() == 10, "Old playback reports never reach pacing");
+        }
         var previousLog = logField.GetValue(manager);
         bool diagnosticsEnabled = false;
         var capture = new DiagnosticLogger();
@@ -27,6 +45,13 @@ static class ResumeConcurrencyChecks
         try
         {
             using var f = new Fixture(manager, store, disc, paths, user);
+            var bufferLog = typeof(DvdSessionManager).GetMethod("LogBufferDiagnostic", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            bufferLog.Invoke(manager, [f.Session, "DVD buffer diagnostic: disabled sentinel"]);
+            Check(capture.Messages.Count == 0, "Buffer diagnostics respect disabled toggle");
+            diagnosticsEnabled = true;
+            bufferLog.Invoke(manager, [f.Session, "DVD buffer diagnostic: enabled sentinel"]);
+            Check(capture.Messages.Any(m => m.Contains("enabled sentinel")), "Buffer diagnostics observe live toggle");
+            capture.Messages.Clear(); diagnosticsEnabled = false;
             var controller = new DvdSessionController(manager) { ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext
                 { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext() } };
             var media = controller.Media(Guid.Parse(disc.DiscId), f.Id, f.Playback, "index.m3u8");

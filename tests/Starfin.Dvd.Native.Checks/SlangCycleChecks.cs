@@ -39,7 +39,7 @@ static class SlangCycleChecks
         await Ffmpeg(ffmpeg, ["-i", Path.Combine(root, "index.m3u8"), "-f", "null", "-"]);
         string retry = Path.Combine(root, "encoder-retry"); Directory.CreateDirectory(retry);
         using (var output = new DvdTranscoder(ffmpeg, retry, 0, 0, timeout.Token,
-            encoding: new DvdEncodingPlan("invalid_hardware_encoder", [], "", "Injected encoder failure"), filterId: "grain"))
+            encoding: new DvdEncodingPlan("invalid_hardware_encoder", [], "", "Injected encoder failure"), filterId: "grain", outputWidth: 960, bufferedPlayback: true))
         {
             output.SelectFilter("mono");
             await using var input = File.OpenRead(source);

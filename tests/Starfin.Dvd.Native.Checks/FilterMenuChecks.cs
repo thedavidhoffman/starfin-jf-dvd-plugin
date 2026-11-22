@@ -3,6 +3,37 @@ using System.Text.Json;
 
 sealed partial class DvdEngine
 {
+    internal async Task CheckBufferedNative()
+    {
+        async Task Send(string action, Guid? id = null, double seconds = 2, string? filter = null) => await Command(JsonSerializer.SerializeToElement(new
+        { action, generation, requestId = Guid.NewGuid(), playbackId = id ?? playback, positionSeconds = seconds, filterId = filter }));
+        async Task Wait(Func<bool> ready)
+        {
+            var watch = Stopwatch.StartNew();
+            while (!ready())
+            {
+                if (state == "failed" || watch.Elapsed > TimeSpan.FromSeconds(40)) throw new Exception("Buffered native playback failed: " + lastEvent);
+                await Task.Delay(50);
+            }
+        }
+        await Send("start");
+        await Wait(() => state == "playing" && playbackBuffer?.CanFeed() == false);
+        Guid previous = playback;
+        await Send("pause");
+        await Send("setFilter", filter: "mono");
+        await Wait(() => state == "playing" && playbackBuffer?.CanFeed() == false);
+        NativeChecks.Expect(playback != previous && paused && selectedFilter == "mono", "Held filter replacement preserves pause and replaces playback");
+        await Send("bufferPosition", previous, 20);
+        NativeChecks.Expect(playbackBuffer?.CanFeed() == false, "Old playback reports cannot release the replacement buffer");
+        await Send("resume", seconds: 0);
+        await Send("bufferPosition", seconds: 20);
+        NativeChecks.Expect(playbackBuffer?.CanFeed() == true, "Current playback reports release production after resume");
+        await Wait(() => playbackBuffer?.CanFeed() == false);
+        await Send("returnToLastMenu");
+        NativeChecks.Expect(state == "menu" && playbackBuffer is null && worker!.IsCompleted, "Menu return cancels held production");
+        await Send("stop");
+    }
+
     internal async Task CheckFilterMenu()
     {
         async Task Send(string action, string? filter = null) => await Command(JsonSerializer.SerializeToElement(new

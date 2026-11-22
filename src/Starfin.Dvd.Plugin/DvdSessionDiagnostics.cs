@@ -4,6 +4,11 @@ namespace Starfin.Dvd.Plugin;
 
 public sealed partial class DvdSessionManager
 {
+    private void LogBufferDiagnostic(Session s, string line)
+    {
+        if (log.PlaybackDiagnosticsEnabled) log.Write("INFO", line, disc: Guid.Parse(s.Disc.DiscId), name: s.Disc.Name);
+    }
+
     public void LogMediaRequest(Guid discId, Guid sessionId, Guid playbackId, string file, int status, int bytes, double elapsedMs)
     {
         if (!log.PlaybackDiagnosticsEnabled) return;

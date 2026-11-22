@@ -25,6 +25,7 @@ sealed class DvdTranscoder : IDisposable
     private readonly bool cyclePresets;
     private string? filterId;
     private readonly Action<string, double>? filterApplied;
+    private readonly bool bufferedPlayback;
     internal void SelectFilter(string id)
     {
         DvdFilterCatalog.Get(id);
@@ -38,12 +39,13 @@ sealed class DvdTranscoder : IDisposable
     internal const int ReplayLimit = 16 * 1024 * 1024;
     private long nextProbe;
     public DvdTranscoder(string ffmpeg, string directory, int audio, int format, CancellationToken token, DvdSubpicture? subpicture = null,
-        DvdEncodingPlan? encoding = null, Action<Process>? processChanged = null, int outputWidth = 1440, bool useSlang = UseNewPixiePoc, bool cyclePresets = UsePresetCyclePoc, string? filterId = null, Action<string, double>? filterApplied = null)
+        DvdEncodingPlan? encoding = null, Action<Process>? processChanged = null, int outputWidth = 1440, bool useSlang = UseNewPixiePoc, bool cyclePresets = UsePresetCyclePoc, string? filterId = null, Action<string, double>? filterApplied = null, bool bufferedPlayback = false)
     {
         this.directory = directory; this.ffmpeg = ffmpeg; this.audio = audio; this.format = format;
         this.token = token; this.subpicture = subpicture; this.processChanged = processChanged;
         this.encoding = encoding ?? DvdEncodingPlan.Software();
         this.filterId = filterId; this.filterApplied = filterApplied;
+        this.bufferedPlayback = bufferedPlayback;
         this.outputWidth = outputWidth; this.useSlang = filterId is not null ? filterId != "none" : useSlang; this.cyclePresets = cyclePresets;
         Start();
     }
@@ -54,7 +56,8 @@ sealed class DvdTranscoder : IDisposable
         {
             try
             {
-                slang = new SlangPlaybackPipeline(ffmpeg, directory, audio, format, subpicture, encoding, outputWidth, token, cyclePresets, filterId: filterId is "none" ? null : filterId, applied: filterApplied);
+                slang = new SlangPlaybackPipeline(ffmpeg, directory, audio, format, subpicture, encoding, outputWidth, token, cyclePresets,
+                    paceInput: !bufferedPlayback, filterId: filterId is "none" ? null : filterId, applied: filterApplied, height: bufferedPlayback ? 720 : 1080);
                 Process = slang.Input;
                 processChanged?.Invoke(Process);
                 return;
@@ -140,6 +143,7 @@ sealed class DvdTranscoder : IDisposable
         if (ready) { published = true; replay.SetLength(0); }
         return ready;
     }
+    internal void CheckPipeline() => slang?.ThrowIfFailed();
     public async Task CompleteAsync(CancellationToken token)
     {
         try { await FinishAsync(token); }

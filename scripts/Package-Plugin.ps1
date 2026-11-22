@@ -1,5 +1,5 @@
 param([ValidateSet('win-x64','linux-x64')][string]$Runtime = 'win-x64', [switch]$NoRestore,
-    [ValidatePattern('^[a-z]+\.[0-9]+$')][string]$ReleaseLabel = 'alpha.02')
+    [ValidatePattern('^[a-z]+\.[0-9]+(?:\.[0-9]+)*$')][string]$ReleaseLabel = 'alpha.0.1')
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path $PSScriptRoot -Parent
 Push-Location $projectRoot
@@ -71,7 +71,7 @@ try {
         description = 'Play DVD ISO images through the Starfin Roku client for Jellyfin, with interactive original DVD menus, chapter navigation, audio selection, and access to bonus features. Starfin DVD handles DVD processing and streaming on your Jellyfin server.'
         guid = 'ac620b96-557e-44ee-874f-59d66172a67b'
         name = 'Starfin DVD'; overview = 'DVD ISO support for compatible Starfin clients'
-        owner = 'Starfin'; targetAbi = '12.0.0.0'; version = '0.1.72.0'
+        owner = 'Starfin'; targetAbi = '12.0.0.0'; version = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $packageRoot 'Starfin.Dvd.Plugin.dll')).Version.ToString()
         imagePath = 'plugin-image.png'
         # Jellyfin recursively loads every DLL unless this list is supplied.
         # Native libraries and the isolated helper must only load in its process.

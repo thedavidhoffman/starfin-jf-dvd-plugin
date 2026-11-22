@@ -25,7 +25,8 @@ sealed class SlangPlaybackPipeline : IDisposable
     internal int[] ProcessIds => children.Select(p => p.Id).Concat(cycle?.ProcessIds ?? []).ToArray();
 
     public SlangPlaybackPipeline(string ffmpeg, string directory, int audio, int format,
-        DvdSubpicture? subpicture, DvdEncodingPlan encoding, int width, CancellationToken token, bool cyclePresets = false, bool paceInput = true, string? filterId = null, Action<string, double>? applied = null)
+        DvdSubpicture? subpicture, DvdEncodingPlan encoding, int width, CancellationToken token, bool cyclePresets = false, bool paceInput = true, string? filterId = null, Action<string, double>? applied = null,
+        int height = 1080, double readRate = 1, double catchupRate = 1)
     {
         this.directory = directory;
         lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -50,7 +51,7 @@ sealed class SlangPlaybackPipeline : IDisposable
             int codec = standard.IndexOf("-c:v");
             var encode = new List<string> { "-hide_banner", "-loglevel", "warning", "-nostdin", "-y" };
             encode.AddRange(encoding.DeviceArguments);
-            encode.AddRange(["-thread_queue_size", "8", "-f", "rawvideo", "-pixel_format", "rgba", "-video_size", $"{width}x1080",
+            encode.AddRange(["-thread_queue_size", "8", "-f", "rawvideo", "-pixel_format", "rgba", "-video_size", $"{width}x{height}",
                 "-framerate", "30000/1001", "-probesize", "32", "-i", "pipe:0"]);
             if (hasAudio) encode.AddRange(["-thread_queue_size", "64", "-f", "s16le", "-ar", "48000", "-ac", "2", "-probesize", "32", "-i", audioInput!]);
             encode.AddRange(["-map", "0:v:0"]);
@@ -59,19 +60,21 @@ sealed class SlangPlaybackPipeline : IDisposable
             encode.AddRange(standard.Skip(codec));
             var encoder = Launch(ffmpeg, encode, "Slang encode/HLS", false);
             Process? shader = null;
-            if (cyclePresets || filterId is not null) cycle = new SlangPresetCycle(executable, runtime, directory, width, filterId ?? "newpixie", timedCycle: filterId is null, applied: applied);
-            else shader = Launch(executable, ["--preset", preset, "--width", width.ToString(), "--height", "1080"], "NewPixie shader", true);
+            if (cyclePresets || filterId is not null) cycle = new SlangPresetCycle(executable, runtime, directory, width, filterId ?? "newpixie", timedCycle: filterId is null, applied: applied, height: height);
+            else shader = Launch(executable, ["--preset", preset, "--width", width.ToString(), "--height", height.ToString()], "NewPixie shader", true);
 
             // Decode once; subtitles are composited before the effect. CFR and PCM share FFmpeg's
             // rebased input timeline. The raw frame transport cannot carry source PTS itself.
             var decodeStandard = DvdTranscoder.EncoderArguments(audio, format, subpicture, DvdEncodingPlan.Software()).ToList();
             var decode = decodeStandard.Take(decodeStandard.IndexOf("-map")).ToList();
+            decode[decode.IndexOf("-readrate") + 1] = readRate.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            decode[decode.IndexOf("-readrate_catchup") + 1] = catchupRate.ToString(System.Globalization.CultureInfo.InvariantCulture);
             if (!paceInput) // Offline integration checks only; normal playback retains read-rate pacing.
                 foreach (string option in new[] { "-readrate", "-readrate_initial_burst", "-readrate_catchup" })
                 { int position = decode.IndexOf(option); decode.RemoveRange(position, 2); }
             string graph = "[0:v:0]bwdif=mode=send_frame[dvdBase];[dvdBase]"
                 + (subpicture is null ? "null" : $"[0:i:0x{0x20 + subpicture.Stream:x}]overlay=eof_action=pass:repeatlast=0")
-                + $",scale={width}:1080:flags=lanczos,setsar=1,fps=30000/1001:start_time=0,format=rgba[frames]";
+                + $",scale={width}:{height}:flags=lanczos,setsar=1,fps=30000/1001:start_time=0,format=rgba[frames]";
             decode.AddRange(["-filter_complex", graph, "-map", "[frames]", "-an", "-sn", "-dn", "-c:v", "rawvideo", "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1"]);
             if (hasAudio)
             {
@@ -87,7 +90,7 @@ sealed class SlangPlaybackPipeline : IDisposable
                 transfers.Add(RelayFrames(shader.StandardOutput.BaseStream, encoder.StandardInput.BaseStream, lifetime.Token));
             }
             monitor = Monitor();
-            Console.Error.WriteLine($"DVD encoding: {(filterId ?? (cyclePresets ? "15-second experimental preset cycle" : "NewPixie"))} Slang enabled; {width}x1080 at 30000/1001 fps; encoder={encoding.Encoder}; processes={string.Join(',', ProcessIds)}.");
+            Console.Error.WriteLine($"DVD encoding: {(filterId ?? (cyclePresets ? "15-second experimental preset cycle" : "NewPixie"))} Slang enabled; {width}x{height} at 30000/1001 fps; encoder={encoding.Encoder}; processes={string.Join(',', ProcessIds)}.");
         }
         catch { Dispose(); throw; }
     }

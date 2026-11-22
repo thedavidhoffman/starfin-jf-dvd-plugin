@@ -74,7 +74,22 @@ None -> shader or shader -> None changes the resolution and replaces the stream.
 The current playbackId and finite, nonnegative positionSeconds from the PLAYER
 are required for every title filter change. Do not use encoder progress. None retains
 DVD pixel dimensions/aspect and source timing; shaders use aspect-correct
-1440x1080 or 1920x1080 output at 30000/1001 fps.
+960x720 or 1280x720 output at 30000/1001 fps. There is no 1080-line setting.
+
+Filtered playback uses completed HLS video and the current player's position to
+bound production: hold input at 30 seconds ahead and resume at 20 seconds.
+Continue sending started/progress with the active playbackId and stream-relative
+positionSeconds, at least every 15 seconds while playing. These reports drive
+pacing even when bookmark saves are throttled or unavailable. Include the current
+position with pause/resume when available. No endpoint or payload shape changed.
+Do not send reports from a replaced playbackId. Without fresh reports the server
+retains its last target; a sufficiently long reporting outage can exhaust the
+client buffer. Reports do not authorize seeking ahead of completed media.
+
+Playback startup always logs the filter, 720-line output and 20/30-second policy.
+With playback diagnostics enabled, buffer reset, hold/resume, player pause/resume,
+stale reports (30 seconds), recovery and 15-second summaries are logged with
+session/playback identities. The diagnostic toggle applies live.
 
 Before interruption, the native helper locates and validates a restorable DVD VM
 checkpoint. If unavailable, 409 filter-checkpoint-unavailable leaves the stream
