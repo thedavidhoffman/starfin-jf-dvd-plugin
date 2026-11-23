@@ -31,12 +31,21 @@ public sealed partial class DvdSessionManager
             if (value.TryGetProperty("TitleNumber", out var t) && t.TryGetInt32(out int number)) title = number;
             if (value.TryGetProperty("PgcPositionSeconds", out var p) && p.TryGetDouble(out double seconds) && double.IsFinite(seconds)) pgcSeconds = seconds;
         }
+        double? reported = command.PositionSeconds is double position && double.IsFinite(position) ? position : null;
+        // Different clock origins (especially resumed streams): this is a raw comparison,
+        // not a measured resume error or a correction to apply to a bookmark.
+        double? rawDifference = reported - pgcSeconds;
+        if (rawDifference is double difference && !double.IsFinite(difference)) rawDifference = null;
         log.Write("INFO", "DVD playback diagnostic: " + JsonSerializer.Serialize(new
         {
             eventName, outcome, sessionId = s.Id, playbackId = command.PlaybackId,
             requestId = command.RequestId, action = command.Action,
-            reportedStreamPositionSeconds = command.PositionSeconds is double position && double.IsFinite(position) ? (double?)position : null,
-            dvdTitle = title, savedProgramChainPositionSeconds = pgcSeconds
+            reportedStreamPositionSeconds = reported,
+            dvdTitle = title, savedProgramChainPositionSeconds = pgcSeconds,
+            rawStreamMinusSavedPgcSeconds = rawDifference,
+            titleTimelineStatus = s.TitleTimeline.status,
+            titleTimelineReason = s.TitleTimeline.reasonCode,
+            titleOffsetSeconds = s.TitleTimeline.mapping?.titleOffsetSeconds
         }), disc: Guid.Parse(s.DiscId), name: s.Disc?.Name);
     }
 }

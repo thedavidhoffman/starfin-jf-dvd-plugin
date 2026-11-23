@@ -38,7 +38,17 @@ public sealed partial class DvdSessionManager
                 c.GetProperty("stillSeconds").GetInt32() != 0 ||
                 c.GetProperty("lastSector").GetUInt32() < c.GetProperty("firstSector").GetUInt32() ||
                 !c.GetProperty("seconds").TryGetDouble(out double seconds) || !double.IsFinite(seconds) || seconds <= 0)) return;
-            if (!DvdTimelineCommands.Supported(chain, cells, out detail)) return;
+            bool DistinctTitle(int destination)
+            {
+                var targets = disc.GetProperty("titles").EnumerateArray().Where(t =>
+                    t.GetProperty("titleSet").GetInt32() == set &&
+                    t.TryGetProperty("titleWithinSet", out var within) && within.GetInt32() == destination).ToArray();
+                if (targets.Length != 1 || targets[0].GetProperty("number").GetInt32() == title) return false;
+                var pgcs = targets[0].GetProperty("pgcs");
+                return pgcs.GetArrayLength() == 1 && pgcs[0].GetInt32() != pgcNumber &&
+                    titleSets[0].GetProperty("programChains").EnumerateArray().Count(p => p.GetProperty("number").GetInt32() == pgcs[0].GetInt32()) == 1;
+            }
+            if (!DvdTimelineCommands.Supported(chain, cells, out detail, DistinctTitle)) return;
             var programs = chain.GetProperty("programStartCells").EnumerateArray().Select(c => c.GetInt32()).ToArray();
             if (programs.Length == 0 || programs[0] != 1 || programs.Any(c => c < 1 || c > cells.Length) ||
                 !programs.SequenceEqual(programs.Distinct().Order())) return;

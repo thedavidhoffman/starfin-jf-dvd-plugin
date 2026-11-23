@@ -21,6 +21,7 @@ static class DurationChecks
         await TimelineTracksVerifiedOriginsAndReplacementStreams(fixture);
         await NonlinearTitlesRejectTimelineMappings(fixture);
         await EmbeddedDiscFixturesValidateAuthoredNavigation(fixture);
+        await TerminalTitleExitUsesIndependentTimelines(fixture);
         await TitleChangesAndMenusUpdateIdentity(fixture);
         await PlaybackStatesRetainFullRuntime(fixture);
         await UnknownCoordinatesLeaveDurationUnavailable(fixture);
@@ -196,6 +197,66 @@ static class DurationChecks
         fixture.Assert((await fixture.ReadSnapshot()).GetProperty("playback").GetProperty("titleIdentity").GetProperty("titleNumber").GetInt32() == 9, "Trailer changes authored identity");
         fixture.ApplyNativeState("preparingPlayback", fixture.Playback, domain: 8);
         fixture.Assert((await fixture.ReadSnapshot()).GetProperty("playback").GetProperty("titleIdentity").ValueKind == JsonValueKind.Null && (await fixture.ReadTimeline()).GetProperty("mapping").ValueKind == JsonValueKind.Null, "Menu identity and mapping are explicitly unavailable");
+    }
+
+    private static JsonNode TitleExitManifest()
+    {
+        var manifest = JsonNode.Parse(LinearManifest)!;
+        var titles = manifest["disc"]!["titles"]!.AsArray();
+        var chains = manifest["disc"]!["titleSets"]![0]!["programChains"]!.AsArray();
+        titles[0]!["titleWithinSet"] = 1;
+        titles[0]!["linearDurationSeconds"] = 27.48;
+        var target = titles[0]!.DeepClone();
+        target["number"] = 10; target["titleWithinSet"] = 2; target["pgcs"] = new JsonArray(4);
+        target["linearDurationSeconds"] = 26.48; target["chapters"]![0]!["pgc"] = 4;
+        titles.Add(target);
+        var targetChain = chains[0]!.DeepClone();
+        targetChain["number"] = 4; targetChain["cells"]![0]!["seconds"] = 26.48;
+        chains.Add(targetChain);
+        // Star Wars' opening title: LinkTailPGC skips the small trailing cell,
+        // then an unconditional JumpVTS_TT enters a different authored title.
+        var chain = chains[0]!;
+        chain["cells"]![0]!["seconds"] = 27;
+        chain["cells"]![0]!["commandNumber"] = 1;
+        var trailing = chain["cells"]![0]!.DeepClone();
+        trailing["seconds"] = .48; trailing["commandNumber"] = 0;
+        chain["cells"]!.AsArray().Add(trailing);
+        chain["cellCommands"] = new JsonArray("200100000000000D");
+        chain["postCommands"] = new JsonArray("3003000000020000");
+        return manifest;
+    }
+
+    private static async Task TerminalTitleExitUsesIndependentTimelines(SessionFixture fixture)
+    {
+        fixture.SetManifest(TitleExitManifest().ToJsonString());
+        Guid source = Guid.NewGuid(), destination = Guid.NewGuid();
+        fixture.ApplyNativeState("preparingPlayback", source);
+        fixture.ReportTitleOrigin(source, 0);
+        fixture.Assert((await fixture.ReadTimeline()).GetProperty("status").GetString() == "available", "Proven terminal title exit permits source timing");
+        await fixture.AssertDuration(27.48, "Terminal exit retains declared full title duration semantics");
+        fixture.ApplyNativeState("preparingPlayback", destination, title: 10, pgc: 4);
+        fixture.ReportTitleOrigin(source, 20);
+        fixture.Assert((await fixture.ReadTimeline()).GetProperty("reasonCode").GetString() == "origin-pending", "Title destination cannot inherit source mapping or late events");
+        fixture.ReportTitleOrigin(destination, 0);
+        var playback = (await fixture.ReadSnapshot()).GetProperty("playback");
+        fixture.Assert(playback.GetProperty("titleIdentity").GetProperty("titleNumber").GetInt32() == 10 &&
+            playback.GetProperty("titleTimeline").GetProperty("mapping").GetProperty("titleOffsetSeconds").GetDouble() == 0,
+            "Destination has fresh authored identity and independently verified zero origin");
+        await fixture.AssertDuration(26.48, "Destination reports its own runtime");
+        foreach (string command in new[] { "3013000000020000", "3003000000010000", "3003000000030000", "3003000000020001", "2004000000000001" })
+        {
+            var bad = TitleExitManifest();
+            bad["disc"]!["titleSets"]![0]!["programChains"]![0]!["postCommands"]![0] = command;
+            fixture.SetManifest(bad.ToJsonString()); fixture.ApplyNativeState("preparingPlayback", Guid.NewGuid());
+            fixture.Assert((await fixture.ReadTimeline()).GetProperty("reasonCode").GetString() == "nonlinear-title", "Conditional/self/missing/malformed/internal title exit rejected: " + command);
+        }
+        foreach (bool duplicate in new[] { false, true })
+        {
+            var bad = TitleExitManifest(); var titles = bad["disc"]!["titles"]!.AsArray();
+            if (duplicate) titles.Add(titles[1]!.DeepClone()); else titles[1]!["pgcs"] = new JsonArray(3);
+            fixture.SetManifest(bad.ToJsonString()); fixture.ApplyNativeState("preparingPlayback", Guid.NewGuid());
+            fixture.Assert((await fixture.ReadTimeline()).GetProperty("reasonCode").GetString() == "nonlinear-title", "Ambiguous or same-PGC target rejected");
+        }
     }
 
     private static async Task PlaybackStatesRetainFullRuntime(SessionFixture fixture)

@@ -494,7 +494,7 @@ sealed partial class DvdEngine : IDisposable
         DvdPlaybackBuffer? buffer;
         Guid timelinePlayback = playback;
         DvdTitleTimeline? titleTimeline = first.Domain == 2 ? new(first.PgcTime, first.NavStart, selectedFilter != "none",
-            message => Console.Error.WriteLine($"DVD encoding: title timeline rejected; playbackId={timelinePlayback}; {message}")) : null;
+            message => Console.Error.WriteLine($"DVD encoding: title timeline; playbackId={timelinePlayback}; {message}")) : null;
         if (titleTimeline is not null) Console.Error.WriteLine(FormattableString.Invariant(
             $"DVD encoding: title origin; playbackId={playback}; title={first.Title}; pgc={first.Pgc}; cell={first.Cell}; sector={first.Sector}; authoredSeconds={first.PgcTime}; navSeconds={first.NavStart / 90000d}"));
         (double? Offset, string? Reason)? lastTiming = null;

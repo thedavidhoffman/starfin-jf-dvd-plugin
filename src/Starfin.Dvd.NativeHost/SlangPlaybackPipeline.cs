@@ -58,7 +58,8 @@ sealed class SlangPlaybackPipeline : IDisposable
             var decode = DvdFfmpegArguments.Global(titleTimeline is not null);
             decode.AddRange(DvdFfmpegArguments.Input(subpicture, paceInput, readRate, catchupRate));
             string graph = DvdFfmpegArguments.VideoGraph(subpicture,
-                $",scale={width}:{height}:flags=lanczos,setsar=1,fps=30000/1001:start_time=0,format=rgba", "frames", titleTimeline is not null);
+                $",scale={width}:{height}:flags=lanczos,setsar=1,fps=30000/1001:start_time=0,format=rgba", titleTimeline is null ? "frames" : "timelineNormalized", titleTimeline is not null);
+            if (titleTimeline is not null) graph += DvdTitleTimeline.NormalizedProbe;
             decode.AddRange(["-filter_complex", graph, "-map", "[frames]", "-an", "-sn", "-dn", "-c:v", "rawvideo", "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1"]);
             if (hasAudio)
             {

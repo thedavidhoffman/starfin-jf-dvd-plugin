@@ -88,7 +88,29 @@ Unknown title identity is null; unknown duration is null. Reasons:
 Treat unknown future reasons as unavailable. Terminal unavailable results do not become
 available again within that playback ID; a new unit is evaluated independently.
 
+Timestamp repair diagnostics count explicit FFmpeg output DTS repairs separately
+for each audio/video stream and encoder generation, including after rejection.
+Observations at counts 1, 2, 4, 8, etc. include the current adjustment and largest
+absolute adjustment; completion reports exact totals. Sizes are stream ticks,
+not seconds, and must not be compared across streams without their time bases.
+These diagnostics do not relax timestamp validation.
+
+With playback diagnostics enabled, checkpoint entries also report
+`rawStreamMinusSavedPgcSeconds`, `titleTimelineStatus`, `titleTimelineReason`, and
+`titleOffsetSeconds`. The raw difference compares different clocks; resumed
+streams can have different origins. It is not a measured resume error or an
+offset correction. Missing or non-finite input produces a null difference.
+
 ## Frontend behavior
+
+Filtered streams verify the first source frame and the first frame after CFR
+normalization independently. A measured opening delay of up to two seconds may
+be filled with repeated frames when normalized output starts at zero at
+30000/1001 fps. The mapping follows that normalized media clock, including the
+opening padding; it does not add the first decoded image's delay to the offset.
+Measurements reset on encoder retry and belong only to the current playback ID.
+Missing or inconsistent evidence remains unavailable. This requires no contract
+or frontend changes.
 
 - Use only a response for the active session and playback ID. Discard older session
   revisions, including late command responses. Never carry the old stream's offset
@@ -114,9 +136,9 @@ The native timestamp checks run independently of bookmark eligibility/user ident
 
 For unfiltered HLS, the first presented video frame establishes the stream origin.
 For filtered HLS, the raw frame transport uses a zero-based 30000/1001 frame grid; its
-origin is the measured input start. Frame quantization is expected. Initial video
-padding exceeding one output frame is explicitly unavailable (observed with restored
-Robot content); we do not publish a piecewise or guessed mapping for it.
+origin is the measured input start. Frame quantization is expected. Measured initial
+padding of up to two seconds is supported only with independently verified normalized
+zero-origin output, as described above; otherwise timing remains unavailable.
 
 The mapping is constant only while authored time and source presentation timestamps
 advance together. Native NAV continuity and FFmpeg diagnostics can revoke it. Native
@@ -126,9 +148,20 @@ existing single-PGC declared runtime; timeline eligibility is deliberately stric
 
 Cell-command eligibility recognizes referenced NOPs and unconditional `LinkTailPGC`
 exits when the post-command list contains only NOPs/immediate GPRM assignments followed
-by an unconditional JumpSS/CallSS into a menu domain. The latter includes saving a
-return location before entering a menu. Conditional links, title/first-play jumps,
-loops, malformed references, and unsupported post-command operations remain unavailable.
+by an unconditional JumpSS/CallSS into a menu domain, or an unconditional JumpVTS_TT
+to a uniquely identified different title with a different single PGC in the same
+title set. Native playback already separates those title boundaries; the destination
+gets its own identity, duration, playback ID, and independently measured mapping.
+Menu exits include saving a return location before entering a menu. Conditional
+links, self/ambiguous title targets, other title/first-play jumps, internal loops,
+malformed references, and unsupported post-command operations remain unavailable.
+
+Small, explicitly identified AAC output DTS repairs (at most 1024 samples in the
+48 kHz output clock) do not by themselves invalidate video timing. This covers the
+960-sample audio overlaps observed on Mysterious Island, whose video/NAV clock was
+verified locally. The first such repair is logged once per encoder generation.
+Video/source warnings, unidentified or larger repairs, corruption, and NAV/PES
+discontinuities remain invalidating; the exception does not alter encoded media.
 This is decoded command behavior, not a disc-name or exact-command-string exception.
 Declared runtime is unchanged even when an authored exit skips a trailing dummy cell.
 

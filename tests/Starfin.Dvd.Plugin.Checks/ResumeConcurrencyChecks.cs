@@ -143,6 +143,9 @@ static class ResumeConcurrencyChecks
                 Check(capture.Messages.Any(m => m.Contains("skipped-save-interval")) && capture.Messages.Any(m => m.Contains("duplicate")), "Throttled and duplicate reports explained");
                 var save = f.Request("progress", 20);
                 var pending = f.Send(save); await f.ReadRequest(); f.Reply(save, checkpoint); await pending;
+                Check(capture.Messages.Any(m => m.Contains("\"outcome\":\"saved\"") &&
+                    m.Contains("\"rawStreamMinusSavedPgcSeconds\":-3251.3") && m.Contains("\"titleTimelineStatus\":")),
+                    "Resume diagnostics retain signed raw clock difference and timeline context without treating different origins as an error");
                 Check(capture.Messages.Any(m => m.Contains("\"outcome\":\"saved\"") && m.Contains("3271.3") && m.Contains("reportedStreamPositionSeconds\":20")), "Saved DVD position distinguished from reported stream position");
                 var rejected = f.Request("progress", 40);
                 pending = f.Send(rejected); await f.ReadRequest(); f.Reply(rejected, null); await pending;

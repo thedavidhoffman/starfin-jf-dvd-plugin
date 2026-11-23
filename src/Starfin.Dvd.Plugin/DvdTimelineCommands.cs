@@ -43,7 +43,16 @@ internal static class DvdTimelineCommands
         return (command & ~allowed) == 0;
     }
 
-    internal static bool Supported(JsonElement chain, JsonElement[] cells, out string detail)
+    private static bool TitleExit(ulong command, Func<int, bool>? distinctTitle)
+    {
+        // Unconditional JumpVTS_TT only. The caller proves the destination is a
+        // unique different authored title/PGC, where native playback ends this unit.
+        int destination = (int)Bits(command, 22, 7);
+        return (command & ~Mask(22, 7)) == 0x3003000000000000UL && destination > 0 &&
+            distinctTitle?.Invoke(destination) == true;
+    }
+
+    internal static bool Supported(JsonElement chain, JsonElement[] cells, out string detail, Func<int, bool>? distinctTitle = null)
     {
         detail = "cell-commands-supported";
         bool needsExit = false;
@@ -60,13 +69,18 @@ internal static class DvdTimelineCommands
         }
         if (!needsExit) return true;
         if (!chain.TryGetProperty("postCommands", out var post) || post.ValueKind != JsonValueKind.Array || post.GetArrayLength() == 0)
-        { detail = "missing-terminal-menu-exit"; return false; }
+        { detail = "missing-terminal-exit"; return false; }
+        bool titleExit = false;
         for (int i = 0; i < post.GetArrayLength(); i++)
         {
-            if (!Parse(post[i], out ulong command) || (i == post.GetArrayLength() - 1 ? !MenuExit(command) : command != 0 && !Assignment(command)))
+            if (!Parse(post[i], out ulong command))
+            { detail = $"unsupported-post-command:{i + 1}"; return false; }
+            bool terminal = i == post.GetArrayLength() - 1;
+            if (terminal) titleExit = TitleExit(command, distinctTitle);
+            if (terminal ? !MenuExit(command) && !titleExit : command != 0 && !Assignment(command))
             { detail = $"unsupported-post-command:{i + 1}"; return false; }
         }
-        detail = "terminal-menu-exit";
+        detail = titleExit ? "terminal-title-exit" : "terminal-menu-exit";
         return true;
     }
 }
