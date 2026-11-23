@@ -67,7 +67,7 @@ static class BufferPacingExperiment
                     .Select(l => double.Parse(l[8..].Trim().TrimEnd(','), CultureInfo.InvariantCulture)).ToArray();
                 completed = durations.Sum(); segments = durations.Length;
             }
-            if (ready < 0 && segments >= 3) ready = now;
+            if (ready < 0 && segments >= 3) { ready = now; controller.Started(playbackId); }
             bool paused = false, stale = false, interrupted = false;
             if (ready >= 0)
             {

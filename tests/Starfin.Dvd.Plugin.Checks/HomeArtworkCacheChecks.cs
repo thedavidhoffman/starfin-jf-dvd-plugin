@@ -7,38 +7,60 @@ using Starfin.Dvd.Plugin.Import;
 
 static class HomeArtworkCacheChecks
 {
-    public static async Task Run(HttpClient client, IServiceProvider services)
+    public static Task Run(HttpClient client, IServiceProvider services) => new Scenarios(client, services).Run();
+
+    private sealed class Scenarios(HttpClient client, IServiceProvider services)
     {
-        const string url = "/jellyfin/Starfin/Dvd/Images/Home";
-        int count = 0;
-        void Check(bool condition, string message) { if (!condition) throw new Exception(message); count++; }
-        static string Tag(byte[] bytes) => "\"" + Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant() + "\"";
-        async Task<HttpResponseMessage> Request(string path, string? tag = null, bool head = false)
+        private const string url = "/jellyfin/Starfin/Dvd/Images/Home";
+        private int count;
+        private readonly ArtworkStore artwork = services.GetRequiredService<ArtworkStore>();
+        private readonly ArtworkProcessor processor = (ArtworkProcessor)(object)services.GetRequiredService<IImageProcessor>();
+        private readonly ImportPaths paths = services.GetRequiredService<ImportPaths>();
+        private byte[] bytes = [], resizedBytes = [];
+        private string tag = "", defaultTag = "", resized = "";
+        private void Check(bool condition, string message) { if (!condition) throw new Exception(message); count++; }
+        public async Task Run()
+        {
+            client.DefaultRequestHeaders.Add("X-Test-User", "viewer");
+            try
+            {
+                await DefaultRepresentationSupportsConditionalRequests();
+                await ResizedRepresentationUsesItsOwnContentHash();
+                await ReplacementAndResetPublishNewCacheIdentity();
+            }
+            finally
+            {
+                processor.OutputPath = null;
+                artwork.Replace(null, null);
+                client.DefaultRequestHeaders.Remove("X-Test-User");
+            }
+            Console.WriteLine($"Passed {count} home artwork cache checks.");
+        }
+
+        private static string Tag(byte[] bytes) => "\"" + Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant() + "\"";
+        private async Task<HttpResponseMessage> Request(string path, string? tag = null, bool head = false)
         {
             using var request = new HttpRequestMessage(head ? HttpMethod.Head : HttpMethod.Get, path);
             if (tag is not null) request.Headers.TryAddWithoutValidation("If-None-Match", tag);
             return await client.SendAsync(request);
         }
-        var artwork = services.GetRequiredService<ArtworkStore>();
-        var processor = (ArtworkProcessor)(object)services.GetRequiredService<IImageProcessor>();
-        var paths = services.GetRequiredService<ImportPaths>();
-        client.DefaultRequestHeaders.Add("X-Test-User", "viewer");
-        try
+        private async Task CheckDiscovery(string expected)
+        {
+            using var response = await client.GetAsync("/jellyfin/Starfin/Dvd/Info");
+            response.EnsureSuccessStatusCode();
+            using var info = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            Check(info.RootElement.GetProperty("homeImageTag").GetString() == expected
+                && artwork.Get(null).ImagePath == "Starfin/Dvd/Images/Home?tag=" + expected,
+                "Info and Home URL publish the same current tag");
+        }
+
+        private async Task DefaultRepresentationSupportsConditionalRequests()
         {
             using var original = await Request(url);
-            byte[] bytes = await original.Content.ReadAsByteArrayAsync();
-            string tag = Tag(bytes);
-            string defaultTag = artwork.HomeImageTag;
+            bytes = await original.Content.ReadAsByteArrayAsync();
+            tag = Tag(bytes);
+            defaultTag = artwork.HomeImageTag;
             Check(defaultTag == "default-" + tag.Trim('"'), "Default URL tag derives from bundled image content");
-            async Task CheckDiscovery(string expected)
-            {
-                using var response = await client.GetAsync("/jellyfin/Starfin/Dvd/Info");
-                response.EnsureSuccessStatusCode();
-                using var info = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-                Check(info.RootElement.GetProperty("homeImageTag").GetString() == expected
-                    && artwork.Get(null).ImagePath == "Starfin/Dvd/Images/Home?tag=" + expected,
-                    "Info and Home URL publish the same current tag");
-            }
             await CheckDiscovery(defaultTag);
             Check(original.StatusCode == HttpStatusCode.OK && original.Headers.ETag?.ToString() == tag, "Home ETag hashes served bytes");
             Check(original.Headers.CacheControl?.Private == true && original.Headers.CacheControl.NoCache && original.Headers.CacheControl.MaxAge is null, "Unversioned home requires private revalidation");
@@ -59,11 +81,14 @@ static class HomeArtworkCacheChecks
             }
             using (var versioned = await Request(url + "?tag=" + artwork.HomeImageTag, tag))
                 Check(versioned.StatusCode == HttpStatusCode.NotModified && versioned.Headers.CacheControl?.MaxAge == TimeSpan.FromHours(1) && versioned.Headers.CacheControl.Private && !versioned.Headers.CacheControl.NoCache, "Versioned URL keeps private one-hour cache on 304");
+        }
 
+        private async Task ResizedRepresentationUsesItsOwnContentHash()
+        {
             // Distinct processor output tests the controller's representation selection;
             // this test double does not exercise Jellyfin's actual image encoder.
-            string resized = Path.Combine(paths.Root, "etag-resized.png");
-            byte[] resizedBytes = [.. bytes, 1];
+            resized = Path.Combine(paths.Root, "etag-resized.png");
+            resizedBytes = [.. bytes, 1];
             File.WriteAllBytes(resized, resizedBytes);
             processor.OutputPath = resized;
             using (var response = await Request(url + "?width=300", tag))
@@ -72,7 +97,10 @@ static class HomeArtworkCacheChecks
                 Check(response.StatusCode == HttpStatusCode.NotModified, "Resized representation revalidates");
             processor.OutputPath = null;
             Check(File.ReadAllBytes(artwork.Source(null).Path).SequenceEqual(bytes), "Resizing leaves original untouched");
+        }
 
+        private async Task ReplacementAndResetPublishNewCacheIdentity()
+        {
             artwork.Replace(null, resized, ".png");
             string customTag = artwork.HomeImageTag;
             Check(customTag != defaultTag, "Custom artwork gets a new source tag");
@@ -107,12 +135,5 @@ static class HomeArtworkCacheChecks
             using (var denied = await Request(url, tag))
                 Check(denied.StatusCode == HttpStatusCode.Unauthorized && denied.Headers.ETag is null, "Conditional requests still require authentication");
         }
-        finally
-        {
-            processor.OutputPath = null;
-            artwork.Replace(null, null);
-            client.DefaultRequestHeaders.Remove("X-Test-User");
-        }
-        Console.WriteLine($"Passed {count} home artwork cache checks.");
     }
 }

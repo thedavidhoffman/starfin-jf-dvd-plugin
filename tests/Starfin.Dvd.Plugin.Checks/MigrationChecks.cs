@@ -25,7 +25,7 @@ static class MigrationChecks
                 ["1"] = new JsonObject { ["action"] = "select", ["title"] = 1, ["chapter"] = 1 } } } } },
             ["disc"] = new JsonObject { ["sourceBytes"] = 10, ["menuAssets"] = new JsonArray(), ["reviewedInterpretation"] = new JsonObject { ["privatePreparedLabels"] = true } }
         };
-        File.WriteAllText(absolute, original.ToJsonString());
+        ImportFixture.Write(absolute, original.ToJsonString());
         store.Update(c => c.Libraries.Add(new LibraryRecord { Id = libraryId, Name = "Migration check", Path = paths.Root,
             Discs = [new DiscRecord { Id = discId, Name = "Imported DVD", RelativePath = "missing.iso", State = "ready", ManifestPath = manifestPath, NavigationStatus = "reviewed" }] }));
         client.DefaultRequestHeaders.Add("X-Test-User", "migration");
@@ -53,7 +53,7 @@ static class MigrationChecks
             original["navigationStatus"] = "partial";
             original["menuMap"] = new JsonObject { ["screens"] = new JsonObject() };
             original["initialScreen"] = null;
-            File.WriteAllText(absolute, original.ToJsonString());
+            ImportFixture.Write(absolute, original.ToJsonString());
             using var refreshed = JsonDocument.Parse(await client.GetStringAsync($"/jellyfin/Starfin/Dvd/Discs/{discId}/Manifest"));
             Check(refreshed.RootElement.GetProperty("navigationStatus").GetString() == "session-required", "Static status does not control native navigation");
             Check((await client.GetAsync("/jellyfin/Starfin/Dvd/Demos")).StatusCode == HttpStatusCode.NotFound, "Demo catalog removed");

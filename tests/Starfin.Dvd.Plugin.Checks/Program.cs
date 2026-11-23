@@ -13,6 +13,13 @@ using Microsoft.Extensions.Options;
 using Starfin.Dvd.Plugin;
 
 if (args.Length == 2 && args[0] == "--filter-probe-child") { await FilterCapabilityChecks.Child(args[1]); return; }
+if (args.Length == 2 && args[0] == "--filter-runtime")
+{
+    var result = await FilterRenderProbe.RunRuntimeAsync(Path.GetFullPath(args[1]), default);
+    Console.WriteLine(JsonSerializer.Serialize(result));
+    if (!result.Available) throw new Exception("Packaged filter runtime probe failed: " + result.Diagnostic);
+    return;
+}
 if (args.Length == 3 && args[0] is "--measure-filter-probe" or "--measure-filter-unavailable") { await FilterCapabilityChecks.Measure(args[1], args[2], args[0] == "--measure-filter-probe"); return; }
 
 // Isolated pipe peer for resume transaction checks; never opens a DVD or encoder.
@@ -21,6 +28,11 @@ if (args.Contains("--resume-command-sink"))
     while (Console.ReadLine() is string line) Console.WriteLine(line);
     return;
 }
+
+SessionTransitionChecks.Run();
+SessionResponseChecks.Run();
+SessionPlaylistChecks.Run();
+if (args.Contains("--session-unit-only")) return;
 
 await FilterCapabilityChecks.Run();
 var builder = WebApplication.CreateBuilder();

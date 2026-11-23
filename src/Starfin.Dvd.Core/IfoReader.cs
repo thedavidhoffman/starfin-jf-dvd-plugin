@@ -4,12 +4,46 @@ using System.Text;
 namespace Starfin.Dvd;
 
 // Read-only, bounded subset of DVD IFO tables. Byte layout references are in .docs/iso-proof-of-concept.md.
-public sealed class IfoReader(byte[] data, Action<string>? warning = null)
+public enum IfoReadPolicy { Strict, PreserveAuthoredAnomalies }
+
+public sealed class IfoReader(byte[] data, IfoReadPolicy policy = IfoReadPolicy.Strict, Action<string>? warning = null)
 {
+    private int lower, upper = data.Length;
+
+    // Tolerance applies only to known authored anomalies, never to structural bounds.
+    private void Anomaly(string message)
+    {
+        if (policy == IfoReadPolicy.Strict) throw new InvalidDataException(message);
+        warning?.Invoke(message);
+    }
+
+    private IfoReader Slice(int start, int length)
+    {
+        Bytes(start, length);
+        return new(data, policy, warning) { lower = start, upper = checked(start + length) };
+    }
+
+    public IfoReader Table(int start, int entrySize)
+    {
+        Bytes(start, 8);
+        uint last = U32(start + 4);
+        if (last >= int.MaxValue) throw new InvalidDataException("IFO table size exceeds limit.");
+        var table = Slice(start, (int)last + 1);
+        table.Bytes(start, checked(8 + U16(start) * entrySize));
+        return table;
+    }
+
+    private int TableTarget(int start, int directoryEnd, uint offset, bool allowEnd = false)
+    {
+        long target = (long)start + offset;
+        if (target < directoryEnd || target > upper || target == upper && !allowEnd) throw new InvalidDataException("IFO table reference leaves its payload.");
+        return (int)target;
+    }
+
     public ReadOnlySpan<byte> Bytes(int offset, int count)
     {
-        if (offset < 0 || count < 0 || offset > data.Length - count)
-            throw new InvalidDataException($"IFO range outside file: {offset}+{count}/{data.Length}");
+        if (offset < lower || count < 0 || offset > upper - count)
+            throw new InvalidDataException($"IFO range outside containing structure: {offset}+{count}/[{lower},{upper})");
         return data.AsSpan(offset, count);
     }
     public int U8(int o) => Bytes(o, 1)[0];
@@ -75,6 +109,14 @@ public sealed class IfoReader(byte[] data, Action<string>? warning = null)
         int commandOffset = U16(o + 228), mapOffset = U16(o + 230), cellOffset = U16(o + 232), positionOffset = U16(o + 234);
         if ((programs > 0 && mapOffset == 0) || (cells > 0 && (cellOffset == 0 || positionOffset == 0)))
             throw new InvalidDataException("Missing PGC table offset.");
+        void Payload(int offset, int length)
+        {
+            if (length == 0) return;
+            if (offset < 236) throw new InvalidDataException("PGC payload overlaps its header.");
+            Bytes(checked(o + offset), length);
+        }
+        Payload(mapOffset, programs); Payload(cellOffset, cells * 24); Payload(positionOffset, cells * 4);
+        if (commandOffset != 0) Payload(commandOffset, 8);
         var parsedCells = new List<Cell>();
         for (int i = 0; i < cells; i++)
         {
@@ -83,8 +125,7 @@ public sealed class IfoReader(byte[] data, Action<string>? warning = null)
             if (last < first)
             {
                 string message = $"Reversed cell sector range in PGC {number} at IFO offset {o}, cell {i + 1}: first {first}, last {last}. Authored cell retained; range cannot be extracted.";
-                if (warning is null) throw new InvalidDataException(message);
-                warning(message);
+                Anomaly(message);
             }
             parsedCells.Add(new(i + 1, DvdTime(Bytes(c + 4, 4)), first, last, U16(p), U8(p + 3),
                 (U8(c) >> 4) & 3, U8(c) >> 6, U8(c + 2), U8(c + 3)));
@@ -93,15 +134,15 @@ public sealed class IfoReader(byte[] data, Action<string>? warning = null)
         if (starts.Any(x => x < 1 || x > cells))
         {
             string message = $"Invalid program cell mapping in PGC {number} at IFO offset {o}: [{string.Join(",", starts)}], {cells} cells.";
-            if (warning is null) throw new InvalidDataException(message);
             // Preserve authored program numbers; never guess a replacement cell.
-            warning(message);
+            Anomaly(message);
         }
         List<string> pre = [], post = [], cellCommands = [];
         if (commandOffset != 0)
         {
             int c = o + commandOffset;
             int preCount = U16(c), postCount = U16(c + 2), cellCount = U16(c + 4);
+            Bytes(c + 8, checked((preCount + postCount + cellCount) * 8));
             int cursor = c + 8;
             List<string> ReadCommands(int count)
             {
@@ -130,26 +171,26 @@ public sealed class IfoReader(byte[] data, Action<string>? warning = null)
     public List<Pgc> PgcTable(int start, bool menu = false)
     {
         if (start == 0) return [];
-        int count = U16(start);
-        Bytes(start, checked((int)U32(start + 4) + 1));
+        var table = Table(start, 8);
+        int count = table.U16(start), directoryEnd = start + 8 + count * 8;
         var result = new List<Pgc>();
         for (int i = 0; i < count; i++)
         {
             int p = start + 8 + i * 8;
-            result.Add(ProgramChain(checked(start + (int)U32(p + 4)), i + 1, U8(p), menu));
+            result.Add(table.ProgramChain(table.TableTarget(start, directoryEnd, table.U32(p + 4)), i + 1, table.U8(p), menu));
         }
         return result;
     }
     public List<MenuLanguage> Menus(int start)
     {
         if (start == 0) return [];
-        int count = U16(start);
-        Bytes(start, checked((int)U32(start + 4) + 1));
+        var table = Table(start, 8);
+        int count = table.U16(start), directoryEnd = start + 8 + count * 8;
         var result = new List<MenuLanguage>();
         for (int i = 0; i < count; i++)
         {
             int p = start + 8 + i * 8;
-            result.Add(new(Language(p) ?? "und", U8(p + 3), PgcTable(checked(start + (int)U32(p + 4)), true)));
+            result.Add(new(table.Language(p) ?? "und", table.U8(p + 3), table.PgcTable(table.TableTarget(start, directoryEnd, table.U32(p + 4)), true)));
         }
         return result;
     }
@@ -157,22 +198,25 @@ public sealed class IfoReader(byte[] data, Action<string>? warning = null)
     {
         int t = SectorPointer(0xc8);
         if (t == 0 || titleWithinSet < 1 || titleWithinSet > U16(t)) throw new InvalidDataException("Invalid title chapter table.");
-        int start = checked(t + (int)U32(t + 8 + (titleWithinSet - 1) * 4));
-        int end = checked(t + (int)(titleWithinSet == U16(t) ? U32(t + 4) + 1 : U32(t + 8 + titleWithinSet * 4)));
+        var table = Table(t, 4);
+        int count = table.U16(t), directoryEnd = t + 8 + count * 4;
+        var offsets = Enumerable.Range(0, count).Select(i => table.TableTarget(t, directoryEnd, table.U32(t + 8 + i * 4), allowEnd: true)).ToArray();
+        if (!offsets.SequenceEqual(offsets.Order())) throw new InvalidDataException("Unordered chapter table offsets.");
+        int start = offsets[titleWithinSet - 1];
+        int end = titleWithinSet == count ? table.upper : offsets[titleWithinSet];
         if (end < start || (end - start) % 4 != 0) throw new InvalidDataException("Invalid chapter range.");
-        Bytes(start, end - start);
+        table.Bytes(start, end - start);
         var result = new List<Chapter>();
         for (int p = start; p < end; p += 4)
         {
-            int pgcNumber = U16(p), program = U16(p + 2);
+            int pgcNumber = table.U16(p), program = table.U16(p + 2);
             var pgc = pgcs.SingleOrDefault(x => x.Number == pgcNumber) ?? throw new InvalidDataException("Invalid chapter PGC.");
             if (program < 1 || program > pgc.ProgramStartCells.Count) throw new InvalidDataException("Invalid chapter program.");
             int startCell = pgc.ProgramStartCells[program - 1];
             if (startCell < 1 || startCell > pgc.Cells.Count)
             {
                 string message = $"Invalid program cell mapping for title {titleWithinSet}, PGC {pgcNumber}, program {program}: cell {startCell}. Chapter timing unavailable.";
-                if (warning is null) throw new InvalidDataException(message);
-                warning(message);
+                Anomaly(message);
                 result.Add(new(result.Count + 1, pgcNumber, program, startCell, null));
                 continue;
             }

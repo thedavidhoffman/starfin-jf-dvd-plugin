@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using Starfin.Dvd;
 
-static class NewPixieChecks
+static class SlangTransportChecks
 {
     public static async Task Run(string ffmpeg, string root)
     {
@@ -17,7 +17,7 @@ static class NewPixieChecks
             int[] ids;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
             using (var output = new DvdTranscoder(ffmpeg, dir, pal ? -1 : 0, pal ? 65535 : 0, timeout.Token,
-                encoding: plan, outputWidth: pal ? 1920 : 1440, cyclePresets: false))
+                encoding: plan, outputWidth: pal ? 1280 : 960, filterId: "newpixie", bufferedPlayback: true))
             {
                 ids = output.PipelineProcessIds;
                 NativeChecks.Expect(output.UsingSlang && ids.Length == 3, name + " starts all Slang stages");
@@ -56,50 +56,20 @@ static class NewPixieChecks
             string dir = Path.Combine(root, killShader ? "shader-failure" : "cancelled"); Directory.CreateDirectory(dir);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
             int[] ids;
-            using (var output = new DvdTranscoder(ffmpeg, dir, 0, 0, timeout.Token, encoding: plan, cyclePresets: false))
+            using (var output = new DvdTranscoder(ffmpeg, dir, 0, 0, timeout.Token, encoding: plan, filterId: "newpixie", bufferedPlayback: true))
             {
                 ids = output.PipelineProcessIds;
-                if (killShader)
-                {
-                    using var shader = Process.GetProcessById(ids[1]); shader.Kill(); shader.WaitForExit();
-                    await output.WriteAsync(await File.ReadAllBytesAsync(Path.Combine(root, "ntsc-audio.vob")), timeout.Token);
-                    await output.CompleteAsync(timeout.Token);
-                    NativeChecks.Expect(!output.UsingSlang && output.UsedSoftwareFallback, "Shader failure replays through libplacebo");
-                    await RunFfmpeg(ffmpeg, ["-i", Path.Combine(dir, "index.m3u8"), "-f", "null", "-"]);
-                }
-                else
-                {
-                    timeout.Cancel();
-                    try { await output.WriteAsync(new byte[2048], timeout.Token); throw new Exception("Cancellation ignored"); }
-                    catch (OperationCanceledException) { }
-                    NativeChecks.Expect(!output.UsedSoftwareFallback, "Cancellation never starts fallback");
-                }
+                await output.WriteAsync(await File.ReadAllBytesAsync(Path.Combine(root, "ntsc-audio.vob")), timeout.Token);
+                while (!output.Ready()) await Task.Delay(50, timeout.Token);
+                if (killShader) { using var shader = Process.GetProcessById(ids[^1]); shader.Kill(); shader.WaitForExit(); }
+                else timeout.Cancel();
+                bool failed = false;
+                try { await output.CompleteAsync(timeout.Token); }
+                catch (Exception e) when (e is IOException or OperationCanceledException) { failed = true; }
+                NativeChecks.Expect(failed && !output.UsedSoftwareFallback, "Published failure/cancellation does not replay or remove selected filter");
             }
             NativeChecks.Expect(ids.All(Exited), "Cancellation/failure leaves no Slang processes");
         }
-    }
-    public static async Task Fixture(string ffmpeg, string root, string source, string captureLog, bool cyclePresets = false)
-    {
-        Directory.CreateDirectory(root);
-        string line = File.ReadLines(captureLog).First(l => l.Contains("\"purpose\":\"playback\""));
-        using var json = System.Text.Json.JsonDocument.Parse(line[line.IndexOf('{')..]);
-        var args = json.RootElement.GetProperty("arguments").EnumerateArray().Select(v => v.GetString()!).ToList();
-        var subpicture = new DvdSubpicture(0, true, args[args.IndexOf("-palette") + 1]);
-        var plan = await DvdEncodingPolicy.Shared.SelectAsync(ffmpeg, new("nvenc", true), true, default);
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
-        using (var output = new DvdTranscoder(ffmpeg, root, 0, 0, timeout.Token, subpicture, plan, cyclePresets: cyclePresets))
-        {
-            await using var input = File.OpenRead(source);
-            byte[] buffer = new byte[32768]; int count; bool ready = false;
-            while ((count = await input.ReadAsync(buffer, timeout.Token)) > 0)
-            {
-                await output.WriteAsync(buffer.AsMemory(0, count), timeout.Token);
-                ready |= output.Ready();
-            }
-            await output.CompleteAsync(timeout.Token);
-            NativeChecks.Expect(ready && output.UsingSlang && !output.UsedSoftwareFallback, "Real DVD streams NewPixie with selected audio and forced subtitles");
-        }
-        await RunFfmpeg(ffmpeg, ["-i", Path.Combine(root, "index.m3u8"), "-f", "null", "-"]);
     }
     private static bool Exited(int id)
     {

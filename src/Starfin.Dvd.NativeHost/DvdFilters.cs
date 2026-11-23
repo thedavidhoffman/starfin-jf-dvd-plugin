@@ -99,10 +99,10 @@ sealed partial class DvdEngine
         {
             if (Native.dvdnav_get_next_block(reader, block, out int ev, out int length) != 1)
                 break;
-            if (ev == 5) { menuVts = BitConverter.ToInt32(block, 8); menuDomain = BitConverter.ToInt32(block, 12); }
-            if (ev == 6) menuCell = BitConverter.ToInt32(block, 0);
-            if (ev is 2 or 8 or 13) break;
-            if (ev != 7) continue;
+            if (ev == DvdNavigationEvent.DomainChanged) { menuVts = BitConverter.ToInt32(block, 8); menuDomain = BitConverter.ToInt32(block, 12); }
+            if (ev == DvdNavigationEvent.CellChanged) menuCell = BitConverter.ToInt32(block, 0);
+            if (ev is DvdNavigationEvent.Still or DvdNavigationEvent.Stop or DvdNavigationEvent.Wait) break;
+            if (ev != DvdNavigationEvent.NavPacket) continue;
             nint pci = Native.dvdnav_get_current_nav_pci(reader);
             uint sector = unchecked((uint)Marshal.ReadInt32(pci));
             var navigation = NavReader.ParseSector(block.AsSpan(0, length), sector);

@@ -13,7 +13,7 @@ shutil.copyfile(root / 'scripts/linux/build.sh', stage / 'dvdnav/sources/build.s
 shutil.copyfile(root / 'LINUX-PACKAGE.md', stage / 'LINUX-PACKAGE.md')
 lib = ctypes.CDLL(str(stage / 'dvdnav/libdvdnav.so.4'))
 assert lib.starfin_checkpoint_version() == 1
-manifest = dict(category='General', changelog='Slang cycling POC with stage exit codes and bounded process diagnostics forwarded to the main playback log.',
+manifest = dict(category='General', changelog='DVD playback with selectable filters and bounded process diagnostics.',
     description='DVD ISO support for Starfin clients.', guid='ac620b96-557e-44ee-874f-59d66172a67b',
     name='Starfin DVD', overview='DVD ISO support for compatible Starfin clients', owner='Starfin',
     targetAbi='12.0.0.0', version=ET.parse(root / 'src/Starfin.Dvd.Plugin/Starfin.Dvd.Plugin.csproj').findtext('.//Version') + '.0', imagePath='plugin-image.png',
@@ -25,7 +25,7 @@ build = dict(checkpointAbi=1, libdvdnav='7.0.0', runtime='linux-x64',
 (stage / 'dvdnav/checkpoint-build.json').write_text(json.dumps(build, indent=2) + '\n')
 for name in ['Starfin.Dvd.NativeHost', '../ffmpeg/ffmpeg', '../ffmpeg/ffmpeg.bin', 'slangfx/slangfx', 'slangfx/slangfx.bin']:
     (stage / 'dvdnav' / name).chmod(0o755)
-archive = Path('/out/Starfin.Dvd.Plugin-linux-x64.slangcycle.02.zip')
+archive = Path('/out/Starfin.Dvd.Plugin-linux-x64.alpha.0.1.zip')
 with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as z:
     for path in sorted(stage.rglob('*')):
         if path.is_file():

@@ -37,7 +37,7 @@ public sealed class ScannedDiscProvider(LibraryStore store, ILogger<ScannedDiscP
             }
             return disc;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or KeyNotFoundException or ArgumentException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or KeyNotFoundException or ArgumentException or InvalidDataException)
         {
             logger.LogWarning(e, "Could not load scanned DVD {DiscId}", discId);
             return null;
@@ -50,27 +50,25 @@ public sealed class ScannedDiscProvider(LibraryStore store, ILogger<ScannedDiscP
         string root = Path.GetDirectoryName(stored)!;
         string generation = Path.GetFileName(root);
         if (!Guid.TryParseExact(generation, "N", out _)) throw new InvalidDataException("Invalid import generation.");
-        var imported = JsonNode.Parse(File.ReadAllText(stored))!;
+        var imported = ImportedDiscManifest.Read(stored);
         string id = record.Id.ToString("D"), route = $"Starfin/Dvd/Discs/{id}";
         string source = Path.GetFullPath(Path.Combine(library.Path, record.RelativePath));
         if (!ImportPaths.Within(source, library.Path)) throw new InvalidDataException("ISO path leaves the configured library.");
         var files = new Dictionary<string, string>(StringComparer.Ordinal);
         var urls = new Dictionary<string, string>(StringComparer.Ordinal);
         var assets = new JsonArray();
-        foreach (var node in imported["assets"]!.AsArray())
+        foreach (var asset in imported.Assets)
         {
-            string relative = node!["path"]!.GetValue<string>();
-            string path = Path.GetFullPath(Path.Combine(root, relative));
+            string relative = asset.Path;
+            string path = ImportedDiscManifest.AssetPath(root, relative);
             string name = Path.GetFileName(path);
-            if (!ImportPaths.Within(path, root) || !(name.EndsWith(".jpg", StringComparison.Ordinal) || name.EndsWith(".png", StringComparison.Ordinal) || name.EndsWith(".mp4", StringComparison.Ordinal)))
-                throw new InvalidDataException("Invalid imported asset.");
             files.Add(name, path);
             string url = $"{route}/Assets/{generation}/{Uri.EscapeDataString(name)}";
             urls.Add(relative, url);
             assets.Add(new JsonObject { ["fileName"] = name, ["path"] = url, ["contentType"] = AssetContentType(name),
-                ["bytes"] = node["bytes"]!.DeepClone(), ["sha256"] = node["sha256"]!.DeepClone() });
+                ["bytes"] = asset.Bytes, ["sha256"] = asset.Sha256 });
         }
-        var disc = imported["disc"]!.DeepClone();
+        var disc = JsonSerializer.SerializeToNode(imported.Disc, LibraryStore.Json)!;
         foreach (var asset in disc["menuAssets"]!.AsArray())
         {
             asset!["vob"] = null;

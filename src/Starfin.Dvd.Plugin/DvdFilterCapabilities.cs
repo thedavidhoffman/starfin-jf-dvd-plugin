@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Hosting;
+using Starfin.Dvd;
 using Starfin.Dvd.Plugin.Import;
 
 namespace Starfin.Dvd.Plugin;
@@ -78,8 +79,13 @@ internal static class FilterRenderProbe
     public static Task<FilterProbeResult> RunAsync(CancellationToken token)
     {
         string runtime = Path.Combine(Path.GetDirectoryName(typeof(FilterRenderProbe).Assembly.Location)!, "dvdnav", "slangfx");
+        return RunRuntimeAsync(runtime, token);
+    }
+
+    internal static Task<FilterProbeResult> RunRuntimeAsync(string runtime, CancellationToken token)
+    {
         return RunAsync(Path.Combine(runtime, OperatingSystem.IsWindows() ? "slangfx.exe" : "slangfx"),
-            Path.Combine(runtime, "cycle", "adjust", "grain", "grain.slangp"), token);
+            Path.Combine(runtime, DvdFilterCatalog.Get("grain").Path), token);
     }
 
     internal static Task<FilterProbeResult> RunAsync(string executable, string preset, CancellationToken token)

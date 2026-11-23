@@ -5,8 +5,8 @@ sealed partial class DvdEngine
 {
     internal async Task CheckBufferedNative()
     {
-        async Task Send(string action, Guid? id = null, double seconds = 2, string? filter = null) => await Command(JsonSerializer.SerializeToElement(new
-        { action, generation, requestId = Guid.NewGuid(), playbackId = id ?? playback, positionSeconds = seconds, filterId = filter }));
+        async Task Send(string action, Guid? id = null, double seconds = 2, string? filter = null, bool started = false) => await Command(JsonSerializer.SerializeToElement(new
+        { action, generation, requestId = Guid.NewGuid(), playbackId = id ?? playback, positionSeconds = seconds, filterId = filter, started }));
         async Task Wait(Func<bool> ready)
         {
             var watch = Stopwatch.StartNew();
@@ -18,13 +18,17 @@ sealed partial class DvdEngine
         }
         await Send("start");
         await Wait(() => state == "playing" && playbackBuffer?.CanFeed() == false);
+        await Send("bufferPosition", seconds: 0, started: true);
+        await Wait(() => playbackBuffer?.CanFeed() == false);
         Guid previous = playback;
         await Send("pause");
         await Send("setFilter", filter: "mono");
         await Wait(() => state == "playing" && playbackBuffer?.CanFeed() == false);
         NativeChecks.Expect(playback != previous && paused && selectedFilter == "mono", "Held filter replacement preserves pause and replaces playback");
-        await Send("bufferPosition", previous, 20);
+        await Send("bufferPosition", previous, 20, started: true);
         NativeChecks.Expect(playbackBuffer?.CanFeed() == false, "Old playback reports cannot release the replacement buffer");
+        await Send("bufferPosition", seconds: 0, started: true);
+        await Wait(() => playbackBuffer?.CanFeed() == false);
         await Send("resume", seconds: 0);
         await Send("bufferPosition", seconds: 20);
         NativeChecks.Expect(playbackBuffer?.CanFeed() == true, "Current playback reports release production after resume");

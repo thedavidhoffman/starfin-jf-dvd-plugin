@@ -71,11 +71,7 @@ cp /repo/src/Starfin.Dvd.Plugin/Assets/plugin-image.png "$stage/"
 chmod 755 "$stage/dvdnav/Starfin.Dvd.NativeHost" "$stage/ffmpeg/ffmpeg" "$stage/ffmpeg/ffmpeg.bin"
 dotnet run --project tests/Starfin.Dvd.Checks -c Release
 dotnet run --project tests/Starfin.Dvd.Native.Checks -c Release
-if [ "${STARFIN_RUN_LEGACY_GPU_CHECKS:-0}" = 1 ]; then
-    dotnet run --project tests/Starfin.Dvd.Native.Checks -c Release -- --ffmpeg "$stage/ffmpeg/ffmpeg" /out/encoding-checks
-else
-    echo "Legacy libplacebo GPU subtitle/fallback tests require hardware Vulkan; not run by this CPU-only Slang build."
-fi
+dotnet run --project tests/Starfin.Dvd.Native.Checks -c Release -- --ffmpeg "$stage/ffmpeg/ffmpeg" /out/encoding-checks
 bash /repo/scripts/linux/smoke.sh
 dotnet publish tests/Starfin.Dvd.Checks -c Release -r linux-x64 --self-contained true -o /out/wrapper-checks
 /out/wrapper-checks/Starfin.Dvd.Checks --native-extraction "$stage/dvdnav/Starfin.Dvd.NativeHost" /out/smoke/test.iso /out/smoke/wrapper

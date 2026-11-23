@@ -32,6 +32,10 @@ static class FilterCapabilityChecks
     internal static async Task Run()
     {
         void Check(bool value, string message) { if (!value) throw new Exception(message); }
+        string missingRuntime = Path.Combine(Path.GetTempPath(), "missing-filter-runtime-" + Guid.NewGuid().ToString("N"));
+        var missingLayout = await FilterRenderProbe.RunRuntimeAsync(missingRuntime, default);
+        Check(!missingLayout.Available && missingLayout.Diagnostic.EndsWith(Path.Combine(missingRuntime, Starfin.Dvd.DvdFilterCatalog.Get("grain").Path), StringComparison.Ordinal),
+            "Capability probe resolves the same preset layout as playback, not the removed cycle folder");
         var clock = new Clock(); int calls = 0;
         var answer = new TaskCompletionSource<FilterProbeResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var cache = new DvdFilterCapabilities(_ => { Interlocked.Increment(ref calls); return answer.Task; }, _ => { }, clock);

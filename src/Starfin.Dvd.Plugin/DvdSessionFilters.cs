@@ -96,11 +96,7 @@ public sealed partial class DvdSessionManager
                 s.SelectedFilter = pending.Command.FilterId!;
                 if (value.GetProperty("restart").GetBoolean())
                 {
-                    s.NativeGeneration = value.GetProperty("nextGeneration").GetInt64();
-                    s.State = "starting"; s.Playback = null; s.DurationSeconds = null;
-                    s.Changed = DateTimeOffset.UtcNow;
-                    s.AppliedFilter = null; s.FilterPosition = null;
-                    s.NaturalCompletion = false; s.ResumeInitial = true;
+                    BeginFilterReplacement(s, value.GetProperty("nextGeneration").GetInt64());
                 }
                 SetFilterChange(s, pending.Command, "accepted");
                 RememberFilterCommand(s, pending.Command);

@@ -21,7 +21,7 @@ patched = original.replace('layout(set = 0, binding = 5) uniform sampler2D frame
                            '// Linux build.14: disabled frame-image sampler omitted (unbound upstream).')
 start = patched.index('    /* Frame */')
 end = patched.index('    FragColor', start)
-patched = patched[:start] + '    // Optional frame image is disabled in this POC.\n' + patched[end:]
+patched = patched[:start] + '    // Optional frame image is disabled in the headless runtime.\n' + patched[end:]
 shader.write_text(patched)
 lock['newpixieCompatibility'] = dict(reason='Remove unbound optional frame-image sampler; use_frame remains disabled.',
     originalSha256=hashlib.sha256(original.encode()).hexdigest(), patchedSha256=hashlib.sha256(patched.encode()).hexdigest())

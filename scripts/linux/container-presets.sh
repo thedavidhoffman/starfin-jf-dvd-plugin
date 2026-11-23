@@ -2,7 +2,7 @@
 set -eu
 runtime=/out/package/dvdnav/slangfx
 mkdir -p /out/container-presets
-find "$runtime/cycle" "$runtime/newpixie" -name '*.slangp' | sort > /out/container-presets/list.txt
+find "$runtime/presets" "$runtime/newpixie" -name '*.slangp' | sort > /out/container-presets/list.txt
 test "$(wc -l < /out/container-presets/list.txt)" -eq 12
 while IFS= read -r preset; do
     name=$(basename "$preset" .slangp)

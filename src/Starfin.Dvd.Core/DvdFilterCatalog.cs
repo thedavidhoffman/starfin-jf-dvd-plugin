@@ -8,17 +8,17 @@ public static class DvdFilterCatalog
 
     public static readonly DvdFilterPreset[] Presets =
     [
-        new("grain", "cycle/adjust/grain/grain.slangp", "Adds animated film grain, especially in darker areas."),
-        new("mono", "cycle/adjust/mono/mono.slangp", "Converts the picture to black and white."),
-        new("saturation", "cycle/adjust/saturation/saturation.slangp", "Boosts color intensity for a more vivid picture.", "saturation=1.4"),
-        new("crt-tv", "cycle/crt/crt-tv/crt-tv.slangp", "Recreates a classic television with curved edges, scanlines, color bleed, and static."),
-        new("eink", "cycle/crt/eink/eink.slangp", "Simulates a paper display with limited gray tones and refresh ghosting."),
-        new("amber-terminal", "cycle/crt/phosphor-terminal/amber-terminal.slangp", "An amber monochrome display with scanlines, glow, and lingering image trails."),
-        new("green-terminal", "cycle/crt/phosphor-terminal/green-terminal.slangp", "A green monochrome display with scanlines, glow, and lingering image trails."),
-        new("paper-terminal", "cycle/crt/phosphor-terminal/paper-terminal.slangp", "A crisp white monochrome display with scanlines and lighter glow and image trails."),
-        new("pvm-grille", "cycle/crt/pvm-grille/pvm-grille.slangp", "A sharp broadcast-monitor look with fine scanlines and subtle highlight glow."),
-        new("soft-crt", "cycle/crt/soft-crt/soft-crt.slangp", "Softens the picture with gentle glow, scanlines, and film grain."),
-        new("chroma-shift", "cycle/glitch/chroma-shift/chroma-shift.slangp", "Adds colored fringes near the edges of the picture."),
+        new("grain", "presets/adjust/grain/grain.slangp", "Adds animated film grain, especially in darker areas."),
+        new("mono", "presets/adjust/mono/mono.slangp", "Converts the picture to black and white."),
+        new("saturation", "presets/adjust/saturation/saturation.slangp", "Boosts color intensity for a more vivid picture.", "saturation=1.4"),
+        new("crt-tv", "presets/crt/crt-tv/crt-tv.slangp", "Recreates a classic television with curved edges, scanlines, color bleed, and static."),
+        new("eink", "presets/crt/eink/eink.slangp", "Simulates a paper display with limited gray tones and refresh ghosting."),
+        new("amber-terminal", "presets/crt/phosphor-terminal/amber-terminal.slangp", "An amber monochrome display with scanlines, glow, and lingering image trails."),
+        new("green-terminal", "presets/crt/phosphor-terminal/green-terminal.slangp", "A green monochrome display with scanlines, glow, and lingering image trails."),
+        new("paper-terminal", "presets/crt/phosphor-terminal/paper-terminal.slangp", "A crisp white monochrome display with scanlines and lighter glow and image trails."),
+        new("pvm-grille", "presets/crt/pvm-grille/pvm-grille.slangp", "A sharp broadcast-monitor look with fine scanlines and subtle highlight glow."),
+        new("soft-crt", "presets/crt/soft-crt/soft-crt.slangp", "Softens the picture with gentle glow, scanlines, and film grain."),
+        new("chroma-shift", "presets/glitch/chroma-shift/chroma-shift.slangp", "Adds colored fringes near the edges of the picture."),
         new("newpixie", "newpixie/newpixie-crt.slangp", "Recreates an aged CRT display with curved edges, rolling scanlines, blur, and ghosting.")
     ];
     public static bool Contains(string id) => id == "none" || Presets.Any(p => p.Name == id);

@@ -35,7 +35,7 @@ public sealed class DiscInspector : IDisposable
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         foreach (var pair in ifos) { hash.AppendData(Encoding.UTF8.GetBytes(pair.Key + "\0")); hash.AppendData(pair.Value); }
         var structureWarnings = new List<string>();
-        var manager = new IfoReader(managerBytes, message => structureWarnings.Add($"VIDEO_TS.IFO: {message}")); manager.Expect("DVDVIDEO-VMG");
+        var manager = new IfoReader(managerBytes, IfoReadPolicy.PreserveAuthoredAnomalies, message => structureWarnings.Add($"VIDEO_TS.IFO: {message}")); manager.Expect("DVDVIDEO-VMG");
         var sets = new List<TitleSet>(); var readers = new Dictionary<int, IfoReader>();
         int setCount = manager.U16(0x3e);
         if (setCount > 99) throw new InvalidDataException("Invalid title-set count.");
@@ -43,7 +43,7 @@ public sealed class DiscInspector : IDisposable
         {
             cancellationToken.ThrowIfCancellationRequested();
             string ifoName = $"VTS_{i:00}_0.IFO";
-            var reader = new IfoReader(ifos[ifoName], message => structureWarnings.Add($"{ifoName}: {message}")); reader.Expect("DVDVIDEO-VTS");
+            var reader = new IfoReader(ifos[ifoName], IfoReadPolicy.PreserveAuthoredAnomalies, message => structureWarnings.Add($"{ifoName}: {message}")); reader.Expect("DVDVIDEO-VTS");
             readers.Add(i, reader);
             sets.Add(new(i, reader.Video(0x200), reader.Video(0x100), reader.Audio(), reader.Subtitles(),
                 reader.PgcTable(reader.SectorPointer(0xcc)), reader.Menus(reader.SectorPointer(0xd0))));
@@ -51,7 +51,8 @@ public sealed class DiscInspector : IDisposable
         var titles = new List<Title>();
         int titleTable = manager.SectorPointer(0xc4);
         if (titleTable == 0) throw new InvalidDataException("No title table.");
-        int titleCount = manager.U16(titleTable);
+        var titleReader = manager.Table(titleTable, 12);
+        int titleCount = titleReader.U16(titleTable);
         if (titleCount > 99) throw new InvalidDataException("Invalid title count.");
         for (int i = 0; i < titleCount; i++)
         {

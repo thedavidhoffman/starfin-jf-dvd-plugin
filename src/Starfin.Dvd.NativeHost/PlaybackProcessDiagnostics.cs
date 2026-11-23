@@ -4,18 +4,28 @@ using System.Text;
 /// <summary>Retains a bounded stderr tail and forwards it through the helper's main log.</summary>
 static class PlaybackProcessDiagnostics
 {
-    internal static async Task<string> Capture(Process process, string stage)
+    internal static async Task<string> Capture(Process process, string stage, Action<string>? observe = null)
     {
         int pid = process.Id;
         string unit = Path.GetFileName(process.StartInfo.WorkingDirectory);
         var tail = new StringBuilder();
         var buffer = new char[4096];
+        var pending = new StringBuilder();
         bool truncated = false;
         try
         {
             int count;
             while ((count = await process.StandardError.ReadAsync(buffer)) > 0)
             {
+                if (observe is not null)
+                {
+                    for (int i = 0; i < count; i++)
+                    {
+                        char c = buffer[i];
+                        if (c == '\n') { observe(pending.ToString()); pending.Clear(); }
+                        else if (pending.Length < 4096) pending.Append(c);
+                    }
+                }
                 tail.Append(buffer, 0, count);
                 if (tail.Length > 16384) { tail.Remove(0, tail.Length - 16384); truncated = true; }
             }

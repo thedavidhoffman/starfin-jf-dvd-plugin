@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Text;
 
 namespace Starfin.Dvd;
 
@@ -109,43 +108,17 @@ public static class MenuAssetProcessor
     private static async Task RunAsync(string executable, string[] arguments, CancellationToken cancellationToken, Action<string> log, string purpose)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromMinutes(30));
         var start = new ProcessStartInfo(executable)
         { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
         foreach (var argument in new[] { "-hide_banner", "-loglevel", "error", "-nostdin", "-y" }.Concat(arguments))
             start.ArgumentList.Add(argument);
         DvdEncodingLog.Command(log, purpose, start);
-        using var process = new Process { StartInfo = start };
-        if (!process.Start()) throw new IOException("Could not start the DVD reader.");
-        Task<string> errors = DrainAsync(process.StandardError);
-        try
+        await using var child = new ScanProcess(start);
+        await child.ExecuteAsync(async (process, token) =>
         {
-            await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-            string message = await errors.ConfigureAwait(false);
+            await process.WaitForExitAsync(token).ConfigureAwait(false);
+            string message = await child.Errors.ConfigureAwait(false);
             if (process.ExitCode != 0) throw new IOException($"FFmpeg exited {process.ExitCode}: {message}");
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        { throw new IOException("Menu conversion exceeded the 30-minute limit."); }
-        finally
-        {
-            if (!process.HasExited)
-            {
-                try { process.Kill(entireProcessTree: true); }
-                catch (InvalidOperationException) { }
-                await process.WaitForExitAsync().ConfigureAwait(false);
-            }
-            await errors.ConfigureAwait(false);
-        }
-    }
-
-    private static async Task<string> DrainAsync(StreamReader reader)
-    {
-        var text = new StringBuilder();
-        var buffer = new char[4096];
-        int count;
-        while ((count = await reader.ReadAsync(buffer).ConfigureAwait(false)) != 0)
-            if (text.Length < 4096) text.Append(buffer, 0, Math.Min(count, 4096 - text.Length));
-        return text.ToString();
+        }, TimeSpan.FromMinutes(30), "Menu conversion exceeded the 30-minute limit.", cancellationToken).ConfigureAwait(false);
     }
 }

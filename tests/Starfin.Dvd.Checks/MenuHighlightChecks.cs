@@ -9,6 +9,14 @@ static class MenuHighlightChecks
         // 2x2 SPU, alternating fields; code 9 = two pixels of color 1.
         byte[] packet = [0, 30, 0, 6, 0x90, 0x90, 0, 0, 0, 6, 0,
             5, 0, 0, 1, 0, 0, 1, 6, 0, 4, 0, 5, 3, 0, 0, 4, 0, 0, 255];
+        var bitmap = DecodeStaticSubpicturesAndRejectDynamicControls(check, packet);
+        AssembleSubpicturesAcrossPesBoundaries(check, packet);
+        var nav = RenderPaletteAndAlphaIntoAtlas(check, bitmap);
+        ExportStaticVariantsAndRejectLateArtwork(check, packet, nav);
+    }
+
+    private static DvdSubpictureDecoder.Bitmap DecodeStaticSubpicturesAndRejectDynamicControls(Action<bool, string> check, byte[] packet)
+    {
         void Reject(byte[] bytes, string reason)
         {
             try { DvdSubpictureDecoder.Decode(bytes); throw new Exception("Accepted " + reason); }
@@ -31,23 +39,22 @@ static class MenuHighlightChecks
         try { DvdSubpictureDecoder.Decode(packet, cancelled.Token); throw new Exception("Cancellation ignored"); }
         catch (OperationCanceledException) { check(true, "SPU cancellation observed"); }
 
-        byte[] Pes(byte[] payload)
-        {
-            byte[] block = new byte[2048];
-            block[2] = 1; block[3] = 0xbd;
-            BinaryPrimitives.WriteUInt16BigEndian(block.AsSpan(4), (ushort)(4 + payload.Length));
-            block[6] = 0x80; block[9] = 0x20; payload.CopyTo(block, 10);
-            int end = 10 + payload.Length; block[end + 2] = 1; block[end + 3] = 0xbe;
-            BinaryPrimitives.WriteUInt16BigEndian(block.AsSpan(end + 4), (ushort)(2048 - end - 6));
-            return block;
-        }
+        return bitmap;
+    }
+
+    private static void AssembleSubpicturesAcrossPesBoundaries(Action<bool, string> check, byte[] packet)
+    {
         var split = Pes(packet[..1]).Concat(Pes(packet[1..])).ToArray();
         check(DvdSubpictureDecoder.Read(new MemoryStream(split), default)[0].Bitmap != null, "SPU assembly crosses PES and size-header boundaries");
         var repeated = Pes(packet).Concat(Pes(packet)).ToArray();
         check(DvdSubpictureDecoder.Read(new MemoryStream(repeated), default)[0].Bitmap != null, "Repeated static subpictures accepted");
-        bad = packet.ToArray(); bad[4] = 0xa0;
+        var bad = packet.ToArray(); bad[4] = 0xa0;
         check(DvdSubpictureDecoder.Read(new MemoryStream(Pes(packet).Concat(Pes(bad)).ToArray()), default)[0].Bitmap == null, "Changing bitmap falls back");
         check(DvdSubpictureDecoder.Read(new MemoryStream(Pes(packet[..10])), default)[0].Bitmap == null, "Incomplete SPU falls back");
+    }
+
+    private static NavigationSnapshot RenderPaletteAndAlphaIntoAtlas(Action<bool, string> check, DvdSubpictureDecoder.Bitmap bitmap)
+    {
         var nav = new NavigationSnapshot(0, 1, 0, uint.MaxValue, 1, "1000", 0, 0, 0,
             ["001000F0", "00200080"], [new(1, 1, 0, 0, 2, 2, 1, 1, 1, 1, false, 1, "")]);
         string palette = string.Join(',', new[] { "000000", "ff0000", "00ff00" }.Concat(Enumerable.Repeat("000000", 13)));
@@ -60,6 +67,11 @@ static class MenuHighlightChecks
         check(atlas.Pixels.Take(8).All(b => b == 0), "Atlas has transparent gutters");
         check(NavReader.HighlightKey(nav) == NavReader.HighlightKey(nav with { Sector = 100, StartPts90k = 123 }), "Navigation signature stable across loop timestamps");
         check(NavReader.HighlightKey(nav) != NavReader.HighlightKey(nav with { HighlightColors = ["001000FF", "00200080"] }), "Palette changes invalidate highlight signature");
+        return nav;
+    }
+
+    private static void ExportStaticVariantsAndRejectLateArtwork(Action<bool, string> check, byte[] packet, NavigationSnapshot nav)
+    {
         string root = Path.GetFullPath(Path.Combine("artifacts", "highlight-fixture-" + Guid.NewGuid().ToString("N")));
         Directory.CreateDirectory(Path.Combine(root, "images"));
         // Add a zero PTS to a PES carrying the complete static packet.
@@ -85,6 +97,11 @@ static class MenuHighlightChecks
         MenuHighlightExtractor.Export(manifest, menuAsset, vob, root, "images", _ => { }, default);
         check(menuAsset.HighlightSheets.Count == 0 && menuAsset.Warnings.Any(w => w.Contains("timing")), "Late SPU falls back without failing menu media");
 
+        ExportFailuresPreserveMenuMedia(check, root, vob, timed, manifest, menuAsset, Context);
+    }
+
+    private static void ExportFailuresPreserveMenuMedia(Action<bool, string> check, string root, string vob, byte[] timed, DiscManifest manifest, MenuAsset menuAsset, Func<int, Pgc> Context)
+    {
         string fallbackRoot = Path.Combine(root, "fallback");
         Directory.CreateDirectory(Path.Combine(fallbackRoot, "images"));
         string background = Path.Combine(fallbackRoot, "images", "menu.jpg");
@@ -117,7 +134,7 @@ static class MenuHighlightChecks
         menuAsset.Warnings.Clear(); messages.Clear();
         try
         {
-            MenuHighlightExtractor.Export(manifest, menuAsset, vob, fallbackRoot, "images", messages.Add, cancelled.Token);
+            MenuHighlightExtractor.Export(manifest, menuAsset, vob, fallbackRoot, "images", messages.Add, new CancellationToken(true));
             throw new Exception("Highlight export ignored cancellation");
         }
         catch (OperationCanceledException)
@@ -125,6 +142,17 @@ static class MenuHighlightChecks
             check(menuAsset.Warnings.Count == 0 && messages.Count == 0,
                 "Highlight export propagates cancellation without rectangle fallback");
         }
+    }
+
+    private static byte[] Pes(byte[] payload)
+    {
+        byte[] block = new byte[2048];
+        block[2] = 1; block[3] = 0xbd;
+        BinaryPrimitives.WriteUInt16BigEndian(block.AsSpan(4), (ushort)(4 + payload.Length));
+        block[6] = 0x80; block[9] = 0x20; payload.CopyTo(block, 10);
+        int end = 10 + payload.Length; block[end + 2] = 1; block[end + 3] = 0xbe;
+        BinaryPrimitives.WriteUInt16BigEndian(block.AsSpan(end + 4), (ushort)(2048 - end - 6));
+        return block;
     }
 
     public static async Task Scan(string[] args)

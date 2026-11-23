@@ -19,14 +19,11 @@ static class ResumeChecks
         var changed = File.GetLastWriteTimeUtc(source);
         string manifestPath = $"discs/{id:N}/{Guid.NewGuid():N}/manifest.json";
         string absolute = libraries.ResolveDataFile(manifestPath); Directory.CreateDirectory(Path.GetDirectoryName(absolute)!);
-        File.WriteAllText(absolute, JsonSerializer.Serialize(new { assets = Array.Empty<object>(), disc = new { sourceBytes = new FileInfo(source).Length, menuAssets = Array.Empty<object>() } }));
+        ImportFixture.Write(absolute, JsonSerializer.Serialize(new { assets = Array.Empty<object>(), disc = new { sourceBytes = new FileInfo(source).Length, menuAssets = Array.Empty<object>() } }));
         libraries.Update(c => c.Libraries.Add(new LibraryRecord { Id = library, Name = "Resume fixture", Path = paths.Root,
             Discs = [new DiscRecord { Id = id, Name = "Disc", RelativePath = Path.GetFileName(source), ManifestPath = manifestPath, State = "ready", SourceModifiedUtc = changed }] }));
         var disc = provider.Find(id.ToString("D"))!;
-        byte[] bytes = new byte[480]; BinaryPrimitives.WriteUInt32LittleEndian(bytes, 0x53464456); BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4), 1);
-        uint hash = 2166136261; for (int i = 0; i < 476; i++) hash = unchecked((hash ^ bytes[i]) * 16777619);
-        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(476), hash);
-        var checkpoint = JsonSerializer.SerializeToElement(new { Version = 1, Native = bytes, Menu = (byte[]?)null, TitleNumber = 5, PgcPositionSeconds = 3271.3 });
+        var (bytes, checkpoint) = CreateValidCheckpoint();
         try
         {
             Check(store.Summary(user, disc) == null, "Missing bookmark");
@@ -62,19 +59,7 @@ static class ResumeChecks
             store.Clear(user, id); Check(store.Summary(user, disc) == null && !store.Save(user, disc, newer, newerPlayback, checkpoint, true), "Start over clears and invalidates prior writer");
             store.Claim(user, id, session, playback, false);store.Save(user, disc, session, playback, checkpoint, true);
             var manager = services.GetRequiredService<DvdSessionManager>();
-            var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
-            var type = typeof(DvdSessionManager);var sessionType = type.GetNestedType("Session", System.Reflection.BindingFlags.NonPublic)!;
-            var live = Activator.CreateInstance(sessionType, session, "fixture", id.ToString("D"), Path.Combine(paths.Scratch, session.ToString("N")))!;
-            sessionType.GetField("UserId")!.SetValue(live, user);sessionType.GetField("Disc")!.SetValue(live, disc);
-            sessionType.GetField("NaturalCompletion")!.SetValue(live, true);
-            var registry = (System.Collections.IDictionary)type.GetField("sessions", flags)!.GetValue(manager)!;
-            registry.Add(session, live);
-            try
-            {
-                type.GetMethod("ApplyNativeEvent", flags)!.Invoke(manager, [live, JsonSerializer.SerializeToElement(new { state = "stopped", generation = 1 })]);
-                Check(store.Summary(user, disc) == null, "Natural DVD completion clears progress before releasing writer ownership");
-            }
-            finally { registry.Remove(session); }
+            NaturalCompletionClearsBookmark(manager, store, disc, paths, user, id, session, Check);
             await ResumeConcurrencyChecks.Run(manager, store, disc, checkpoint, paths, user);
             store.Claim(user, id, session, playback, false);store.Save(user, disc, session, playback, checkpoint, true);
             libraries.Update(c => c.Libraries.RemoveAll(l => l.Id == library));store.Reconcile(libraries.Read());
@@ -82,5 +67,33 @@ static class ResumeChecks
         }
         finally { client.DefaultRequestHeaders.Remove("X-Test-User"); libraries.Update(c => c.Libraries.RemoveAll(l => l.Id == library)); }
         Console.WriteLine($"Resume checks passed: {count}");
+    }
+
+    // The checksum must be valid so rejection tests exercise ownership/source validation first.
+    private static (byte[] Bytes, JsonElement Checkpoint) CreateValidCheckpoint()
+    {
+        byte[] bytes = new byte[480]; BinaryPrimitives.WriteUInt32LittleEndian(bytes, 0x53464456); BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4), 1);
+        uint hash = 2166136261; for (int i = 0; i < 476; i++) hash = unchecked((hash ^ bytes[i]) * 16777619);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(476), hash);
+        var checkpoint = JsonSerializer.SerializeToElement(new { Version = 1, Native = bytes, Menu = (byte[]?)null, TitleNumber = 5, PgcPositionSeconds = 3271.3 });
+        return (bytes, checkpoint);
+    }
+
+    private static void NaturalCompletionClearsBookmark(DvdSessionManager manager, DvdBookmarkStore store,
+        DvdDisc disc, ImportPaths paths, Guid user, Guid id, Guid session, Action<bool, string> Check)
+    {
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var type = typeof(DvdSessionManager);var sessionType = type.GetNestedType("Session", System.Reflection.BindingFlags.NonPublic)!;
+        var live = Activator.CreateInstance(sessionType, session, "fixture", id.ToString("D"), Path.Combine(paths.Scratch, session.ToString("N")))!;
+        sessionType.GetField("UserId")!.SetValue(live, user);sessionType.GetField("Disc")!.SetValue(live, disc);
+        sessionType.GetField("NaturalCompletion")!.SetValue(live, true);
+        var registry = (System.Collections.IDictionary)type.GetField("sessions", flags)!.GetValue(manager)!;
+        registry.Add(session, live);
+        try
+        {
+            type.GetMethod("ApplyNativeEvent", flags)!.Invoke(manager, [live, JsonSerializer.SerializeToElement(new { state = "stopped", generation = 1 })]);
+            Check(store.Summary(user, disc) == null, "Natural DVD completion clears progress before releasing writer ownership");
+        }
+        finally { registry.Remove(session); }
     }
 }

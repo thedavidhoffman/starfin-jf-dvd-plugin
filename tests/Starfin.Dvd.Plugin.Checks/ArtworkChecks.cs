@@ -7,50 +7,91 @@ using Starfin.Dvd.Plugin.Import;
 
 static class ArtworkChecks
 {
-    public static async Task Run(HttpClient client, IServiceProvider services)
+    public static Task Run(HttpClient client, IServiceProvider services) => new Scenarios(client, services).Run();
+
+    // Each phase deliberately continues the same library artwork's upload/replace/reset/removal lifecycle.
+    private sealed class Scenarios(HttpClient client, IServiceProvider services)
     {
-        int count = 0;
-        void Check(bool valid, string message) { if (!valid) throw new Exception(message); count++; }
-        void User(string? value) { client.DefaultRequestHeaders.Remove("X-Test-User"); if (value is not null) client.DefaultRequestHeaders.Add("X-Test-User", value); }
-        const string prefix = "/jellyfin/Starfin/Dvd/";
-        var artwork = services.GetRequiredService<ArtworkStore>();
-        var store = services.GetRequiredService<LibraryStore>();
-        var paths = services.GetRequiredService<ImportPaths>();
-        User(null);
-        Check((await client.GetAsync(prefix + "Images/Home")).StatusCode == HttpStatusCode.Unauthorized, "Artwork requires authentication");
-        User("viewer");
-        Check((await client.GetAsync(prefix + "Configuration/Artwork")).StatusCode == HttpStatusCode.Forbidden, "Artwork management requires admin");
-        using var defaultResponse = await client.GetAsync(prefix + "Images/Home");
-        byte[] defaultBytes = await defaultResponse.Content.ReadAsByteArrayAsync();
-        Check(defaultResponse.StatusCode == HttpStatusCode.OK && defaultResponse.Content.Headers.ContentType?.MediaType == "image/png" && defaultBytes.Length > 1000,
-            "Embedded default served without libraries");
-        Check(defaultResponse.Headers.CacheControl?.Private == true, "Image cache is private");
-        Check((await client.GetAsync(prefix + "Images/Home?width=0")).StatusCode == HttpStatusCode.BadRequest, "Invalid width rejected");
-        Guid id = Guid.NewGuid();
-        Check((await client.GetAsync(prefix + $"Images/Libraries/{id}")).StatusCode == HttpStatusCode.NotFound, "Unknown libraries do not expose default");
-        store.Update(c => c.Libraries.Add(new() { Id = id, Name = "Artwork library", Path = paths.Root }));
-        try
+        private const string prefix = "/jellyfin/Starfin/Dvd/";
+        private int count;
+        private readonly Guid id = Guid.NewGuid();
+        private readonly ArtworkStore artwork = services.GetRequiredService<ArtworkStore>();
+        private readonly LibraryStore store = services.GetRequiredService<LibraryStore>();
+        private readonly ImportPaths paths = services.GetRequiredService<ImportPaths>();
+        private byte[] defaultBytes = [];
+        private string fixture = "", defaultUrl = "", customUrl = "", firstFile = "";
+        private void Check(bool valid, string message) { if (!valid) throw new Exception(message); count++; }
+        private void User(string? value) { client.DefaultRequestHeaders.Remove("X-Test-User"); if (value is not null) client.DefaultRequestHeaders.Add("X-Test-User", value); }
+        public async Task Run()
+        {
+            try
+            {
+                await DefaultArtworkRequiresAuthenticationAndSurvivesEmptyCatalog();
+                await LibraryCatalogPublishesDefaultArtwork();
+                await UploadsValidateContentAndIgnoreUntrustedFilenames();
+                await ResizingAndStoreReloadPreserveOriginalArtwork();
+                await ReplacementAndResetRespectReadGracePeriod();
+                await LibraryRemovalCollectsOnlyRetiredArtwork();
+            }
+            finally
+            {
+                store.Update(c => c.Libraries.RemoveAll(l => l.Id == id));
+                artwork.Replace(null, null);
+                artwork.Reconcile();
+                User(null);
+            }
+            Console.WriteLine($"Passed {count} artwork checks.");
+        }
+
+        private async Task<HttpResponseMessage> Upload(byte[] bytes)
+        {
+            using var body = new MultipartFormDataContent(); body.Add(new ByteArrayContent(bytes), "image", "../../untrusted-name.png");
+            return await client.PutAsync(prefix + $"Configuration/Artwork/Libraries/{id}", body);
+        }
+
+        private async Task DefaultArtworkRequiresAuthenticationAndSurvivesEmptyCatalog()
+        {
+            User(null);
+            Check((await client.GetAsync(prefix + "Images/Home")).StatusCode == HttpStatusCode.Unauthorized, "Artwork requires authentication");
+            User("viewer");
+            Check((await client.GetAsync(prefix + "Configuration/Artwork")).StatusCode == HttpStatusCode.Forbidden, "Artwork management requires admin");
+            using var defaultResponse = await client.GetAsync(prefix + "Images/Home");
+            defaultBytes = await defaultResponse.Content.ReadAsByteArrayAsync();
+            Check(defaultResponse.StatusCode == HttpStatusCode.OK && defaultResponse.Content.Headers.ContentType?.MediaType == "image/png" && defaultBytes.Length > 1000,
+                "Embedded default served without libraries");
+            Check(defaultResponse.Headers.CacheControl?.Private == true, "Image cache is private");
+            Check((await client.GetAsync(prefix + "Images/Home?width=0")).StatusCode == HttpStatusCode.BadRequest, "Invalid width rejected");
+
+            Check((await client.GetAsync(prefix + $"Images/Libraries/{id}")).StatusCode == HttpStatusCode.NotFound, "Unknown libraries do not expose default");
+            store.Update(c => c.Libraries.Add(new() { Id = id, Name = "Artwork library", Path = paths.Root }));
+        }
+
+        private async Task LibraryCatalogPublishesDefaultArtwork()
         {
             Check((await client.GetByteArrayAsync(prefix + $"Images/Libraries/{id}")).SequenceEqual(defaultBytes), "Home and library share default");
             using var listing = JsonDocument.Parse(await client.GetStringAsync(prefix + "Libraries"));
             Check(listing.RootElement.GetProperty("artworkPath").GetString()!.StartsWith("Starfin/Dvd/Images/Home?tag="), "Catalog supplies home artwork URL");
             Check(listing.RootElement.GetProperty("libraries").EnumerateArray().Single(l => l.GetProperty("id").GetGuid() == id)
                 .GetProperty("artworkPath").GetString()!.Contains(id.ToString()), "Catalog supplies library artwork URL");
-            string fixture = Path.Combine(paths.Root, "artwork-fixture.png"); File.WriteAllBytes(fixture, defaultBytes);
-            string defaultUrl = artwork.Get(id).ImagePath;
-            async Task<HttpResponseMessage> Upload(byte[] bytes)
-            {
-                using var body = new MultipartFormDataContent(); body.Add(new ByteArrayContent(bytes), "image", "../../untrusted-name.png");
-                return await client.PutAsync(prefix + $"Configuration/Artwork/Libraries/{id}", body);
-            }
+            fixture = Path.Combine(paths.Root, "artwork-fixture.png"); File.WriteAllBytes(fixture, defaultBytes);
+            defaultUrl = artwork.Get(id).ImagePath;
+        }
+
+        private async Task UploadsValidateContentAndIgnoreUntrustedFilenames()
+        {
             using (var denied = await Upload(defaultBytes)) Check(denied.StatusCode == HttpStatusCode.Forbidden, "Non-admin cannot upload");
             User("admin");
             using (var invalid = await Upload(new byte[20])) Check(invalid.StatusCode == HttpStatusCode.BadRequest, "Invalid image signature rejected");
             using (var invalid = await Upload(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 })) Check(invalid.StatusCode == HttpStatusCode.BadRequest, "Truncated PNG rejected by image processing");
             using (var oversized = await Upload(new byte[10 * 1024 * 1024 + 1])) Check(oversized.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.RequestEntityTooLarge, "Oversized upload rejected");
             using (var uploaded = await Upload(defaultBytes)) Check(uploaded.StatusCode == HttpStatusCode.OK, "Valid multipart image upload saved");
-            string customUrl = artwork.Get(id).ImagePath, firstFile = artwork.Source(id).Path;
+            customUrl = artwork.Get(id).ImagePath;
+            firstFile = artwork.Source(id).Path;
             Check(Path.GetFileName(firstFile) != "untrusted-name.png", "Original upload filename is never used for storage");
+        }
+
+        private async Task ResizingAndStoreReloadPreserveOriginalArtwork()
+        {
             User("viewer");
             using (var resized = await client.GetAsync(prefix + $"Images/Libraries/{id}?width=300"))
                 Check(resized.StatusCode == HttpStatusCode.OK, "Artwork resizing uses image processor");
@@ -63,6 +104,10 @@ static class ArtworkChecks
                 Check(reloaded.Get(id).ImagePath == customUrl, "Library artwork tag survives store recreation");
             store.Update(c => c.Libraries.Single(l => l.Id == id).Name = "Renamed library");
             Check(artwork.Get(id).ImagePath == customUrl, "Renaming preserves artwork by stable ID");
+        }
+
+        private async Task ReplacementAndResetRespectReadGracePeriod()
+        {
             artwork.Reconcile();
             Check(File.Exists(firstFile), "Maintenance preserves referenced custom artwork");
             artwork.Replace(id, fixture, ".png");
@@ -72,6 +117,10 @@ static class ArtworkChecks
             Check(management.RootElement.GetProperty("libraries").GetArrayLength() >= 1, "Admin reads artwork management data");
             Check((await client.DeleteAsync(prefix + $"Configuration/Artwork/Libraries/{id}")).StatusCode == HttpStatusCode.OK, "Admin reset works");
             Check(artwork.Get(id).ImagePath == defaultUrl && !artwork.Get(id).CanReset, "Reset returns shared default");
+        }
+
+        private async Task LibraryRemovalCollectsOnlyRetiredArtwork()
+        {
             artwork.Replace(id, fixture, ".png");
             string removedFile = artwork.Source(id).Path;
             artwork.Replace(null, fixture, ".png"); string homeFile = artwork.Source(null).Path;
@@ -98,11 +147,6 @@ static class ArtworkChecks
             using var head = await client.SendAsync(new(HttpMethod.Head, prefix + "Images/Home"));
             Check(head.StatusCode == HttpStatusCode.OK && (await head.Content.ReadAsByteArrayAsync()).Length == 0, "Artwork HEAD has no body");
         }
-        finally
-        {
-            store.Update(c => c.Libraries.RemoveAll(l => l.Id == id)); artwork.Replace(null, null); artwork.Reconcile(); User(null);
-        }
-        Console.WriteLine($"Passed {count} artwork checks.");
     }
 }
 

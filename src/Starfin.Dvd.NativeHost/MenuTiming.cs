@@ -6,6 +6,10 @@ sealed partial class DvdEngine
     private PendingMenuContinuation? pendingMenu;
     private AutomaticContinuation? automaticContinuation => pendingMenu?.Descriptor;
     private sealed record AutomaticContinuation(Guid timerId, DateTimeOffset expiresUtc);
+    private string? menuContinuationState;
+    private sealed record MenuContinuationStatus(Guid menuInstance, string state);
+    private MenuContinuationStatus? menuContinuation => state == "menu" && menuInstance is Guid id && menuContinuationState is string status
+        ? new(id, status) : null;
     private bool openingMenuPresentation;
     private sealed record MenuContinuation(nint Handle, Point Next, TimeSpan Delay, bool Startup);
 
@@ -41,25 +45,43 @@ sealed partial class DvdEngine
 
     private Task CancelMenuTimer()
     {
-        var previous = pendingMenu; pendingMenu = null;
+        var previous = pendingMenu; pendingMenu = null; menuContinuationState = null;
         previous?.Dispose();
         return previous?.Completion ?? Task.CompletedTask;
     }
 
-    private void ScheduleMenuContinuation(Point first, int selected, DateTimeOffset shownUtc, Stopwatch shown)
+    private void ScheduleMenuContinuation(Point first, int selected, DateTimeOffset shownUtc, Stopwatch shown, CancellationToken token = default)
     {
         // Probe only a duplicate. Buttons and checkpoints keep the original VM at
         // the displayed NAV until either a command or the authored deadline wins.
+        var expectedInstance = menuInstance;
+        var expectedGeneration = generation;
         var continuation = ProbeMenuContinuation(first);
-        if (continuation == null) return;
+        if (!CanCompleteMenuEvaluation(expectedInstance, expectedGeneration, token))
+        {
+            if (continuation != null) Native.dvdnav_free_dup(continuation.Handle);
+            return;
+        }
+        if (continuation == null)
+        {
+            menuContinuationState = "waitingForInput";
+            Emit(new { state, menuInstance, menuContinuationEvaluated = true, menu = MenuEvent(first, selected) });
+            return;
+        }
         var scheduled = new PendingMenuContinuation(continuation, shownUtc + continuation.Delay, h => Native.dvdnav_free_dup(h));
         pendingMenu = scheduled;
+        menuContinuationState = "scheduled";
         // Scheduling finishes after the initial menu publication. Republish the
         // same menu instance so the server exposes timing with a new revision.
-        Emit(new { state, menuInstance, menu = MenuEvent(first, selected) });
+        Emit(new { state, menuInstance, menuContinuationEvaluated = true, menu = MenuEvent(first, selected) });
         Console.Error.WriteLine($"Timed menu continuation scheduled in {continuation.Delay.TotalSeconds:F3} seconds.");
         scheduled.Start(token => ContinueMenuAfterDelay(scheduled, continuation.Delay - shown.Elapsed, token));
     }
+
+    private bool CanCompleteMenuEvaluation(Guid? expectedInstance, long expectedGeneration, CancellationToken token = default) =>
+        state == "menu" && expectedInstance != null && menuInstance == expectedInstance &&
+        generation == expectedGeneration && menuContinuationState == "pending" &&
+        !token.IsCancellationRequested;
 
     private async Task ContinueMenuAfterDelay(PendingMenuContinuation scheduled,
         TimeSpan delay, CancellationToken token)
@@ -75,7 +97,7 @@ sealed partial class DvdEngine
                 if (state != "menu" || pendingMenu != scheduled) return;
                 if (worker != null) await worker.WaitAsync(TimeSpan.FromSeconds(5), token);
                 pendingMenu = null; // Ownership transfers to the active VM.
-                menuInstance = null;
+                menuInstance = null; menuContinuationState = null;
                 if (handle != owner) Native.dvdnav_free_dup(handle);
                 handle = scheduled.TakeSnapshot();
                 var next = continuation.Next;
@@ -113,13 +135,9 @@ sealed partial class DvdEngine
         // Opening audio-navigation prompts can expire into the normal animated
         // menu. Measure authored NAV intervals, not extracted clip duration, so
         // opting into accessibility and waiting for the normal menu remain distinct.
-        if (first.Domain is not (1 or 4 or 8) || Native.dvdnav_dup(out nint probe, handle) != 1) return null;
-        nint original = handle;
-        var previous = (vts, domain, cell);
-        string? palette = subpicturePalette;
-        bool keep = false;
-        handle = probe;
-        eventCount = 0; eventWatch.Restart();
+        if (first.Domain is not (1 or 4 or 8)) return null;
+        using var probe = BeginProbe();
+        if (probe is null) return null;
         var watch = Stopwatch.StartNew();
         double seconds = 0;
         var seen = new HashSet<uint> { first.Sector };
@@ -130,24 +148,23 @@ sealed partial class DvdEngine
             for (int i = 0; i < 65536 && watch.Elapsed < TimeSpan.FromSeconds(2); i++)
             {
                 var next = Read();
-                if (next.Event == 8) return null;
-                if (next.Event == 2)
+                if (next.Event == DvdNavigationEvent.Stop) return null;
+                if (next.Event == DvdNavigationEvent.Still)
                 {
                     int still = BitConverter.ToInt32(next.Data);
                     if (still == 255) return null; // Mandatory choice/indefinite still.
                     seconds += still;
                     Check(Native.dvdnav_still_skip(handle));
                 }
-                if (next.Event == 13) Check(Native.dvdnav_wait_skip(handle));
-                if (next.Event != 7) continue;
+                if (next.Event == DvdNavigationEvent.Wait) Check(Native.dvdnav_wait_skip(handle));
+                if (next.Event != DvdNavigationEvent.NavPacket) continue;
                 bool sameCell = next.Domain == first.Domain && next.Vts == first.Vts &&
                     next.Pgc == first.Pgc && next.Cell == first.Cell;
                 if (!sameCell)
                 {
                     if (!double.IsFinite(seconds) || seconds <= 0 || seconds > 600) return null;
                     if (RepeatsInteractiveMenu(first, next, watch)) return null;
-                    keep = true;
-                    return new(probe, next, TimeSpan.FromSeconds(seconds), openingMenuPresentation);
+                    return new(probe.Detach(), next, TimeSpan.FromSeconds(seconds), openingMenuPresentation);
                 }
                 if (!seen.Add(next.Sector))
                 {
@@ -160,12 +177,6 @@ sealed partial class DvdEngine
             }
         }
         catch (IOException e) { Console.Error.WriteLine("Menu timing probe: " + e.Message); }
-        finally
-        {
-            handle = original; (vts, domain, cell) = previous; subpicturePalette = palette;
-            if (!keep) Native.dvdnav_free_dup(probe);
-            eventCount = 0; eventWatch.Restart();
-        }
         return null;
     }
 
@@ -179,13 +190,9 @@ sealed partial class DvdEngine
         // Keep cross-PGC/domain transitions: their pre/post commands can change the
         // meaning of otherwise identical buttons. Unknown/bounded-out probes also
         // retain the original transition, as do finite/indefinite still events.
-        if (!SameInteractiveMenu(first, boundary) || !HasUnconditionalLoopCommands(first) ||
-            Native.dvdnav_dup(out nint lookahead, handle) != 1)
-            return false;
-        nint candidate = handle;
-        var previous = (vts, domain, cell);
-        string? palette = subpicturePalette;
-        handle = lookahead;
+        if (!SameInteractiveMenu(first, boundary) || !HasUnconditionalLoopCommands(first)) return false;
+        using var probe = BeginProbe();
+        if (probe is null) return false;
         var seen = new HashSet<(int Cell, uint Sector)> { (boundary.Cell, boundary.Sector) };
         bool replayedFirst = false;
         try
@@ -193,9 +200,9 @@ sealed partial class DvdEngine
             for (int i = 0; i < 65536 && watch.Elapsed < TimeSpan.FromSeconds(2); i++)
             {
                 var next = Read();
-                if (next.Event is 2 or 8) return false;
-                if (next.Event == 13) Check(Native.dvdnav_wait_skip(handle));
-                if (next.Event != 7) continue;
+                if (next.Event is DvdNavigationEvent.Still or DvdNavigationEvent.Stop) return false;
+                if (next.Event == DvdNavigationEvent.Wait) Check(Native.dvdnav_wait_skip(handle));
+                if (next.Event != DvdNavigationEvent.NavPacket) continue;
                 if (!SameInteractiveMenu(first, next)) return false;
                 if (!seen.Add((next.Cell, next.Sector)))
                 {
@@ -209,11 +216,6 @@ sealed partial class DvdEngine
             }
         }
         catch (IOException e) { Console.Error.WriteLine("Menu loop probe: " + e.Message); }
-        finally
-        {
-            handle = candidate; (vts, domain, cell) = previous; subpicturePalette = palette;
-            Native.dvdnav_free_dup(lookahead);
-        }
         // The candidate VM still points at the original boundary; lookahead must
         // not consume its state or shift the deadline of a genuine transition.
         return false;

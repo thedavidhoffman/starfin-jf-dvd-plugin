@@ -18,8 +18,10 @@ static class PlaybackBufferChecks
         try
         {
             CheckClockAdjustments(root);
+            await CheckStartupGate(root);
             var clock = new Clock(); var messages = new List<string>(); Guid id = Guid.NewGuid();
             var buffer = new DvdPlaybackBuffer(id, root, messages.Add, clock);
+            buffer.Started(id);
             void Playlist(int first, int count) => File.WriteAllText(Path.Combine(root, "index.m3u8"),
                 "#EXTM3U\n" + string.Concat(Enumerable.Range(first, count).Select(i => $"#EXTINF:2.000,\nsegment-{i}.ts\n")));
             NativeChecks.Expect(buffer.CanFeed(), "Buffer permits initial production");
@@ -60,6 +62,43 @@ static class PlaybackBufferChecks
         finally { Directory.Delete(root, true); }
     }
 
+    private static async Task CheckStartupGate(string root)
+    {
+        string directory = Path.Combine(root, "startup"); Directory.CreateDirectory(directory);
+        var clock = new Clock(); var messages = new List<string>(); Guid id = Guid.NewGuid();
+        var buffer = new DvdPlaybackBuffer(id, directory, messages.Add, clock);
+        void Playlist(int count)
+        {
+            File.WriteAllText(Path.Combine(directory, "index.m3u8"), "#EXTM3U\n" +
+                string.Concat(Enumerable.Range(0, count).Select(i => $"#EXTINF:2,\nsegment-{i}.ts\n")));
+            clock.Advance(.1);
+        }
+        Playlist(2); NativeChecks.Expect(buffer.CanFeed(), "Startup permits production until three complete segments");
+        Playlist(3); NativeChecks.Expect(!buffer.CanFeed(), "Startup holds at three segments, before normal high watermark");
+        buffer.Report(id, 1); buffer.Started(Guid.NewGuid()); clock.Advance(60);
+        NativeChecks.Expect(!buffer.CanFeed(), "Progress, stale acknowledgment and elapsed time cannot release startup");
+        Playlist(5); NativeChecks.Expect(!buffer.CanFeed(), "Queued encoder overshoot retains startup hold");
+        using (var cancel = new CancellationTokenSource())
+        {
+            int callbacks = 0;
+            var waiting = buffer.WaitAsync(() => callbacks++, cancel.Token);
+            cancel.Cancel();
+            try { await waiting; throw new Exception("Startup ignored cancellation"); }
+            catch (OperationCanceledException) { NativeChecks.Count++; }
+            NativeChecks.Expect(callbacks > 0, "Startup hold still observes pipeline health");
+        }
+        buffer.SetPaused(true); buffer.Started(id); buffer.Started(id);
+        NativeChecks.Expect(buffer.CanFeed(), "Paused startup acknowledgment permits bounded buffer fill");
+        NativeChecks.Expect(messages.Count(x => x.StartsWith("startup-released")) == 1, "Startup release is idempotent");
+        Playlist(16); NativeChecks.Expect(!buffer.CanFeed(), "Released startup uses normal thirty-second buffer bound");
+        buffer.Report(id, 20); NativeChecks.Expect(!buffer.CanFeed(), "Paused player cannot advance buffer target");
+        buffer.SetPaused(false); buffer.Report(id, 20);
+        NativeChecks.Expect(buffer.CanFeed(), "Normal progress resumes production after startup");
+        var replacement = new DvdPlaybackBuffer(Guid.NewGuid(), directory, _ => { }, clock);
+        replacement.Started(id);
+        NativeChecks.Expect(!replacement.CanFeed(), "New unit requires its own startup acknowledgment");
+    }
+
     private static void CheckClockAdjustments(string root)
     {
         foreach (int correction in new[] { -3600, 3600 })
@@ -67,6 +106,7 @@ static class PlaybackBufferChecks
             string directory = Path.Combine(root, "clock-" + correction); Directory.CreateDirectory(directory);
             var clock = new Clock(); var messages = new List<string>(); Guid id = Guid.NewGuid();
             var buffer = new DvdPlaybackBuffer(id, directory, messages.Add, clock);
+            buffer.Started(id);
             NativeChecks.Expect(buffer.CanFeed(), "Initial sampling works at monotonic timestamp zero");
             File.WriteAllText(Path.Combine(directory, "index.m3u8"), "#EXTM3U\n" +
                 string.Concat(Enumerable.Range(0, 15).Select(i => $"#EXTINF:2,\nsegment-{i}.ts\n")));

@@ -5,7 +5,7 @@ $projectRoot = Split-Path $PSScriptRoot -Parent
 Push-Location $projectRoot
 try {
     if ($Runtime -eq 'linux-x64') {
-        & (Join-Path $PSScriptRoot 'Prepare-SlangPoc.ps1') -Runtime linux-x64
+        & (Join-Path $PSScriptRoot 'Prepare-SlangRuntime.ps1') -Runtime linux-x64
         $linuxOutput = Join-Path $projectRoot ('artifacts/linux-alpha-' + [Guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Force $linuxOutput | Out-Null
         docker build -t starfin-dvd-linux-builder:alpha01 scripts/linux
@@ -15,12 +15,12 @@ try {
         docker run --rm --network none --entrypoint /bin/sh --mount "type=bind,source=$projectRoot,target=/repo,readonly" --mount "type=bind,source=$linuxOutput,target=/out" jellyfin/jellyfin@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771 /repo/scripts/linux/container-smoke.sh
         if ($LASTEXITCODE -ne 0) { throw 'Official Jellyfin container playback validation failed.' }
         $zip = Join-Path $projectRoot "artifacts/Starfin.Dvd.Plugin-linux-x64.$ReleaseLabel.zip"
-        Copy-Item -LiteralPath (Join-Path $linuxOutput 'Starfin.Dvd.Plugin-linux-x64.slangcycle.02.zip') -Destination $zip
+        Copy-Item -LiteralPath (Join-Path $linuxOutput 'Starfin.Dvd.Plugin-linux-x64.alpha.0.1.zip') -Destination $zip
         Get-Item $zip | Select-Object FullName, Length
         Get-FileHash $zip -Algorithm SHA256
         return
     }
-    & (Join-Path $PSScriptRoot 'Prepare-SlangPoc.ps1')
+    & (Join-Path $PSScriptRoot 'Prepare-SlangRuntime.ps1')
     $bundledRoot = Join-Path $projectRoot "tools/ffmpeg/$Runtime"
     $bundledExe = Join-Path $bundledRoot 'ffmpeg.exe'
     $provenance = Get-Content (Join-Path $bundledRoot 'provenance.json') -Raw | ConvertFrom-Json

@@ -10,121 +10,393 @@ using Starfin.Dvd.Plugin.Import;
 
 static class DurationChecks
 {
+    private const string DurationManifest = """{"disc":{"titles":[{"number":2,"titleSet":1,"pgcs":[3],"linearDurationSeconds":6120}]}}""";
+    private const string LinearManifest = """{"disc":{"titles":[{"number":2,"titleSet":1,"pgcs":[3],"linearDurationSeconds":6120,"angles":1,"chapters":[{"pgc":3,"startCell":1,"startSecondsInPgc":0}]}],"titleSets":[{"number":1,"programChains":[{"number":3,"playbackMode":0,"stillSeconds":0,"programStartCells":[1],"cells":[{"seconds":6120,"blockType":0,"stillSeconds":0,"commandNumber":0,"firstSector":0,"lastSector":5000}]}]}]}}""";
+
     public static async Task Run(HttpClient client, IServiceProvider services)
     {
-        int count = 0;
-        void Check(bool value, string why) { if (!value) throw new Exception(why); count++; }
-        var manager = services.GetRequiredService<DvdSessionManager>();
-        var type = typeof(DvdSessionManager);
-        var sessionType = type.GetNestedType("Session", BindingFlags.NonPublic)!;
-        var registry = (IDictionary)type.GetField("sessions", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(manager)!;
-        var apply = type.GetMethod("ApplyNativeEvent", BindingFlags.NonPublic | BindingFlags.Instance)!;
-        Guid id = Guid.NewGuid(), discId = Guid.NewGuid(), playback = Guid.NewGuid();
-        string owner = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("duration-check")));
-        var session = Activator.CreateInstance(sessionType, id, owner, discId.ToString("D"),
-            Path.Combine(services.GetRequiredService<MediaBrowser.Common.Configuration.IApplicationPaths>().TempDirectory, "starfin-dvd-sessions", id.ToString("N")))!;
-        void Set(string key, object? value) => sessionType.GetField(key)!.SetValue(session, value);
-        const string manifest = """{"disc":{"titles":[{"number":2,"titleSet":1,"pgcs":[3],"linearDurationSeconds":6120}]}}""";
-        void Manifest(string json) => Set("Disc", new DvdDisc(discId.ToString("D"), "Fixture", "", default, true, "fixture", JsonSerializer.Deserialize<JsonElement>(json), _ => null));
-        void Event(string state, Guid? pid, long generation = 1, int title = 2, int titleSet = 1, int pgc = 3, int domain = 2, int chapter = 1)
+        // These scenarios retain the original session lifecycle and event order, including the generation change.
+        using var fixture = new SessionFixture(client, services);
+        await FullRuntimeIsAvailableBeforePlayback(fixture);
+        await TimelineTracksVerifiedOriginsAndReplacementStreams(fixture);
+        await NonlinearTitlesRejectTimelineMappings(fixture);
+        await EmbeddedDiscFixturesValidateAuthoredNavigation(fixture);
+        await TitleChangesAndMenusUpdateIdentity(fixture);
+        await PlaybackStatesRetainFullRuntime(fixture);
+        await UnknownCoordinatesLeaveDurationUnavailable(fixture);
+        await MalformedManifestsLeaveDurationUnavailable(fixture);
+        await GenerationChangesProtectActiveTiming(fixture);
+        var initialMenu = await MenuEvaluationPublishesStableWaitingState(fixture);
+        await ScheduledMenuContinuationHasStableIdentity(fixture, initialMenu);
+        await StillScreensAndTerminalStatesClearTiming(fixture);
+        Console.WriteLine($"Passed {fixture.Count} duration checks.");
+    }
+
+    private static async Task FullRuntimeIsAvailableBeforePlayback(SessionFixture fixture)
+    {
+        fixture.ApplyNativeState("preparingPlayback", fixture.Playback);
+        await fixture.AssertDuration(6120, "Exact native title coordinates publish full runtime via HTTP");
+    }
+
+    private static async Task TimelineTracksVerifiedOriginsAndReplacementStreams(SessionFixture fixture)
+    {
+        fixture.SetManifest(LinearManifest);
+        fixture.ApplyNativeState("preparingPlayback", fixture.Playback);
+        fixture.Assert((await fixture.ReadTimeline()).GetProperty("reasonCode").GetString() == "origin-pending", "Await actual origin");
+        var identity = (await fixture.ReadSnapshot()).GetProperty("playback").GetProperty("titleIdentity");
+        fixture.Assert(identity.GetProperty("discId").GetGuid() == fixture.DiscId && identity.GetProperty("titleNumber").GetInt32() == 2, "Authored identity is disc plus global title");
+        fixture.ReportTitleOrigin(fixture.Playback, 1028.4);
+        var timelineView = await fixture.ReadTimeline();
+        fixture.Assert(timelineView.GetProperty("status").GetString() == "available" && timelineView.GetProperty("reasonCode").ValueKind == JsonValueKind.Null && timelineView.GetProperty("mapping").GetProperty("titleOffsetSeconds").GetDouble() == 1028.4, "Verified mapping has explicit null reason and exact offset");
+        fixture.ReportTitleOrigin(Guid.NewGuid(), 40);
+        fixture.ReportTitleOrigin(fixture.Playback, 40, gen: 0);
+        fixture.Assert((await fixture.ReadTimeline()).GetProperty("mapping").GetProperty("titleOffsetSeconds").GetDouble() == 1028.4, "Obsolete identity or generation cannot move timeline");
+        fixture.ApplyNativeState("playing", fixture.Playback);
+        fixture.ApplyNativeState("awaitingCompletion", fixture.Playback);
+        fixture.Assert((await fixture.ReadTimeline()).GetProperty("status").GetString() == "available", "Completion keeps current mapping");
+        // Once a unit loses its mapping, later timing signals must not resurrect it.
+        fixture.ReportTitleOrigin(fixture.Playback, null, "timestamp-discontinuity");
+        fixture.ReportTitleOrigin(fixture.Playback, 1028.4);
+        fixture.Assert((await fixture.ReadTimeline()).GetProperty("mapping").ValueKind == JsonValueKind.Null, "Invalidation is explicit and terminal for unit");
+        await fixture.AssertDuration(6120, "Invalidated mapping retains runtime");
+        // The restored origin can rewind; it must replace the old stream offset rather than reuse it.
+        Guid replacement = Guid.NewGuid();
+        fixture.ApplyNativeState("preparingPlayback", replacement);
+        fixture.ReportTitleOrigin(fixture.Playback, 999);
+        fixture.ReportTitleOrigin(replacement, 1027.2);
+        fixture.Assert((await fixture.ReadTimeline()).GetProperty("mapping").GetProperty("titleOffsetSeconds").GetDouble() == 1027.2, "Replacement uses restored origin including rewind");
+        fixture.Assert((await fixture.ReadSnapshot()).GetProperty("playback").GetProperty("titleIdentity").GetRawText() == identity.GetRawText(), "Title identity survives replacement");
+        fixture.ReportTitleOrigin(replacement, 1028);
+        fixture.Assert((await fixture.ReadTimeline()).GetProperty("reasonCode").GetString() == "timestamp-discontinuity", "Offset cannot silently change in same unit");
+    }
+
+    private static async Task NonlinearTitlesRejectTimelineMappings(SessionFixture fixture)
+    {
+        foreach (string invalid in new[] { LinearManifest.Replace("\"angles\":1", "\"angles\":2"), LinearManifest.Replace("\"commandNumber\":0", "\"commandNumber\":1"), LinearManifest.Replace("\"stillSeconds\":0", "\"stillSeconds\":255") })
+        {
+            fixture.SetManifest(invalid);
+            fixture.ApplyNativeState("preparingPlayback", fixture.Playback);
+            fixture.ReportTitleOrigin(fixture.Playback, 0);
+            fixture.Assert((await fixture.ReadTimeline()).GetProperty("reasonCode").GetString() == "nonlinear-title", "Ambiguous authored navigation rejects native offset");
+        }
+    }
+
+    private static async Task EmbeddedDiscFixturesValidateAuthoredNavigation(SessionFixture fixture)
+    {
+        foreach (string resource in typeof(DurationChecks).Assembly.GetManifestResourceNames().Where(n => n.Contains("Fixtures.TitleTimeline.")))
+        {
+            using var stream = typeof(DurationChecks).Assembly.GetManifestResourceStream(resource)!;
+            using var reader = new StreamReader(stream);
+            string manifestJson = reader.ReadToEnd();
+            var node = JsonNode.Parse(manifestJson)!;
+            var titleNode = node["disc"]!["titles"]![0]!;
+            int titleNumber = titleNode["number"]!.GetValue<int>(), titleSetNumber = titleNode["titleSet"]!.GetValue<int>();
+            double runtime = titleNode["linearDurationSeconds"]!.GetValue<double>();
+            await FixtureOriginsSurvivePauseAndReplacement(fixture, resource, manifestJson, titleNumber, titleSetNumber, runtime);
+            await UnsupportedCellCommandsRejectTiming(fixture, manifestJson, titleNumber, titleSetNumber);
+            await NonterminalPostCommandsRejectTiming(fixture, manifestJson, titleNumber, titleSetNumber);
+            await UnsupportedRegisterAssignmentsRejectTiming(fixture, manifestJson, titleNumber, titleSetNumber);
+            await InvalidCellCommandReferencesRejectTiming(fixture, manifestJson, titleNumber, titleSetNumber);
+            await SupportedMenuExitAndNopAllowTiming(fixture, manifestJson, titleNumber, titleSetNumber);
+        }
+    }
+
+    // Origins cover beginning, chapter entry, saved resume, and a replacement rewound to its restored checkpoint.
+    private static async Task FixtureOriginsSurvivePauseAndReplacement(SessionFixture fixture, string resource, string manifestJson, int titleNumber, int titleSetNumber, double runtime)
+    {
+        fixture.SetManifest(manifestJson);
+        Guid previousUnit = Guid.Empty;
+        foreach (double origin in new[] { 0d, 600d, 1289.1667326666666, 1288d })
+        {
+            Guid unit = Guid.NewGuid();
+            fixture.ApplyNativeState("preparingPlayback", unit, title: titleNumber, titleSet: titleSetNumber, pgc: 1, chapter: origin == 0 ? 1 : 4);
+            fixture.Assert((await fixture.ReadTimeline()).GetProperty("reasonCode").GetString() == "origin-pending", resource + " reaches origin validation");
+            fixture.ReportTitleOrigin(previousUnit, 999);
+            fixture.ReportTitleOrigin(unit, origin);
+            fixture.Assert((await fixture.ReadTimeline()).GetProperty("mapping").GetProperty("titleOffsetSeconds").GetDouble() == origin, resource + " accepts only current beginning/chapter/resume/replacement origin");
+            await fixture.AssertDuration(runtime, resource + " retains declared full title duration");
+            fixture.ApplyNativeState("playing", unit);
+            fixture.SetSessionField("Paused", true);
+            fixture.Assert((await fixture.ReadSnapshot()).GetProperty("paused").GetBoolean() && (await fixture.ReadTimeline()).GetProperty("status").GetString() == "available", "Pause retains mapping");
+            fixture.SetSessionField("Paused", false);
+            previousUnit = unit;
+        }
+        fixture.ApplyNativeEvent(new { state = "starting", generation = 1 });
+        fixture.Assert(fixture.ReadSessionField("TitleIdentity") is null, "Menu navigation clears identity before new unit");
+    }
+
+    // DVD VM command bytes deliberately exercise unsafe navigation; a plausible runtime does not prove linear timing.
+    private static async Task UnsupportedCellCommandsRejectTiming(SessionFixture fixture, string manifestJson, int titleNumber, int titleSetNumber)
+    {
+        foreach (string badCommand in new[] { "201100000000040D", "2001000000000401", "2004000000000001", "not-a-command", "200100000000940D" })
+        {
+            var bad = JsonNode.Parse(manifestJson)!;
+            bad["disc"]!["titleSets"]![0]!["programChains"]![0]!["cellCommands"]![0] = badCommand;
+            fixture.SetManifest(bad.ToJsonString());
+            fixture.ApplyNativeState("preparingPlayback", fixture.Playback, title: titleNumber, titleSet: titleSetNumber, pgc: 1);
+            fixture.ReportTitleOrigin(fixture.Playback, 0);
+            fixture.Assert((await fixture.ReadTimeline()).GetProperty("reasonCode").GetString() == "nonlinear-title", "Unsupported/conditional/malformed cell command rejected");
+        }
+    }
+
+    private static async Task NonterminalPostCommandsRejectTiming(SessionFixture fixture, string manifestJson, int titleNumber, int titleSetNumber)
+    {
+        foreach (string badPost in new[] { "3002000000010000", "3006000000000000", "2004000000000001", "3018000001830000", "7100000800010000" })
+        {
+            var bad = JsonNode.Parse(manifestJson)!;
+            bad["disc"]!["titleSets"]![0]!["programChains"]![0]!["postCommands"]![2] = badPost;
+            fixture.SetManifest(bad.ToJsonString());
+            fixture.ApplyNativeState("preparingPlayback", fixture.Playback, title: titleNumber, titleSet: titleSetNumber, pgc: 1);
+            fixture.Assert((await fixture.ReadTimeline()).GetProperty("reasonCode").GetString() == "nonlinear-title", "Tail requires provable terminal menu exit");
+        }
+    }
+
+    private static async Task UnsupportedRegisterAssignmentsRejectTiming(SessionFixture fixture, string manifestJson, int titleNumber, int titleSetNumber)
+    {
+        foreach (string assignment in new[] { "7110000C00090000", "6100000C00090000", "7200000C00090000", "7101000C0009000D" })
+        {
+            var bad = JsonNode.Parse(manifestJson)!;
+            bad["disc"]!["titleSets"]![0]!["programChains"]![0]!["postCommands"]![0] = assignment;
+            fixture.SetManifest(bad.ToJsonString());
+            fixture.ApplyNativeState("preparingPlayback", fixture.Playback, title: titleNumber, titleSet: titleSetNumber, pgc: 1);
+            fixture.Assert((await fixture.ReadTimeline()).GetProperty("reasonCode").GetString() == "nonlinear-title", "Conditional/indirect/arithmetic/linked assignments remain unsupported");
+        }
+    }
+
+    private static async Task InvalidCellCommandReferencesRejectTiming(SessionFixture fixture, string manifestJson, int titleNumber, int titleSetNumber)
+    {
+        foreach (int reference in new[] { -1, 999 })
+        {
+            var bad = JsonNode.Parse(manifestJson)!;
+            bad["disc"]!["titleSets"]![0]!["programChains"]![0]!["cells"]![0]!["commandNumber"] = reference;
+            fixture.SetManifest(bad.ToJsonString());
+            fixture.ApplyNativeState("preparingPlayback", fixture.Playback, title: titleNumber, titleSet: titleSetNumber, pgc: 1);
+            fixture.Assert((await fixture.ReadTimeline()).GetProperty("reasonCode").GetString() == "nonlinear-title", "Out-of-range command reference is unavailable");
+        }
+    }
+
+    private static async Task SupportedMenuExitAndNopAllowTiming(SessionFixture fixture, string manifestJson, int titleNumber, int titleSetNumber)
+    {
+        var menuJump = JsonNode.Parse(manifestJson)!;
+        menuJump["disc"]!["titleSets"]![0]!["programChains"]![0]!["postCommands"]![2] = "3006000000430000";
+        fixture.SetManifest(menuJump.ToJsonString());
+        fixture.ApplyNativeState("preparingPlayback", fixture.Playback, title: titleNumber, titleSet: titleSetNumber, pgc: 1);
+        fixture.Assert((await fixture.ReadTimeline()).GetProperty("reasonCode").GetString() == "origin-pending", "Decoded menu jump works without matching a disc-specific byte string");
+        var nop = JsonNode.Parse(manifestJson)!;
+        nop["disc"]!["titleSets"]![0]!["programChains"]![0]!["cellCommands"]![0] = "0000000000000000";
+        fixture.SetManifest(nop.ToJsonString());
+        fixture.ApplyNativeState("preparingPlayback", fixture.Playback, title: titleNumber, titleSet: titleSetNumber, pgc: 1);
+        fixture.Assert((await fixture.ReadTimeline()).GetProperty("reasonCode").GetString() == "origin-pending", "Referenced NOP is supported");
+    }
+
+    private static async Task TitleChangesAndMenusUpdateIdentity(SessionFixture fixture)
+    {
+        fixture.SetManifest(LinearManifest.Replace("\"number\":2", "\"number\":9"));
+        fixture.ApplyNativeState("preparingPlayback", Guid.NewGuid(), title: 9);
+        fixture.Assert((await fixture.ReadSnapshot()).GetProperty("playback").GetProperty("titleIdentity").GetProperty("titleNumber").GetInt32() == 9, "Trailer changes authored identity");
+        fixture.ApplyNativeState("preparingPlayback", fixture.Playback, domain: 8);
+        fixture.Assert((await fixture.ReadSnapshot()).GetProperty("playback").GetProperty("titleIdentity").ValueKind == JsonValueKind.Null && (await fixture.ReadTimeline()).GetProperty("mapping").ValueKind == JsonValueKind.Null, "Menu identity and mapping are explicitly unavailable");
+    }
+
+    private static async Task PlaybackStatesRetainFullRuntime(SessionFixture fixture)
+    {
+        fixture.SetManifest(DurationManifest);
+        fixture.ApplyNativeState("preparingPlayback", fixture.Playback);
+        fixture.ApplyNativeState("playing", fixture.Playback);
+        await fixture.AssertDuration(6120, "Playing event retains duration without timing data changes");
+        fixture.ApplyNativeState("awaitingCompletion", fixture.Playback);
+        await fixture.AssertDuration(6120, "Encoder completion retains runtime until viewer completion");
+        var snapshot = await fixture.ReadSnapshot();
+        fixture.Assert(snapshot.GetProperty("capabilities").GetProperty("subtitles").GetBoolean(), "Session advertises DVD-menu-controlled subtitle burn-in");
+        fixture.Assert(snapshot.GetProperty("capabilities").GetProperty("titleTimeline").GetBoolean()
+            && !snapshot.GetProperty("playback").GetProperty("canSeek").GetBoolean(), "Timeline contract is advertised without enabling seeking");
+        fixture.ApplyNativeState("preparingPlayback", Guid.NewGuid(), chapter: 4);
+        await fixture.AssertDuration(6120, "Chapter entry reports full runtime");
+    }
+
+    private static async Task UnknownCoordinatesLeaveDurationUnavailable(SessionFixture fixture)
+    {
+        foreach (var coords in new[] { (9, 1, 3, 2), (2, 9, 3, 2), (2, 1, 9, 2), (2, 1, 3, 1), (0, 1, 3, 2) })
+        {
+            fixture.ApplyNativeState("preparingPlayback", Guid.NewGuid(), title: coords.Item1, titleSet: coords.Item2, pgc: coords.Item3, domain: coords.Item4);
+            await fixture.AssertDuration(null, "Mismatched or menu coordinates have explicit null duration: " + coords);
+        }
+        fixture.ApplyNativeEvent(new
+            { state = "preparingPlayback", generation = 1, playbackId = Guid.NewGuid() });
+        await fixture.AssertDuration(null, "Helper events without optional title coordinates remain playable");
+    }
+
+    private static async Task MalformedManifestsLeaveDurationUnavailable(SessionFixture fixture)
+    {
+        foreach (string json in new[] {
+            "{}", """{"disc":{"titles":[]}}""",
+            DurationManifest.Replace("6120", "null"), DurationManifest.Replace("6120", "0"), DurationManifest.Replace("6120", "-1"),
+            DurationManifest.Replace("6120", "\"invalid\""), DurationManifest.Replace("6120", "1e999"),
+            DurationManifest.Replace("[3]", "[3,4]"), DurationManifest.Replace("[3]", "[]"), DurationManifest.Replace("[3]", "\"invalid\""),
+            """{"disc":{"titles":[{"number":2,"titleSet":1,"pgcs":[3]}]}}""",
+            """{"disc":{"titles":[{"number":2,"titleSet":1,"pgcs":[3],"linearDurationSeconds":6120},{"number":2,"titleSet":1,"pgcs":[3],"linearDurationSeconds":6120}]}}"""
+        })
+        {
+            fixture.SetManifest(json);
+            fixture.ApplyNativeState("preparingPlayback", Guid.NewGuid());
+            await fixture.AssertDuration(null, "Missing, malformed or ambiguous manifest does not fail playback");
+        }
+    }
+
+    private static async Task GenerationChangesProtectActiveTiming(SessionFixture fixture)
+    {
+        fixture.SetManifest(DurationManifest);
+        fixture.ApplyNativeState("preparingPlayback", fixture.Playback);
+        fixture.SetSessionField("NativeGeneration", 2L);
+        fixture.ApplyNativeState("preparingPlayback", Guid.NewGuid(), generation: 1, title: 9);
+        await fixture.AssertDuration(6120, "Old generation cannot replace current duration");
+        fixture.Assert((await fixture.ReadSnapshot()).GetProperty("playback").GetProperty("playbackId").GetGuid() == fixture.Playback, "Old generation cannot replace playback identity");
+        fixture.ApplyNativeState("starting", null, generation: 2);
+        fixture.Assert(fixture.ReadSessionField("DurationSeconds") is null, "Navigation clears duration");
+        fixture.ApplyNativeState("playing", Guid.NewGuid(), generation: 2);
+        await fixture.AssertDuration(null, "Replacement playback never inherits prior duration");
+        fixture.ApplyNativeState("preparingPlayback", Guid.NewGuid(), generation: 2);
+        fixture.ApplyNativeState("stopped", null, generation: 1);
+        await fixture.AssertDuration(6120, "Stale terminal event cannot clear active timing");
+    }
+
+    private static async Task<JsonElement> MenuEvaluationPublishesStableWaitingState(SessionFixture fixture)
+    {
+        fixture.ApplyNativeEvent(new { state = "menu", generation = 2 });
+        var initialMenu = await fixture.ReadSnapshot();
+        fixture.Assert(initialMenu.GetProperty("automaticContinuation").ValueKind == JsonValueKind.Null, "Inactive timer explicitly null over HTTP");
+        fixture.Assert(initialMenu.GetProperty("menuContinuation").ValueKind == JsonValueKind.Null, "Legacy helper does not imply waiting for input");
+        Guid menuInstance = Guid.NewGuid();
+        fixture.ApplyNativeEvent(new { state = "menu", generation = 2, menuInstance, menuContinuation = new { menuInstance, state = "pending" } });
+        var evaluating = await fixture.ReadSnapshot();
+        fixture.Assert(evaluating.GetProperty("menuContinuation").GetProperty("state").GetString() == "pending", "Menu exposes pending evaluation");
+        fixture.ApplyNativeEvent(new { state = "menu", generation = 2, menuInstance, menuContinuationEvaluated = true, menuContinuation = new { menuInstance, state = "waitingForInput" } });
+        var waiting = await fixture.ReadSnapshot();
+        fixture.Assert(waiting.GetProperty("menuContinuation").GetProperty("state").GetString() == "waitingForInput" && waiting.GetProperty("automaticContinuation").ValueKind == JsonValueKind.Null, "No-timer completion explicitly waits for input");
+        fixture.Assert(waiting.GetProperty("revision").GetInt64() > evaluating.GetProperty("revision").GetInt64(), "No-timer completion publishes a revision");
+        fixture.Assert((await fixture.ReadSnapshot()).GetProperty("revision").GetInt64() == waiting.GetProperty("revision").GetInt64(), "Waiting menu polling does not change revision");
+        fixture.ApplyNativeEvent(new { state = "menu", generation = 2, menuInstance = Guid.NewGuid(), menuContinuationEvaluated = true });
+        fixture.ApplyNativeEvent(new { state = "menu", generation = 1, menuInstance, menuContinuationEvaluated = true });
+        fixture.Assert((await fixture.ReadSnapshot()).GetProperty("revision").GetInt64() == waiting.GetProperty("revision").GetInt64(), "Obsolete instance and generation completions ignored");
+        return initialMenu;
+    }
+
+    private static async Task ScheduledMenuContinuationHasStableIdentity(SessionFixture fixture, JsonElement initialMenu)
+    {
+        Guid menuInstance = Guid.NewGuid();
+        fixture.ApplyNativeEvent(new { state = "menu", generation = 2, menuInstance, menuContinuation = new { menuInstance, state = "pending" } });
+        Guid timerId = Guid.NewGuid();
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(12);
+        var timing = new { timerId, expiresUtc = deadline };
+        fixture.ApplyNativeEvent(new { state = "menu", generation = 2, menuInstance, menuContinuationEvaluated = true, menuContinuation = new { menuInstance, state = "scheduled" }, automaticContinuation = timing });
+        var scheduled = await fixture.ReadSnapshot();
+        var polled = await fixture.ReadSnapshot();
+        fixture.Assert(scheduled.GetProperty("menuContinuation").GetProperty("state").GetString() == "scheduled" && scheduled.GetProperty("menuContinuation").GetProperty("menuInstance").GetGuid() == menuInstance, "Scheduled evaluation and timer published atomically");
+        fixture.Assert(scheduled.GetProperty("revision").GetInt64() > initialMenu.GetProperty("revision").GetInt64(), "Scheduling publishes a new revision");
+        fixture.Assert(scheduled.GetProperty("revision").GetInt64() == polled.GetProperty("revision").GetInt64(), "Polling clock does not increment revision");
+        fixture.Assert(polled.GetProperty("automaticContinuation").GetProperty("timerId").GetGuid() == timerId &&
+            polled.GetProperty("automaticContinuation").GetProperty("expiresUtc").GetDateTimeOffset() == deadline, "Polling preserves timer identity/deadline");
+        fixture.Assert(polled.GetProperty("serverTimeUtc").GetDateTimeOffset() >= scheduled.GetProperty("serverTimeUtc").GetDateTimeOffset(), "Snapshot samples current server time");
+        fixture.ApplyNativeEvent(new { state = "starting", generation = 1 });
+        fixture.Assert((await fixture.ReadSnapshot()).GetProperty("automaticContinuation").GetProperty("timerId").GetGuid() == timerId, "Stale events cannot clear timer");
+        fixture.ApplyNativeEvent(new { state = "starting", generation = 2 });
+        fixture.Assert((await fixture.ReadSnapshot()).GetProperty("automaticContinuation").ValueKind == JsonValueKind.Null, "Continuation/navigation clears descriptor");
+        fixture.Assert((await fixture.ReadSnapshot()).GetProperty("menuContinuation").ValueKind == JsonValueKind.Null, "Navigation clears menu evaluation");
+        fixture.ApplyNativeEvent(new { state = "menu", generation = 2, menuInstance, menuContinuationEvaluated = true });
+        fixture.Assert((await fixture.ReadSnapshot()).GetProperty("state").GetString() == "starting", "Late completion cannot restore menu after navigation");
+    }
+
+    private static async Task StillScreensAndTerminalStatesClearTiming(SessionFixture fixture)
+    {
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(12);
+        fixture.ApplyNativeEvent(new { state = "still", generation = 2, seconds = 5, expiresUtc = (DateTimeOffset?)deadline });
+        var finite = await fixture.ReadSnapshot();
+        fixture.Assert(finite.GetProperty("still").GetProperty("seconds").GetInt32() == 5 && finite.GetProperty("automaticContinuation").ValueKind == JsonValueKind.Null, "Finite still stays separate from menu timing");
+        fixture.ApplyNativeEvent(new { state = "still", generation = 2, seconds = 255, expiresUtc = (DateTimeOffset?)null });
+        fixture.Assert(fixture.ReadSessionField("StillUntil") is null, "Indefinite still keeps null deadline");
+        fixture.ApplyNativeState("stopped", null, generation: 2);
+        fixture.Assert(fixture.ReadSessionField("DurationSeconds") is null, "Terminal state clears runtime");
+    }
+
+    // The HTTP contract is exercised against a registered session without launching a DVD helper.
+    // Keep private-session reflection here so scenario methods describe events and observable results.
+    private sealed class SessionFixture : IDisposable
+    {
+        private readonly HttpClient client;
+        private readonly DvdSessionManager manager;
+        private readonly Type sessionType;
+        private readonly IDictionary registry;
+        private readonly MethodInfo apply;
+        private readonly object session;
+        private readonly LibraryStore store;
+        private readonly Guid id = Guid.NewGuid();
+        private readonly Guid libraryId = Guid.NewGuid();
+        public Guid DiscId { get; } = Guid.NewGuid();
+        public Guid Playback { get; } = Guid.NewGuid();
+        public int Count { get; private set; }
+
+        public SessionFixture(HttpClient client, IServiceProvider services)
+        {
+            this.client = client;
+            manager = services.GetRequiredService<DvdSessionManager>();
+            var type = typeof(DvdSessionManager);
+            sessionType = type.GetNestedType("Session", BindingFlags.NonPublic)!;
+            registry = (IDictionary)type.GetField("sessions", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(manager)!;
+            apply = type.GetMethod("ApplyNativeEvent", BindingFlags.NonPublic | BindingFlags.Instance)!;
+            string owner = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("duration-check")));
+            session = Activator.CreateInstance(sessionType, id, owner, DiscId.ToString("D"),
+                Path.Combine(services.GetRequiredService<MediaBrowser.Common.Configuration.IApplicationPaths>().TempDirectory, "starfin-dvd-sessions", id.ToString("N")))!;
+            store = services.GetRequiredService<LibraryStore>();
+            store.Update(c => c.Libraries.Add(new() { Id = libraryId, Name = "Duration fixture", Path = services.GetRequiredService<ImportPaths>().Root,
+                Discs = [new() { Id = DiscId, Name = "Fixture", State = "ready", ManifestPath = "fixture-only.json" }] }));
+            SetManifest(DurationManifest);
+            SetSessionField("NativeGeneration", 1L);
+            registry.Add(id, session);
+            client.DefaultRequestHeaders.Add("X-Test-User", "duration-check");
+        }
+
+        public void Assert(bool value, string why)
+        {
+            if (!value) throw new Exception(why);
+            Count++;
+        }
+
+        public void SetSessionField(string key, object? value) => sessionType.GetField(key)!.SetValue(session, value);
+        public object? ReadSessionField(string key) => sessionType.GetField(key)!.GetValue(session);
+        public void SetManifest(string json) => SetSessionField("Disc", new DvdDisc(DiscId.ToString("D"), "Fixture", "", default, true, "fixture", JsonSerializer.Deserialize<JsonElement>(json), _ => null));
+        public void ApplyNativeEvent(object value) => apply.Invoke(manager, [session, JsonSerializer.SerializeToElement(value)]);
+
+        public void ApplyNativeState(string state, Guid? pid, long generation = 1, int title = 2, int titleSet = 1, int pgc = 3, int domain = 2, int chapter = 1)
         {
             var node = new JsonObject { ["state"] = state, ["generation"] = generation, ["title"] = title,
                 ["titleSet"] = titleSet, ["pgc"] = pgc, ["domain"] = domain, ["chapter"] = chapter };
             if (pid.HasValue) node["playbackId"] = pid.Value;
-            apply.Invoke(manager, [session, JsonSerializer.Deserialize<JsonElement>(node.ToJsonString())]);
+            ApplyNativeEvent(node);
         }
-        async Task<JsonElement> Snapshot()
+
+        public void ReportTitleOrigin(Guid pid, double? offset, string? reason = null, long gen = 1) =>
+            ApplyNativeEvent(new { signal = "titleTimeline", generation = gen, playbackId = pid, titleOffsetSeconds = offset, reasonCode = reason });
+
+        public async Task<JsonElement> ReadSnapshot()
         {
-            using var response = await client.GetAsync($"/jellyfin/Starfin/Dvd/Discs/{discId}/Sessions/{id}");
+            using var response = await client.GetAsync($"/jellyfin/Starfin/Dvd/Discs/{DiscId}/Sessions/{id}");
             response.EnsureSuccessStatusCode();
             return JsonSerializer.Deserialize<JsonElement>(await response.Content.ReadAsStringAsync());
         }
-        async Task Duration(double? expected, string why)
+
+        public async Task<JsonElement> ReadTimeline() => (await ReadSnapshot()).GetProperty("playback").GetProperty("titleTimeline");
+
+        public async Task AssertDuration(double? expected, string why)
         {
-            var snapshot = await Snapshot();
-            var actual = snapshot.GetProperty("playback").GetProperty("durationSeconds");
-            Check(expected is null ? actual.ValueKind == JsonValueKind.Null : actual.GetDouble() == expected, why);
+            var actual = (await ReadSnapshot()).GetProperty("playback").GetProperty("durationSeconds");
+            Assert(expected is null ? actual.ValueKind == JsonValueKind.Null : actual.GetDouble() == expected, why);
         }
-        var store = services.GetRequiredService<LibraryStore>();
-        Guid libraryId = Guid.NewGuid();
-        store.Update(c => c.Libraries.Add(new() { Id = libraryId, Name = "Duration fixture", Path = services.GetRequiredService<ImportPaths>().Root,
-            Discs = [new() { Id = discId, Name = "Fixture", State = "ready", ManifestPath = "fixture-only.json" }] }));
-        Manifest(manifest); Set("NativeGeneration", 1L); registry.Add(id, session);
-        client.DefaultRequestHeaders.Add("X-Test-User", "duration-check");
-        try
-        {
-            Event("preparingPlayback", playback);
-            await Duration(6120, "Exact native title coordinates publish full runtime via HTTP");
-            Event("playing", playback); await Duration(6120, "Playing event retains duration without timing data changes");
-            Event("awaitingCompletion", playback); await Duration(6120, "Encoder completion retains runtime until viewer completion");
-            var snapshot = await Snapshot();
-            Check(snapshot.GetProperty("capabilities").GetProperty("subtitles").GetBoolean(), "Session advertises DVD-menu-controlled subtitle burn-in");
-            Check(!snapshot.GetProperty("capabilities").GetProperty("titleTimeline").GetBoolean()
-                && !snapshot.GetProperty("playback").GetProperty("canSeek").GetBoolean(), "Duration does not enable timeline or seeking");
-            Event("preparingPlayback", Guid.NewGuid(), chapter: 4); await Duration(6120, "Chapter entry reports full runtime");
-            foreach (var coords in new[] { (9, 1, 3, 2), (2, 9, 3, 2), (2, 1, 9, 2), (2, 1, 3, 1), (0, 1, 3, 2) })
-            {
-                Event("preparingPlayback", Guid.NewGuid(), title: coords.Item1, titleSet: coords.Item2, pgc: coords.Item3, domain: coords.Item4);
-                await Duration(null, "Mismatched or menu coordinates have explicit null duration: " + coords);
-            }
-            apply.Invoke(manager, [session, JsonSerializer.SerializeToElement(new
-                { state = "preparingPlayback", generation = 1, playbackId = Guid.NewGuid() })]);
-            await Duration(null, "Helper events without optional title coordinates remain playable");
-            foreach (string json in new[] {
-                "{}", """{"disc":{"titles":[]}}""",
-                manifest.Replace("6120", "null"), manifest.Replace("6120", "0"), manifest.Replace("6120", "-1"),
-                manifest.Replace("6120", "\"invalid\""), manifest.Replace("6120", "1e999"),
-                manifest.Replace("[3]", "[3,4]"), manifest.Replace("[3]", "[]"), manifest.Replace("[3]", "\"invalid\""),
-                """{"disc":{"titles":[{"number":2,"titleSet":1,"pgcs":[3]}]}}""",
-                """{"disc":{"titles":[{"number":2,"titleSet":1,"pgcs":[3],"linearDurationSeconds":6120},{"number":2,"titleSet":1,"pgcs":[3],"linearDurationSeconds":6120}]}}"""
-            })
-            {
-                Manifest(json); Event("preparingPlayback", Guid.NewGuid());
-                await Duration(null, "Missing, malformed or ambiguous manifest does not fail playback");
-            }
-            Manifest(manifest); Event("preparingPlayback", playback);
-            Set("NativeGeneration", 2L);
-            Event("preparingPlayback", Guid.NewGuid(), generation: 1, title: 9);
-            await Duration(6120, "Old generation cannot replace current duration");
-            Check((await Snapshot()).GetProperty("playback").GetProperty("playbackId").GetGuid() == playback, "Old generation cannot replace playback identity");
-            Event("starting", null, generation: 2);
-            Check(sessionType.GetField("DurationSeconds")!.GetValue(session) is null, "Navigation clears duration");
-            Event("playing", Guid.NewGuid(), generation: 2);
-            await Duration(null, "Replacement playback never inherits prior duration");
-            Event("preparingPlayback", Guid.NewGuid(), generation: 2);
-            Event("stopped", null, generation: 1);
-            await Duration(6120, "Stale terminal event cannot clear active timing");
-            void Raw(object value) => apply.Invoke(manager, [session, JsonSerializer.SerializeToElement(value)]);
-            Raw(new { state = "menu", generation = 2 });
-            var initialMenu = await Snapshot();
-            Check(initialMenu.GetProperty("automaticContinuation").ValueKind == JsonValueKind.Null, "Inactive timer explicitly null over HTTP");
-            Guid timerId = Guid.NewGuid(); var deadline = DateTimeOffset.UtcNow.AddSeconds(12);
-            var timing = new { timerId, expiresUtc = deadline };
-            Raw(new { state = "menu", generation = 2, automaticContinuation = timing });
-            var scheduled = await Snapshot(); var polled = await Snapshot();
-            Check(scheduled.GetProperty("revision").GetInt64() > initialMenu.GetProperty("revision").GetInt64(), "Scheduling publishes a new revision");
-            Check(scheduled.GetProperty("revision").GetInt64() == polled.GetProperty("revision").GetInt64(), "Polling clock does not increment revision");
-            Check(polled.GetProperty("automaticContinuation").GetProperty("timerId").GetGuid() == timerId &&
-                polled.GetProperty("automaticContinuation").GetProperty("expiresUtc").GetDateTimeOffset() == deadline, "Polling preserves timer identity/deadline");
-            Check(polled.GetProperty("serverTimeUtc").GetDateTimeOffset() >= scheduled.GetProperty("serverTimeUtc").GetDateTimeOffset(), "Snapshot samples current server time");
-            Raw(new { state = "starting", generation = 1 });
-            Check((await Snapshot()).GetProperty("automaticContinuation").GetProperty("timerId").GetGuid() == timerId, "Stale events cannot clear timer");
-            Raw(new { state = "starting", generation = 2 });
-            Check((await Snapshot()).GetProperty("automaticContinuation").ValueKind == JsonValueKind.Null, "Continuation/navigation clears descriptor");
-            Raw(new { state = "still", generation = 2, seconds = 5, expiresUtc = (DateTimeOffset?)deadline });
-            var finite = await Snapshot();
-            Check(finite.GetProperty("still").GetProperty("seconds").GetInt32() == 5 && finite.GetProperty("automaticContinuation").ValueKind == JsonValueKind.Null, "Finite still stays separate from menu timing");
-            Raw(new { state = "still", generation = 2, seconds = 255, expiresUtc = (DateTimeOffset?)null });
-            Check(sessionType.GetField("StillUntil")!.GetValue(session) is null, "Indefinite still keeps null deadline");
-            Event("stopped", null, generation: 2);
-            Check(sessionType.GetField("DurationSeconds")!.GetValue(session) is null, "Terminal state clears runtime");
-        }
-        finally
+
+        public void Dispose()
         {
             client.DefaultRequestHeaders.Remove("X-Test-User");
             registry.Remove(id);
             store.Update(c => c.Libraries.RemoveAll(l => l.Id == libraryId));
         }
-        Console.WriteLine($"Passed {count} duration checks.");
     }
 }

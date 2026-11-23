@@ -37,7 +37,7 @@ static class EncodingChecks
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             var encoding = scenario == "hardware-fallback" ? new DvdEncodingPlan("invalid_hardware_encoder", [], "", "Injected startup failure")
                 : scenario == "hardware" ? availableHardware : null;
-            using (var output = new DvdTranscoder(ffmpeg, dir, 0, 0, timeout.Token, settings, encoding, useSlang: false))
+            using (var output = new DvdTranscoder(ffmpeg, dir, 0, 0, timeout.Token, settings, encoding))
             {
                 int header = 14 + (media[13] & 7);
                 await output.WriteAsync(media.AsMemory(0, header), timeout.Token);
@@ -66,15 +66,15 @@ static class EncodingChecks
             {
                 // Sample inside the warped bitmap and average across the CRT RGB mask.
                 byte[] pixel = await RunFfmpeg(ffmpeg, ["-i", playlist, "-ss", time.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    "-vf", DvdTranscoder.UseCrtShaderPoc ? "scale=720:480,format=rgb24,crop=6:2:48:40" : "format=rgb24,crop=2:2:48:40", "-frames:v", "1", "-f", "rawvideo", "pipe:1"]);
-                NativeChecks.Expect(pixel.Length == (DvdTranscoder.UseCrtShaderPoc ? 36 : 12), scenario + " complete frame at " + time);
+                    "-vf", "format=rgb24,crop=2:2:48:40", "-frames:v", "1", "-f", "rawvideo", "pipe:1"]);
+                NativeChecks.Expect(pixel.Length == 12, scenario + " complete frame at " + time);
                 if (scenario == "palette-red" && time == 2)
                     NativeChecks.Expect(Enumerable.Range(0, 3).Select(c => pixel.Where((_, i) => i % 3 == c).Average(v => (double)v)).ToArray() is var rgb && rgb[0] > 150 && rgb[1] < 15 && rgb[2] < 15, "Replacement palette changes bitmap color without changing its pixels");
                 values.Add(pixel.Where((_, i) => i % 3 == 0).Average(v => (double)v)); // Red: blue background=0, white overlay=255.
             }
             results[scenario] = values.ToArray();
         }
-        bool White(string scenario, int index) => results[scenario][index] > (DvdTranscoder.UseCrtShaderPoc ? 150 : 240);
+        bool White(string scenario, int index) => results[scenario][index] > 240;
         NativeChecks.Expect(!White("enabled", 0) && White("enabled", 1) && !White("enabled", 2), "Ordinary bitmap starts and clears on time");
         NativeChecks.Expect(!White("forced-only", 1) && White("forced-only", 3) && !White("forced-only", 4), "Off hides ordinary text but displays and clears forced bitmap");
         NativeChecks.Expect(White("enabled", 3), "Enabled also shows forced bitmap");
@@ -86,7 +86,7 @@ static class EncodingChecks
         string cancelDirectory = Path.Combine(root, "cancelled"); Directory.CreateDirectory(cancelDirectory);
         using var cancel = new CancellationTokenSource();
         using (var output = new DvdTranscoder(ffmpeg, cancelDirectory, 0, 0, cancel.Token, encoding:
-            new DvdEncodingPlan("invalid_hardware_encoder", [], "", "Cancellation check"), useSlang: false))
+            new DvdEncodingPlan("invalid_hardware_encoder", [], "", "Cancellation check")))
         {
             cancel.Cancel();
             try { await output.WriteAsync(media, cancel.Token); throw new Exception("Playback cancellation ignored"); }
@@ -96,7 +96,7 @@ static class EncodingChecks
         {
             string dir = Path.Combine(root, "published-failure"); Directory.CreateDirectory(dir);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            using var output = new DvdTranscoder(ffmpeg, dir, 0, 0, timeout.Token, encoding: availableHardware, useSlang: false);
+            using var output = new DvdTranscoder(ffmpeg, dir, 0, 0, timeout.Token, encoding: availableHardware);
             await output.WriteAsync(media, timeout.Token);
             while (!output.Ready()) await Task.Delay(50, timeout.Token);
             output.Process.Kill(true); await output.Process.WaitForExitAsync(timeout.Token);
@@ -123,7 +123,7 @@ static class EncodingChecks
         packet[14] = 0x20; spu.CopyTo(packet, 15); return packet;
     }
 
-    private static uint VideoTimestamp(byte[] data)
+    internal static uint VideoTimestamp(byte[] data)
     {
         for (int i = 0; i + 14 < data.Length;)
         {
@@ -137,7 +137,7 @@ static class EncodingChecks
         throw new Exception("No generated video timestamp");
     }
 
-    private static async Task<byte[]> RunFfmpeg(string ffmpeg, string[] args)
+    internal static async Task<byte[]> RunFfmpeg(string ffmpeg, string[] args)
     {
         var start = new ProcessStartInfo(ffmpeg) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
         start.ArgumentList.Add("-v"); start.ArgumentList.Add("error");

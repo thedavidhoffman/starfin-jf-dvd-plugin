@@ -1,6 +1,6 @@
 using System.Globalization;
 
-/// <summary>Bounds filtered production against reported player time, never wall-clock extrapolation.</summary>
+/// <summary>Bounds title production against reported player time, never wall-clock extrapolation.</summary>
 sealed class DvdPlaybackBuffer
 {
     private readonly object gate = new();
@@ -10,7 +10,7 @@ sealed class DvdPlaybackBuffer
     private readonly TimeProvider clock;
     private double completed, position;
     private int nextSegment;
-    private bool held, paused, stale;
+    private bool held, paused, stale, started;
     private long lastReport, lastSummary;
     private long? lastSample;
 
@@ -34,6 +34,18 @@ sealed class DvdPlaybackBuffer
     }
 
     internal void SetPaused(bool value) { lock (gate) { paused = value; Log(value ? "player-paused" : "player-resumed"); } }
+
+    internal void Started(Guid id)
+    {
+        lock (gate)
+        {
+            if (id != playback || started) return;
+            started = true;
+            held = false;
+            lastReport = clock.GetTimestamp();
+            Log("startup-released");
+        }
+    }
 
     internal async Task WaitAsync(Action checkPlayback, CancellationToken token)
     {
@@ -79,6 +91,15 @@ sealed class DvdPlaybackBuffer
                         }
                     }
                 }
+            }
+            // Startup readiness requires three complete segments. Do not race
+            // ahead to the normal buffer target while the client opens HLS.
+            // Queued encoder output can overshoot; the plugin also pins the
+            // client-visible playlist until the same started acknowledgment.
+            if (!started)
+            {
+                if (!held && nextSegment >= 3) { held = true; Log("startup-held"); }
+                return !held;
             }
             if (!paused && !stale && clock.GetElapsedTime(lastReport, now) >= TimeSpan.FromSeconds(30)) { stale = true; Log("reports-stale; retaining-last-target"); }
             double lead = completed - position;

@@ -158,6 +158,18 @@ test/experiment entry points.
 
 Validation
 ----------
+Title startup (both None and shader playback) now holds production after three
+complete HLS segments. The session media endpoint exposes only those opening
+segments until the existing client `started` command acknowledges that playback
+ID, then exposes the normal rolling playlist and restores 20-30-second buffering.
+Encoder queues may overshoot the startup input hold; the playlist pin prevents
+that extra output from moving the client's startup point. Short completed units
+retain their ENDLIST. Each replacement stream requires its own acknowledgment;
+progress alone does not release startup. Menu assets are unchanged.
+No frontend API shape changes are required. Diagnostic buffer logs report
+startup-held/startup-released; the operation log records playlist release.
+Roku verification must confirm segment-0.ts is requested and opening frames play.
+
 Plugin checks exercise the catalog and session selection/rejection transitions.
 Native checks --ffmpeg validate unfiltered subtitles and hardware fallback.
 Offline renderer checks (not the live session switching policy):

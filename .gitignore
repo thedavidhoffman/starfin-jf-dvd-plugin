@@ -41,7 +41,7 @@ coverage/
 tests/test-results/
 tests/playwright-report/
 
-# Local Slang POC runtime (shaders remain tracked)
+# Local Slang runtime (shaders remain tracked)
 tools/slangfx/win-x64/
 
 tools/slangfx/linux-x64/

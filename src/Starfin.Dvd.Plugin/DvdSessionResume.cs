@@ -51,8 +51,13 @@ public sealed partial class DvdSessionManager
                 if (!double.IsFinite(position) || position < 0) throw Error(400, "invalid-position", "Position must be finite and nonnegative.");
                 // Production pacing must receive every valid report, independently
                 // of bookmark eligibility, save intervals, and persistence delays.
-                if (s.SelectedFilter != "none" && command.Action is "started" or "progress")
-                    Send(s, new { action = "bufferPosition", playbackId = command.PlaybackId, positionSeconds = position, generation = s.NativeGeneration });
+                if (command.Action is "started" or "progress")
+                    Send(s, new { action = "bufferPosition", playbackId = command.PlaybackId, positionSeconds = position, generation = s.NativeGeneration, started = command.Action == "started" });
+                if (command.Action == "started" && s.ClientStartedPlayback != s.Playback)
+                {
+                    s.ClientStartedPlayback = s.Playback;
+                    log.Write("INFO", $"DVD startup playlist released: playbackId={s.Playback}", disc: Guid.Parse(s.DiscId), name: s.Disc.Name);
+                }
                 if (command.Action == "started" && !s.BookmarkStarted)
                 {
                     s.BookmarkStarted = true;

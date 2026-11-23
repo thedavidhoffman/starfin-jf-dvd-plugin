@@ -1,5 +1,7 @@
 # Starfin DVD working documentation
 
+- [Retired libplacebo experiment](libplacebo-experiment.md): historical shader approach and references.
+
 - [MVP contract verification](mvp-contract-checks.md): current discovery, tags and
   duration checks; 296 checks passed with a clean Release build.
 

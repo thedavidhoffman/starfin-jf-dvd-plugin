@@ -7,322 +7,406 @@ using Starfin.Dvd.Plugin.Import;
 
 static class ResumeConcurrencyChecks
 {
-    public static async Task Run(DvdSessionManager manager, DvdBookmarkStore store, DvdDisc disc,
+    public static Task Run(DvdSessionManager manager, DvdBookmarkStore store, DvdDisc disc,
+        JsonElement checkpoint, ImportPaths paths, Guid user) =>
+        new Scenarios(manager, store, disc, checkpoint, paths, user).Run();
+
+    // Each scenario owns its pipe-peer fixture. Only assertion accounting is shared.
+    private sealed class Scenarios(DvdSessionManager manager, DvdBookmarkStore store, DvdDisc disc,
         JsonElement checkpoint, ImportPaths paths, Guid user)
     {
-        int count = 0;
-        void Check(bool value, string reason) { if (!value) throw new Exception(reason); count++; }
-        async Task Reject(Task task, string code)
+        private int count;
+        private void Check(bool value, string reason) { if (!value) throw new Exception(reason); count++; }
+        private async Task Reject(Task task, string code)
         {
             try { await task; throw new Exception("Expected " + code); }
             catch (PlaybackException e) { Check(e.Code == code, "Expected " + code + ", received " + e.Code); }
         }
 
-        var logField = typeof(DvdSessionManager).GetField("log", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        using (var f = new Fixture(manager, store, disc, paths, user))
+        public async Task Run()
         {
-            f.Set("SelectedFilter", "grain"); f.Set("LastSavedPosition", 0d);
-            var progress = f.Request("progress", 1);
-            await f.Send(progress);
-            var forwarded = await f.ReadRequest();
-            Check(forwarded.GetProperty("action").GetString() == "bufferPosition" && forwarded.GetProperty("positionSeconds").GetDouble() == 1,
-                "Pacing receives reports skipped by bookmark save interval");
-            await f.Send(progress); // An idempotent retry must not forward twice.
-            f.Set("UserId", Guid.Empty);
-            await f.Send(f.Request("progress", 5));
-            forwarded = await f.ReadRequest();
-            Check(forwarded.GetProperty("positionSeconds").GetDouble() == 5, "Pacing works without bookmark eligibility and ignores duplicate commands");
-            var old = f.Request("progress", 8); old.PlaybackId = Guid.NewGuid();
-            await Reject(f.Send(old), "stale-playback");
-            await f.Send(f.Request("progress", 10));
-            Check((await f.ReadRequest()).GetProperty("positionSeconds").GetDouble() == 10, "Old playback reports never reach pacing");
-        }
-        var previousLog = logField.GetValue(manager);
-        bool diagnosticsEnabled = false;
-        var capture = new DiagnosticLogger();
-        var diagnosticLog = new OperationLog(paths, capture, () => diagnosticsEnabled);
-        logField.SetValue(manager, diagnosticLog);
-        try
-        {
-            using var f = new Fixture(manager, store, disc, paths, user);
-            var bufferLog = typeof(DvdSessionManager).GetMethod("LogBufferDiagnostic", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            bufferLog.Invoke(manager, [f.Session, "DVD buffer diagnostic: disabled sentinel"]);
-            Check(capture.Messages.Count == 0, "Buffer diagnostics respect disabled toggle");
-            diagnosticsEnabled = true;
-            bufferLog.Invoke(manager, [f.Session, "DVD buffer diagnostic: enabled sentinel"]);
-            Check(capture.Messages.Any(m => m.Contains("enabled sentinel")), "Buffer diagnostics observe live toggle");
-            capture.Messages.Clear(); diagnosticsEnabled = false;
-            var controller = new DvdSessionController(manager) { ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext
-                { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext() } };
-            var media = controller.Media(Guid.Parse(disc.DiscId), f.Id, f.Playback, "index.m3u8");
-            Check(media is Microsoft.AspNetCore.Mvc.UnauthorizedResult && capture.Messages.Count == 0, "Diagnostics disabled preserves HLS rejection without verbose logging");
-            diagnosticsEnabled = true;
-            controller.Media(Guid.Parse(disc.DiscId), f.Id, f.Playback, "index.m3u8");
-            Check(capture.Messages.Any(m => m.Contains("hls-request") && m.Contains("401")), "HLS status logged when diagnostics enabled");
-            const string token = "diagnostic-test-token";
-            f.Set("Owner", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token))));
-            controller.HttpContext.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
-                [new System.Security.Claims.Claim("Jellyfin-Token", token)], "test"));
-            string mediaDirectory = Path.Combine(f.Get<string>("Directory"), f.Playback.ToString("N"));
-            Directory.CreateDirectory(mediaDirectory);
-            File.WriteAllBytes(Path.Combine(mediaDirectory, "segment-1.ts"), new byte[2048]);
-            File.WriteAllText(Path.Combine(mediaDirectory, "index.m3u8"), "#EXTM3U\n");
-            Check(controller.Media(Guid.Parse(disc.DiscId), f.Id, f.Playback, "segment-1.ts") is Microsoft.AspNetCore.Mvc.FileContentResult,
-                "Diagnostic HLS segment retains its response");
-            Check(controller.Media(Guid.Parse(disc.DiscId), f.Id, f.Playback, "index.m3u8") is Microsoft.AspNetCore.Mvc.FileContentResult,
-                "Diagnostic HLS playlist retains its response");
-            Check(controller.Media(Guid.Parse(disc.DiscId), f.Id, f.Playback, "segment-999.ts") is Microsoft.AspNetCore.Mvc.ObjectResult { StatusCode: 503 },
-                "Diagnostic missing media retains retry status");
-            Check(capture.Messages.All(m => !m.Contains(token)), "HLS authentication token excluded");
-            f.Set("Owner", "resume-check");
-            Check(capture.Messages.Any(m => m.Contains("response-prepared") && m.Contains("2048")), "HLS log identifies prepared bytes without claiming delivery");
-            f.Set("LastSavedPosition", 0d);
-            var throttled = f.Request("progress", 1);
-            await f.Send(throttled);
-            await f.Send(throttled);
-            Check(capture.Messages.Any(m => m.Contains("skipped-save-interval")) && capture.Messages.Any(m => m.Contains("duplicate")), "Throttled and duplicate reports explained");
-            var save = f.Request("progress", 20);
-            var pending = f.Send(save); await f.ReadRequest(); f.Reply(save, checkpoint); await pending;
-            Check(capture.Messages.Any(m => m.Contains("\"outcome\":\"saved\"") && m.Contains("3271.3") && m.Contains("reportedStreamPositionSeconds\":20")), "Saved DVD position distinguished from reported stream position");
-            var rejected = f.Request("progress", 40);
-            pending = f.Send(rejected); await f.ReadRequest(); f.Reply(rejected, null); await pending;
-            Check(capture.Messages.Any(m => m.Contains("\"outcome\":\"unavailable\"")), "Unavailable checkpoint logged");
-            var timeout = f.Request("progress", 60);
-            pending = f.Send(timeout); await f.ReadRequest(); await pending;
-            Check(capture.Messages.Any(m => m.Contains("timed-out")), "Checkpoint timeout logged");
-            var stale = f.Request("progress", 70); stale.PlaybackId = Guid.NewGuid();
-            await Reject(f.Send(stale), "stale-playback");
-            Check(capture.Messages.Any(m => m.Contains("stale-playback")), "Stale playback report logged");
-            Check(capture.Messages.All(m => !m.Contains("resume-check") && !m.Contains(Convert.ToBase64String(checkpoint.GetProperty("Native").GetBytesFromBase64()))), "Diagnostics exclude owner token and native checkpoint payload");
-            diagnosticsEnabled = false;
-            int before = capture.Messages.Count;
-            await f.Send(f.Request("progress", 21));
-            manager.LogMediaRequest(Guid.Parse(disc.DiscId), f.Id, f.Playback, "segment-2.ts", 200, 2048, 1);
-            Check(capture.Messages.Count == before, "Disabling diagnostics affects the active session immediately");
-            Check(diagnosticLog.Read(null, 500).Lines.Any(l => l.Contains("hls-request")), "Diagnostics also reach plugin operation log");
-        }
-        finally { logField.SetValue(manager, previousLog); }
-
-        // Hold the helper reply so the duplicate really overlaps the final save.
-        using (var f = new Fixture(manager, store, disc, paths, user))
-        {
-            var command = f.Request("stop", 16);
-            var first = f.Send(command);
-            await f.ReadRequest();
-            var duplicate = f.Send(command);
-            var conflict = f.Send(new DvdSessionCommand { RequestId = command.RequestId,
-                Action = "stop", PlaybackId = f.Playback, PositionSeconds = 32 });
-            Check(!duplicate.IsCompleted && !conflict.IsCompleted && !f.Get<bool>("ResourcesReleased"),
-                "Overlapping retries cannot tear down an outstanding final save");
-            f.Reply(command, checkpoint);
-            await Task.WhenAll(first, duplicate).WaitAsync(TimeSpan.FromSeconds(5));
-            await Reject(conflict, "request-id-conflict");
-            Check(f.Get<bool>("ResourcesReleased") && store.Load(user, disc).HasValue,
-                "Final checkpoint survives stop and its duplicate");
-            Check(f.Get<double>("LastSavedPosition") == 16, "Conflicting retry cannot save a different position");
+            await ProgressReportsReachPacingIndependentlyOfBookmarks();
+            await StartupAcknowledgmentReleasesOnlyCurrentPlayback();
+            await DiagnosticsRespectLiveToggleAndProtectSecrets();
+            await DuplicateStopWaitsForFinalCheckpoint();
+            await StaleReportCannotStartCheckpoint();
+            await LateCheckpointCannotOverwriteReplacement();
+            await ContinuationRetainsLastValidResume();
+            await FilterReplacementPreservesStateAndTimeoutBudget();
+            await FilterAcknowledgmentsRemainPollableAfterTimeout();
+            await ShaderReplacementPreservesPauseAndSelection();
+            Console.WriteLine($"Resume concurrency checks passed: {count}");
         }
 
-        using (var f = new Fixture(manager, store, disc, paths, user))
+        private async Task ProgressReportsReachPacingIndependentlyOfBookmarks()
         {
-            var stale = f.Request("progress", 20);
-            f.Set("Playback", Guid.NewGuid());
-            // Exercise the second lock directly: validation happened for the old
-            // stream, then a native event replaced it before saving could begin.
-            var save = (Task)typeof(DvdSessionManager).GetMethod("SaveBookmark", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(manager, [f.Session, stale])!;
-            await Reject(save, "stale-playback");
-            Check(f.Get<Dictionary<Guid, TaskCompletionSource<JsonElement?>>>("CheckpointRequests").Count == 0,
-                "Stale report never requests a checkpoint for replacement playback");
+            foreach (string pacingFilter in new[] { "none", "grain" })
+            using (var f = new Fixture(manager, store, disc, paths, user))
+            {
+                f.Set("SelectedFilter", pacingFilter); f.Set("LastSavedPosition", 0d);
+                var progress = f.Request("progress", 1);
+                await f.Send(progress);
+                var forwarded = await f.ReadRequest(includeBuffer: true);
+                Check(forwarded.GetProperty("action").GetString() == "bufferPosition" && forwarded.GetProperty("positionSeconds").GetDouble() == 1,
+                    "Pacing receives reports skipped by bookmark save interval");
+                await f.Send(progress); // An idempotent retry must not forward twice.
+                f.Set("UserId", Guid.Empty);
+                await f.Send(f.Request("progress", 5));
+                forwarded = await f.ReadRequest(includeBuffer: true);
+                Check(forwarded.GetProperty("positionSeconds").GetDouble() == 5, "Pacing works without bookmark eligibility and ignores duplicate commands");
+                var old = f.Request("progress", 8); old.PlaybackId = Guid.NewGuid();
+                await Reject(f.Send(old), "stale-playback");
+                await f.Send(f.Request("progress", 10));
+                Check((await f.ReadRequest(includeBuffer: true)).GetProperty("positionSeconds").GetDouble() == 10, "Old playback reports never reach pacing");
+            }
         }
 
-        using (var f = new Fixture(manager, store, disc, paths, user))
+        private async Task StartupAcknowledgmentReleasesOnlyCurrentPlayback()
         {
-            store.Save(user, disc, f.Id, f.Playback, checkpoint, true);
-            var old = f.Request("progress", 20);
-            var pending = f.Send(old);
-            await f.ReadRequest();
-            f.Set("Playback", Guid.NewGuid());
-            // A late helper response must not overwrite progress after navigation.
-            f.Get<Dictionary<Guid, TaskCompletionSource<JsonElement?>>>("CheckpointRequests")[old.RequestId]
-                .SetResult(checkpoint);
-            await Reject(pending, "stale-playback");
-            Check(f.Get<double>("LastSavedPosition") == -15, "Late response is discarded after playback replacement");
+            foreach (string filter in new[] { "none", "grain" })
+            using (var f = new Fixture(manager, store, disc, paths, user))
+            {
+                f.Set("SelectedFilter", filter); f.Set("UserId", Guid.Empty);
+                string directory = Path.Combine(f.Get<string>("Directory"), f.Playback.ToString("N"));
+                Directory.CreateDirectory(directory);
+                File.WriteAllText(Path.Combine(directory, "index.m3u8"), SessionPlaylistChecks.Playlist(15, false));
+                string Playlist() => System.Text.Encoding.UTF8.GetString(manager.Media("resume-check", disc.DiscId, f.Id, f.Playback, "index.m3u8").Data);
+                Check(Playlist() == SessionPlaylistChecks.Playlist(3, false), filter + " pins startup before acknowledgment");
+                await f.Send(f.Request("progress", 0));
+                Check(!(await f.ReadRequest(true)).GetProperty("started").GetBoolean() && Playlist() == SessionPlaylistChecks.Playlist(3, false), "Progress does not acknowledge startup");
+                var started = f.Request("started", null);
+                await f.Send(started);
+                Check((await f.ReadRequest(true)).GetProperty("started").GetBoolean(), "Started reaches native buffer without bookmark eligibility");
+                Check(Playlist() == SessionPlaylistChecks.Playlist(15, false), filter + " acknowledgment releases playlist");
+                await f.Send(started);
+                Guid old = f.Playback;
+                f.Set("Playback", Guid.NewGuid());
+                string replacement = Path.Combine(f.Get<string>("Directory"), f.Playback.ToString("N"));
+                Directory.CreateDirectory(replacement);
+                File.WriteAllText(Path.Combine(replacement, "index.m3u8"), SessionPlaylistChecks.Playlist(5, false));
+                var stale = f.Request("started", null); stale.PlaybackId = old;
+                await Reject(f.Send(stale), "stale-playback");
+                Check(Playlist() == SessionPlaylistChecks.Playlist(3, false), "Replacement cannot inherit old acknowledgment");
+                f.Set("Paused", true);
+                await f.Send(f.Request("started", null));
+                Check((await f.ReadRequest(true)).GetProperty("playbackId").GetGuid() == f.Playback, "Duplicate and stale starts do not forward extra acknowledgments");
+                Check(Playlist() == SessionPlaylistChecks.Playlist(5, false) && f.Get<bool>("Paused"), "Paused replacement releases startup without unpausing");
+            }
         }
 
-        using (var f = new Fixture(manager, store, disc, paths, user))
+        private async Task DiagnosticsRespectLiveToggleAndProtectSecrets()
         {
-            store.Save(user, disc, f.Id, f.Playback, checkpoint, true);
-            // Actual completion marks a new native transport unit as continuation.
-            f.Set("State", "awaitingCompletion");
-            await f.Send(f.Request("complete", null));
-            await f.ReadRequest();
-            var next = Guid.NewGuid();
-            f.Event(new { state = "preparingPlayback", playbackId = next, generation = 2, domain = 2 });
-            f.Event(new { state = "playing", playbackId = next, generation = 2 });
-            var started = f.Request("started", 0);
-            var pending = f.Send(started);
-            await f.ReadRequest();
-            Check(store.Load(user, disc).HasValue, "Automatic unit transition retains prior checkpoint while saving");
-            f.Reply(started, null);
-            await pending;
-            Check(store.Load(user, disc).HasValue, "Unmappable continuation retains previous valid resume");
-            var progress = f.Request("progress", 15);
-            pending = f.Send(progress);
-            await f.ReadRequest();
-            f.Reply(progress, checkpoint);
-            await pending;
-            Check(f.Get<double>("LastSavedPosition") == 15, "Continuation can replace progress once mapping is valid");
-        }
-        using (var f = new Fixture(manager, store, disc, paths, user))
-        {
-            DvdSessionCommand Select(string id, double? position = 20) => new() {
-                RequestId = Guid.NewGuid(), Action = "setFilter", FilterId = id,
-                Revision = f.Get<long>("Revision"), PlaybackId = f.Playback, PositionSeconds = position };
-            var capabilityField = typeof(DvdSessionManager).GetField("filterCapabilities", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            var realCapabilities = capabilityField.GetValue(manager);
-            using var unavailable = new DvdFilterCapabilities(_ => Task.FromResult(new FilterProbeResult(false, "Unavailable", "fixture")), _ => { }, TimeProvider.System);
-            await FilterCapabilityChecks.Completed(unavailable);
-            using var checking = new DvdFilterCapabilities(async token => { await Task.Delay(30000, token); return new(true, "", ""); }, _ => { }, TimeProvider.System);
+            var logField = typeof(DvdSessionManager).GetField("log", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var previousLog = logField.GetValue(manager);
+            bool diagnosticsEnabled = false;
+            var capture = new DiagnosticLogger();
+            var diagnosticLog = new OperationLog(paths, capture, () => diagnosticsEnabled);
+            logField.SetValue(manager, diagnosticLog);
             try
             {
-                capabilityField.SetValue(manager, unavailable);
-                await Reject(f.Send(Select("grain")), "filters-unavailable");
-                await f.Send(Select("none"));
-                Check(f.Get<string>("State") == "playing" && f.Get<string>("SelectedFilter") == "none", "Unavailable shader request retains stream; None stays selectable");
-                capabilityField.SetValue(manager, checking);
-                await Reject(f.Send(Select("grain")), "filters-checking");
-                await f.Send(Select("none"));
-                // Admission precedes helper availability and session reservation.
-                await Reject(Task.Run(() => manager.Start("resume-check", disc.DiscId, Guid.NewGuid(), user, filterId: "grain")), "filters-checking");
-                capabilityField.SetValue(manager, unavailable);
-                await Reject(Task.Run(() => manager.Start("resume-check", disc.DiscId, Guid.NewGuid(), user, filterId: "grain")), "filters-unavailable");
-                f.Set("SelectedFilter", "grain");
-                await f.Send(Select("grain")); // An existing selection is a no-op, not a new probe requirement.
-                var disable = Select("none");
-                var disableTask = f.Send(disable); await f.ReadRequest();
-                f.Event(new { signal = "filterResult", requestId = disable.RequestId, generation = 1, accepted = false, reason = "filter-checkpoint-unavailable" });
-                await Reject(disableTask, "filter-checkpoint-unavailable"); // None reached native validation despite unavailable Vulkan.
-                f.Set("SelectedFilter", "none");
+                using var f = new Fixture(manager, store, disc, paths, user);
+                var bufferLog = typeof(DvdSessionManager).GetMethod("LogBufferDiagnostic", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                bufferLog.Invoke(manager, [f.Session, "DVD buffer diagnostic: disabled sentinel"]);
+                Check(capture.Messages.Count == 0, "Buffer diagnostics respect disabled toggle");
+                diagnosticsEnabled = true;
+                bufferLog.Invoke(manager, [f.Session, "DVD buffer diagnostic: enabled sentinel"]);
+                Check(capture.Messages.Any(m => m.Contains("enabled sentinel")), "Buffer diagnostics observe live toggle");
+                capture.Messages.Clear(); diagnosticsEnabled = false;
+                var controller = new DvdSessionController(manager) { ControllerContext = new Microsoft.AspNetCore.Mvc.ControllerContext
+                    { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext() } };
+                var media = controller.Media(Guid.Parse(disc.DiscId), f.Id, f.Playback, "index.m3u8");
+                Check(media is Microsoft.AspNetCore.Mvc.UnauthorizedResult && capture.Messages.Count == 0, "Diagnostics disabled preserves HLS rejection without verbose logging");
+                diagnosticsEnabled = true;
+                controller.Media(Guid.Parse(disc.DiscId), f.Id, f.Playback, "index.m3u8");
+                Check(capture.Messages.Any(m => m.Contains("hls-request") && m.Contains("401")), "HLS status logged when diagnostics enabled");
+                const string token = "diagnostic-test-token";
+                f.Set("Owner", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token))));
+                controller.HttpContext.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+                    [new System.Security.Claims.Claim("Jellyfin-Token", token)], "test"));
+                string mediaDirectory = Path.Combine(f.Get<string>("Directory"), f.Playback.ToString("N"));
+                Directory.CreateDirectory(mediaDirectory);
+                File.WriteAllBytes(Path.Combine(mediaDirectory, "segment-1.ts"), new byte[2048]);
+                File.WriteAllText(Path.Combine(mediaDirectory, "index.m3u8"), "#EXTM3U\n");
+                Check(controller.Media(Guid.Parse(disc.DiscId), f.Id, f.Playback, "segment-1.ts") is Microsoft.AspNetCore.Mvc.FileContentResult,
+                    "Diagnostic HLS segment retains its response");
+                Check(controller.Media(Guid.Parse(disc.DiscId), f.Id, f.Playback, "index.m3u8") is Microsoft.AspNetCore.Mvc.FileContentResult,
+                    "Diagnostic HLS playlist retains its response");
+                Check(controller.Media(Guid.Parse(disc.DiscId), f.Id, f.Playback, "segment-999.ts") is Microsoft.AspNetCore.Mvc.ObjectResult { StatusCode: 503 },
+                    "Diagnostic missing media retains retry status");
+                Check(capture.Messages.All(m => !m.Contains(token)), "HLS authentication token excluded");
+                f.Set("Owner", "resume-check");
+                Check(capture.Messages.Any(m => m.Contains("response-prepared") && m.Contains("2048")), "HLS log identifies prepared bytes without claiming delivery");
+                f.Set("LastSavedPosition", 0d);
+                var throttled = f.Request("progress", 1);
+                await f.Send(throttled);
+                await f.Send(throttled);
+                Check(capture.Messages.Any(m => m.Contains("skipped-save-interval")) && capture.Messages.Any(m => m.Contains("duplicate")), "Throttled and duplicate reports explained");
+                var save = f.Request("progress", 20);
+                var pending = f.Send(save); await f.ReadRequest(); f.Reply(save, checkpoint); await pending;
+                Check(capture.Messages.Any(m => m.Contains("\"outcome\":\"saved\"") && m.Contains("3271.3") && m.Contains("reportedStreamPositionSeconds\":20")), "Saved DVD position distinguished from reported stream position");
+                var rejected = f.Request("progress", 40);
+                pending = f.Send(rejected); await f.ReadRequest(); f.Reply(rejected, null); await pending;
+                Check(capture.Messages.Any(m => m.Contains("\"outcome\":\"unavailable\"")), "Unavailable checkpoint logged");
+                var timeout = f.Request("progress", 60);
+                pending = f.Send(timeout); await f.ReadRequest(); await pending;
+                Check(capture.Messages.Any(m => m.Contains("timed-out")), "Checkpoint timeout logged");
+                var stale = f.Request("progress", 70); stale.PlaybackId = Guid.NewGuid();
+                await Reject(f.Send(stale), "stale-playback");
+                Check(capture.Messages.Any(m => m.Contains("stale-playback")), "Stale playback report logged");
+                Check(capture.Messages.All(m => !m.Contains("resume-check") && !m.Contains(Convert.ToBase64String(checkpoint.GetProperty("Native").GetBytesFromBase64()))), "Diagnostics exclude owner token and native checkpoint payload");
+                diagnosticsEnabled = false;
+                int before = capture.Messages.Count;
+                await f.Send(f.Request("progress", 21));
+                manager.LogMediaRequest(Guid.Parse(disc.DiscId), f.Id, f.Playback, "segment-2.ts", 200, 2048, 1);
+                Check(capture.Messages.Count == before, "Disabling diagnostics affects the active session immediately");
+                Check(diagnosticLog.Read(null, 500).Lines.Any(l => l.Contains("hls-request")), "Diagnostics also reach plugin operation log");
             }
-            finally { capabilityField.SetValue(manager, realCapabilities); await checking.StopAsync(default); }
-            await Reject(f.Send(Select("unknown")), "invalid-filter");
-            await Reject(f.Send(Select("grain", null)), "invalid-position");
-            var command = Select("grain");
-            var task = f.Send(command); await f.ReadRequest();
-            f.Event(new { signal = "filterResult", requestId = command.RequestId, generation = 1, accepted = false, reason = "filter-checkpoint-unavailable" });
-            await Reject(task, "filter-checkpoint-unavailable");
-            Check(f.Get<string>("SelectedFilter") == "none" && f.Get<string>("State") == "playing", "Unavailable checkpoint retains existing playback and filter");
-            f.Set("Paused", true);
-            command = Select("grain"); task = f.Send(command); await f.ReadRequest();
-            f.Set("Changed", DateTimeOffset.UtcNow.AddMinutes(-2));
-            var restartAcceptedAt = DateTimeOffset.UtcNow;
-            f.Event(new { signal = "filterResult", requestId = command.RequestId, generation = 1, accepted = true, restart = true, nextGeneration = 2 });
-            await task;
-            f.Sweep(); // No subsequent native state event has refreshed the startup clock yet.
-            Check(f.Get<DateTimeOffset>("Changed") >= restartAcceptedAt && f.Get<string>("State") == "starting"
-                && !f.Get<bool>("ResourcesReleased") && f.Get<bool>("Paused"),
-                "Filter restart gets a fresh timeout budget and survives immediate maintenance while paused");
-            Check(f.Get<Guid?>("Playback") == null && f.Get<long>("NativeGeneration") == 2 && f.Get<bool>("Paused"), "Resolution switch replaces playback generation and preserves pause");
-            await f.Send(command); // Idempotent even though playback was replaced.
-            var next = Guid.NewGuid();
-            f.Event(new { state = "preparingPlayback", playbackId = next, generation = 2, domain = 2, paused = true });
-            f.Event(new { state = "playing", playbackId = next, generation = 2, paused = true });
-            f.Event(new { signal = "filterApplied", playbackId = next, generation = 2, filterId = "grain", positionSeconds = 0d });
-            await Reject(f.Send(Select("mono", null)), "invalid-position");
-            command = Select("mono", 2); task = f.Send(command); await f.ReadRequest();
-            f.Event(new { signal = "filterResult", requestId = command.RequestId, generation = 2, accepted = true, restart = true, nextGeneration = 3 });
-            await task;
-            Check(f.Get<Guid?>("Playback") is null && f.Get<string>("SelectedFilter") == "mono" && f.Get<string?>("AppliedFilter") is null, "Shader selection starts replacement playback");
-            next = Guid.NewGuid();
-            f.Event(new { state = "preparingPlayback", playbackId = next, generation = 3, domain = 2, paused = true });
-            f.Event(new { signal = "filterApplied", playbackId = next, generation = 2, filterId = "saturation", positionSeconds = 1d });
-            Check(f.Get<string?>("AppliedFilter") is null, "Old-generation application cannot change current filter");
-            f.Event(new { signal = "filterApplied", playbackId = next, generation = 3, filterId = "mono", positionSeconds = 0d });
-            Check(f.Get<string>("AppliedFilter") == "mono" && f.Get<double?>("FilterPosition") == 0, "Application reports replacement output timeline position");
-            command = Select("none"); task = f.Send(command); await f.ReadRequest();
-            f.Event(new { signal = "filterResult", requestId = command.RequestId, generation = 3, accepted = true, restart = true, nextGeneration = 4 });
-            await task;
-            Check(f.Get<string>("SelectedFilter") == "none" && f.Get<long>("NativeGeneration") == 4, "Disabling shader replaces the resolution too");
-            f.Set("Changed", DateTimeOffset.UtcNow.AddSeconds(-46));
-            f.Sweep();
-            Check(f.Get<string>("State") == "failed" && f.Get<bool>("ResourcesReleased")
-                && f.Get<string>("Error") == "DVD session startup timed out.",
-                "A genuinely stalled filter replacement still fails after the existing 45-second timeout");
+            finally { logField.SetValue(manager, previousLog); }
         }
-        using (var f = new Fixture(manager, store, disc, paths, user))
+
+        private async Task DuplicateStopWaitsForFinalCheckpoint()
         {
-            JsonElement Snapshot() => JsonSerializer.SerializeToElement(manager.Status("resume-check", disc.DiscId, f.Id),
-                new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull });
-            JsonElement Change() => Snapshot().GetProperty("filterChange");
-            DvdSessionCommand Select(string id) => new() { RequestId = Guid.NewGuid(), Action = "setFilter", FilterId = id,
-                Revision = f.Get<long>("Revision"), PlaybackId = f.Playback, PositionSeconds = 2 };
-            Check(Change().ValueKind == JsonValueKind.Null, "No filter command has an explicit null acknowledgment");
-            f.Set("SelectedFilter", "grain"); f.Set("AppliedFilter", "grain");
-            foreach (bool accept in new[] { true, false })
+            // Hold the helper reply so the duplicate really overlaps the final save.
+            using (var f = new Fixture(manager, store, disc, paths, user))
             {
-                f.Set("AppliedFilter", f.Get<string>("SelectedFilter"));
-                var command = Select(accept ? "mono" : "newpixie");
-                var task = f.Send(command); await f.ReadRequest();
-                long pendingRevision = f.Get<long>("Revision");
-                Check(Change().GetProperty("requestId").GetGuid() == command.RequestId && Change().GetProperty("state").GetString() == "pending"
-                    && Change().GetProperty("errorCode").ValueKind == JsonValueKind.Null && Change().GetProperty("message").ValueKind == JsonValueKind.Null,
-                    "Outstanding command is pollable with stable nullable fields");
-                Check(!Snapshot().GetProperty("filter").GetProperty("pending").GetBoolean(), "Rendering and command acknowledgment have independent pending states");
-                await Reject(task, "filter-change-pending"); // Exercise the real 10-second HTTP acknowledgment timeout.
-                Check(Change().GetProperty("state").GetString() == "pending", "Timeout does not falsely complete the command");
-                await Reject(f.Send(command), "filter-change-pending");
-                await Reject(f.Send(Select("saturation")), "filter-change-pending");
-                Check(Change().GetProperty("requestId").GetGuid() == command.RequestId, "Blocked requests cannot overwrite outstanding acknowledgment");
-                f.Event(new { signal = "filterResult", requestId = Guid.NewGuid(), generation = 1, accepted = true, restart = false });
-                f.Event(new { signal = "filterResult", requestId = command.RequestId, generation = 0, accepted = true, restart = false });
-                Check(Change().GetProperty("state").GetString() == "pending", "Unrelated or stale helper replies are ignored");
-                f.Event(new { signal = "filterResult", requestId = command.RequestId, generation = 1, accepted = accept, restart = false, reason = "filter-checkpoint-unavailable" });
-                Check(Change().GetProperty("state").GetString() == (accept ? "accepted" : "rejected") && f.Get<long>("Revision") > pendingRevision,
-                    "Late acceptance or rejection advances session revision and remains pollable");
-                if (accept)
-                {
-                    await f.Send(command);
-                    Check(Snapshot().GetProperty("filter").GetProperty("pending").GetBoolean(), "Acceptance does not imply rendered frames have changed");
-                }
-                else
-                {
-                    Check(Change().GetProperty("errorCode").GetString() == "filter-checkpoint-unavailable" && !string.IsNullOrWhiteSpace(Change().GetProperty("message").GetString()), "Late rejection exposes actionable error details");
-                    await Reject(f.Send(command), "filter-checkpoint-unavailable");
-                    Check(f.Get<string>("SelectedFilter") == "mono", "Late rejection retains selection");
-                }
-                string terminal = Change().GetRawText();
-                f.Event(new { signal = "filterApplied", playbackId = f.Playback, generation = 1, filterId = "mono", positionSeconds = 4 });
-                Check(Change().GetRawText() == terminal, "Rendering notifications do not erase command outcome");
+                var command = f.Request("stop", 16);
+                var first = f.Send(command);
+                await f.ReadRequest();
+                var duplicate = f.Send(command);
+                var conflict = f.Send(new DvdSessionCommand { RequestId = command.RequestId,
+                    Action = "stop", PlaybackId = f.Playback, PositionSeconds = 32 });
+                Check(!duplicate.IsCompleted && !conflict.IsCompleted && !f.Get<bool>("ResourcesReleased"),
+                    "Overlapping retries cannot tear down an outstanding final save");
+                f.Reply(command, checkpoint);
+                await Task.WhenAll(first, duplicate).WaitAsync(TimeSpan.FromSeconds(5));
+                await Reject(conflict, "request-id-conflict");
+                Check(f.Get<bool>("ResourcesReleased") && store.Load(user, disc).HasValue,
+                    "Final checkpoint survives stop and its duplicate");
+                Check(f.Get<double>("LastSavedPosition") == 16, "Conflicting retry cannot save a different position");
             }
-            var same = Select("mono"); await f.Send(same);
-            Check(Change().GetProperty("requestId").GetGuid() == same.RequestId && Change().GetProperty("state").GetString() == "accepted", "Same-filter no-op exposes acceptance");
-            var ending = Select("grain"); var pending = f.Send(ending); await f.ReadRequest();
-            f.Event(new { state = "failed", generation = 1, error = "Injected helper failure" });
-            await Reject(pending, "session-ended");
-            Check(Change().GetProperty("requestId").GetGuid() == ending.RequestId && Change().GetProperty("errorCode").GetString() == "session-ended", "Terminal session resolves outstanding filter command");
         }
-        using (var f = new Fixture(manager, store, disc, paths, user))
+
+        private async Task StaleReportCannotStartCheckpoint()
         {
-            f.Set("SelectedFilter", "grain"); f.Set("AppliedFilter", "grain"); f.Set("Paused", true);
-            DvdSessionCommand Replace(double? position) => new() { RequestId = Guid.NewGuid(), Action = "setFilter", FilterId = "mono",
-                Revision = f.Get<long>("Revision"), PlaybackId = f.Playback, PositionSeconds = position };
-            await Reject(f.Send(Replace(null)), "invalid-position");
-            var originalPlayback = f.Playback;
-            var rejected = Replace(2); var task = f.Send(rejected); await f.ReadRequest();
-            f.Event(new { signal = "filterResult", requestId = rejected.RequestId, generation = 1, accepted = false, reason = "filter-checkpoint-unavailable" });
-            await Reject(task, "filter-checkpoint-unavailable");
-            Check(f.Playback == originalPlayback && f.Get<string>("SelectedFilter") == "grain" && f.Get<bool>("Paused"), "Unavailable shader replacement retains stream, selection and pause");
-            var accepted = Replace(2); task = f.Send(accepted); await f.ReadRequest();
-            f.Event(new { signal = "filterResult", requestId = accepted.RequestId, generation = 1, accepted = true, restart = true, nextGeneration = 2 });
-            await task;
-            Check(f.Get<Guid?>("Playback") is null && f.Get<string>("SelectedFilter") == "mono" && f.Get<bool>("Paused") && f.Get<long>("NativeGeneration") == 2,
-                "Shader replacement starts a fresh playback generation and preserves pause");
-            await f.Send(accepted);
-            var replacement = Guid.NewGuid();
-            f.Event(new { state = "preparingPlayback", playbackId = replacement, generation = 2, domain = 2, paused = true });
-            Check(f.Playback != originalPlayback, "Replacement publishes a different playback identity");
+            using (var f = new Fixture(manager, store, disc, paths, user))
+            {
+                var stale = f.Request("progress", 20);
+                f.Set("Playback", Guid.NewGuid());
+                // Exercise the second lock directly: validation happened for the old
+                // stream, then a native event replaced it before saving could begin.
+                var save = (Task)typeof(DvdSessionManager).GetMethod("SaveBookmark", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(manager, [f.Session, stale])!;
+                await Reject(save, "stale-playback");
+                Check(f.Get<Dictionary<Guid, TaskCompletionSource<JsonElement?>>>("CheckpointRequests").Count == 0,
+                    "Stale report never requests a checkpoint for replacement playback");
+            }
         }
-        Console.WriteLine($"Resume concurrency checks passed: {count}");
+
+        private async Task LateCheckpointCannotOverwriteReplacement()
+        {
+            using (var f = new Fixture(manager, store, disc, paths, user))
+            {
+                store.Save(user, disc, f.Id, f.Playback, checkpoint, true);
+                var old = f.Request("progress", 20);
+                var pending = f.Send(old);
+                await f.ReadRequest();
+                f.Set("Playback", Guid.NewGuid());
+                // A late helper response must not overwrite progress after navigation.
+                f.Get<Dictionary<Guid, TaskCompletionSource<JsonElement?>>>("CheckpointRequests")[old.RequestId]
+                    .SetResult(checkpoint);
+                await Reject(pending, "stale-playback");
+                Check(f.Get<double>("LastSavedPosition") == -15, "Late response is discarded after playback replacement");
+            }
+        }
+
+        private async Task ContinuationRetainsLastValidResume()
+        {
+            using (var f = new Fixture(manager, store, disc, paths, user))
+            {
+                store.Save(user, disc, f.Id, f.Playback, checkpoint, true);
+                // Actual completion marks a new native transport unit as continuation.
+                f.Set("State", "awaitingCompletion");
+                await f.Send(f.Request("complete", null));
+                await f.ReadRequest();
+                var next = Guid.NewGuid();
+                f.Event(new { state = "preparingPlayback", playbackId = next, generation = 2, domain = 2 });
+                f.Event(new { state = "playing", playbackId = next, generation = 2 });
+                var started = f.Request("started", 0);
+                var pending = f.Send(started);
+                await f.ReadRequest();
+                Check(store.Load(user, disc).HasValue, "Automatic unit transition retains prior checkpoint while saving");
+                f.Reply(started, null);
+                await pending;
+                Check(store.Load(user, disc).HasValue, "Unmappable continuation retains previous valid resume");
+                var progress = f.Request("progress", 15);
+                pending = f.Send(progress);
+                await f.ReadRequest();
+                f.Reply(progress, checkpoint);
+                await pending;
+                Check(f.Get<double>("LastSavedPosition") == 15, "Continuation can replace progress once mapping is valid");
+            }
+        }
+
+        private async Task FilterReplacementPreservesStateAndTimeoutBudget()
+        {
+            using (var f = new Fixture(manager, store, disc, paths, user))
+            {
+                DvdSessionCommand Select(string id, double? position = 20) => new() {
+                    RequestId = Guid.NewGuid(), Action = "setFilter", FilterId = id,
+                    Revision = f.Get<long>("Revision"), PlaybackId = f.Playback, PositionSeconds = position };
+                var capabilityField = typeof(DvdSessionManager).GetField("filterCapabilities", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                var realCapabilities = capabilityField.GetValue(manager);
+                using var unavailable = new DvdFilterCapabilities(_ => Task.FromResult(new FilterProbeResult(false, "Unavailable", "fixture")), _ => { }, TimeProvider.System);
+                await FilterCapabilityChecks.Completed(unavailable);
+                using var checking = new DvdFilterCapabilities(async token => { await Task.Delay(30000, token); return new(true, "", ""); }, _ => { }, TimeProvider.System);
+                try
+                {
+                    capabilityField.SetValue(manager, unavailable);
+                    await Reject(f.Send(Select("grain")), "filters-unavailable");
+                    await f.Send(Select("none"));
+                    Check(f.Get<string>("State") == "playing" && f.Get<string>("SelectedFilter") == "none", "Unavailable shader request retains stream; None stays selectable");
+                    capabilityField.SetValue(manager, checking);
+                    await Reject(f.Send(Select("grain")), "filters-checking");
+                    await f.Send(Select("none"));
+                    // Admission precedes helper availability and session reservation.
+                    await Reject(Task.Run(() => manager.Start("resume-check", disc.DiscId, Guid.NewGuid(), user, filterId: "grain")), "filters-checking");
+                    capabilityField.SetValue(manager, unavailable);
+                    await Reject(Task.Run(() => manager.Start("resume-check", disc.DiscId, Guid.NewGuid(), user, filterId: "grain")), "filters-unavailable");
+                    f.Set("SelectedFilter", "grain");
+                    await f.Send(Select("grain")); // An existing selection is a no-op, not a new probe requirement.
+                    var disable = Select("none");
+                    var disableTask = f.Send(disable); await f.ReadRequest();
+                    f.Event(new { signal = "filterResult", requestId = disable.RequestId, generation = 1, accepted = false, reason = "filter-checkpoint-unavailable" });
+                    await Reject(disableTask, "filter-checkpoint-unavailable"); // None reached native validation despite unavailable Vulkan.
+                    f.Set("SelectedFilter", "none");
+                }
+                finally { capabilityField.SetValue(manager, realCapabilities); await checking.StopAsync(default); }
+                await Reject(f.Send(Select("unknown")), "invalid-filter");
+                await Reject(f.Send(Select("grain", null)), "invalid-position");
+                var command = Select("grain");
+                var task = f.Send(command); await f.ReadRequest();
+                f.Event(new { signal = "filterResult", requestId = command.RequestId, generation = 1, accepted = false, reason = "filter-checkpoint-unavailable" });
+                await Reject(task, "filter-checkpoint-unavailable");
+                Check(f.Get<string>("SelectedFilter") == "none" && f.Get<string>("State") == "playing", "Unavailable checkpoint retains existing playback and filter");
+                f.Set("Paused", true);
+                command = Select("grain"); task = f.Send(command); await f.ReadRequest();
+                f.Set("Changed", DateTimeOffset.UtcNow.AddMinutes(-2));
+                var restartAcceptedAt = DateTimeOffset.UtcNow;
+                f.Event(new { signal = "filterResult", requestId = command.RequestId, generation = 1, accepted = true, restart = true, nextGeneration = 2 });
+                await task;
+                f.Sweep(); // No subsequent native state event has refreshed the startup clock yet.
+                Check(f.Get<DateTimeOffset>("Changed") >= restartAcceptedAt && f.Get<string>("State") == "starting"
+                    && !f.Get<bool>("ResourcesReleased") && f.Get<bool>("Paused"),
+                    "Filter restart gets a fresh timeout budget and survives immediate maintenance while paused");
+                Check(f.Get<Guid?>("Playback") == null && f.Get<long>("NativeGeneration") == 2 && f.Get<bool>("Paused"), "Resolution switch replaces playback generation and preserves pause");
+                await f.Send(command); // Idempotent even though playback was replaced.
+                var next = Guid.NewGuid();
+                f.Event(new { state = "preparingPlayback", playbackId = next, generation = 2, domain = 2, paused = true });
+                f.Event(new { state = "playing", playbackId = next, generation = 2, paused = true });
+                f.Event(new { signal = "filterApplied", playbackId = next, generation = 2, filterId = "grain", positionSeconds = 0d });
+                await Reject(f.Send(Select("mono", null)), "invalid-position");
+                command = Select("mono", 2); task = f.Send(command); await f.ReadRequest();
+                f.Event(new { signal = "filterResult", requestId = command.RequestId, generation = 2, accepted = true, restart = true, nextGeneration = 3 });
+                await task;
+                Check(f.Get<Guid?>("Playback") is null && f.Get<string>("SelectedFilter") == "mono" && f.Get<string?>("AppliedFilter") is null, "Shader selection starts replacement playback");
+                next = Guid.NewGuid();
+                f.Event(new { state = "preparingPlayback", playbackId = next, generation = 3, domain = 2, paused = true });
+                f.Event(new { signal = "filterApplied", playbackId = next, generation = 2, filterId = "saturation", positionSeconds = 1d });
+                Check(f.Get<string?>("AppliedFilter") is null, "Old-generation application cannot change current filter");
+                f.Event(new { signal = "filterApplied", playbackId = next, generation = 3, filterId = "mono", positionSeconds = 0d });
+                Check(f.Get<string>("AppliedFilter") == "mono" && f.Get<double?>("FilterPosition") == 0, "Application reports replacement output timeline position");
+                command = Select("none"); task = f.Send(command); await f.ReadRequest();
+                f.Event(new { signal = "filterResult", requestId = command.RequestId, generation = 3, accepted = true, restart = true, nextGeneration = 4 });
+                await task;
+                Check(f.Get<string>("SelectedFilter") == "none" && f.Get<long>("NativeGeneration") == 4, "Disabling shader replaces the resolution too");
+                f.Set("Changed", DateTimeOffset.UtcNow.AddSeconds(-46));
+                f.Sweep();
+                Check(f.Get<string>("State") == "failed" && f.Get<bool>("ResourcesReleased")
+                    && f.Get<string>("Error") == "DVD session startup timed out.",
+                    "A genuinely stalled filter replacement still fails after the existing 45-second timeout");
+            }
+        }
+
+        private async Task FilterAcknowledgmentsRemainPollableAfterTimeout()
+        {
+            using (var f = new Fixture(manager, store, disc, paths, user))
+            {
+                JsonElement Snapshot() => JsonSerializer.SerializeToElement(manager.Status("resume-check", disc.DiscId, f.Id),
+                    new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull });
+                JsonElement Change() => Snapshot().GetProperty("filterChange");
+                DvdSessionCommand Select(string id) => new() { RequestId = Guid.NewGuid(), Action = "setFilter", FilterId = id,
+                    Revision = f.Get<long>("Revision"), PlaybackId = f.Playback, PositionSeconds = 2 };
+                Check(Change().ValueKind == JsonValueKind.Null, "No filter command has an explicit null acknowledgment");
+                f.Set("SelectedFilter", "grain"); f.Set("AppliedFilter", "grain");
+                foreach (bool accept in new[] { true, false })
+                {
+                    f.Set("AppliedFilter", f.Get<string>("SelectedFilter"));
+                    var command = Select(accept ? "mono" : "newpixie");
+                    var task = f.Send(command); await f.ReadRequest();
+                    long pendingRevision = f.Get<long>("Revision");
+                    Check(Change().GetProperty("requestId").GetGuid() == command.RequestId && Change().GetProperty("state").GetString() == "pending"
+                        && Change().GetProperty("errorCode").ValueKind == JsonValueKind.Null && Change().GetProperty("message").ValueKind == JsonValueKind.Null,
+                        "Outstanding command is pollable with stable nullable fields");
+                    Check(!Snapshot().GetProperty("filter").GetProperty("pending").GetBoolean(), "Rendering and command acknowledgment have independent pending states");
+                    await Reject(task, "filter-change-pending"); // Exercise the real 10-second HTTP acknowledgment timeout.
+                    Check(Change().GetProperty("state").GetString() == "pending", "Timeout does not falsely complete the command");
+                    await Reject(f.Send(command), "filter-change-pending");
+                    await Reject(f.Send(Select("saturation")), "filter-change-pending");
+                    Check(Change().GetProperty("requestId").GetGuid() == command.RequestId, "Blocked requests cannot overwrite outstanding acknowledgment");
+                    f.Event(new { signal = "filterResult", requestId = Guid.NewGuid(), generation = 1, accepted = true, restart = false });
+                    f.Event(new { signal = "filterResult", requestId = command.RequestId, generation = 0, accepted = true, restart = false });
+                    Check(Change().GetProperty("state").GetString() == "pending", "Unrelated or stale helper replies are ignored");
+                    f.Event(new { signal = "filterResult", requestId = command.RequestId, generation = 1, accepted = accept, restart = false, reason = "filter-checkpoint-unavailable" });
+                    Check(Change().GetProperty("state").GetString() == (accept ? "accepted" : "rejected") && f.Get<long>("Revision") > pendingRevision,
+                        "Late acceptance or rejection advances session revision and remains pollable");
+                    if (accept)
+                    {
+                        await f.Send(command);
+                        Check(Snapshot().GetProperty("filter").GetProperty("pending").GetBoolean(), "Acceptance does not imply rendered frames have changed");
+                    }
+                    else
+                    {
+                        Check(Change().GetProperty("errorCode").GetString() == "filter-checkpoint-unavailable" && !string.IsNullOrWhiteSpace(Change().GetProperty("message").GetString()), "Late rejection exposes actionable error details");
+                        await Reject(f.Send(command), "filter-checkpoint-unavailable");
+                        Check(f.Get<string>("SelectedFilter") == "mono", "Late rejection retains selection");
+                    }
+                    string terminal = Change().GetRawText();
+                    f.Event(new { signal = "filterApplied", playbackId = f.Playback, generation = 1, filterId = "mono", positionSeconds = 4 });
+                    Check(Change().GetRawText() == terminal, "Rendering notifications do not erase command outcome");
+                }
+                var same = Select("mono"); await f.Send(same);
+                Check(Change().GetProperty("requestId").GetGuid() == same.RequestId && Change().GetProperty("state").GetString() == "accepted", "Same-filter no-op exposes acceptance");
+                var ending = Select("grain"); var pending = f.Send(ending); await f.ReadRequest();
+                f.Event(new { state = "failed", generation = 1, error = "Injected helper failure" });
+                await Reject(pending, "session-ended");
+                Check(Change().GetProperty("requestId").GetGuid() == ending.RequestId && Change().GetProperty("errorCode").GetString() == "session-ended", "Terminal session resolves outstanding filter command");
+            }
+        }
+
+        private async Task ShaderReplacementPreservesPauseAndSelection()
+        {
+            using (var f = new Fixture(manager, store, disc, paths, user))
+            {
+                f.Set("SelectedFilter", "grain"); f.Set("AppliedFilter", "grain"); f.Set("Paused", true);
+                DvdSessionCommand Replace(double? position) => new() { RequestId = Guid.NewGuid(), Action = "setFilter", FilterId = "mono",
+                    Revision = f.Get<long>("Revision"), PlaybackId = f.Playback, PositionSeconds = position };
+                await Reject(f.Send(Replace(null)), "invalid-position");
+                var originalPlayback = f.Playback;
+                var rejected = Replace(2); var task = f.Send(rejected); await f.ReadRequest();
+                f.Event(new { signal = "filterResult", requestId = rejected.RequestId, generation = 1, accepted = false, reason = "filter-checkpoint-unavailable" });
+                await Reject(task, "filter-checkpoint-unavailable");
+                Check(f.Playback == originalPlayback && f.Get<string>("SelectedFilter") == "grain" && f.Get<bool>("Paused"), "Unavailable shader replacement retains stream, selection and pause");
+                var accepted = Replace(2); task = f.Send(accepted); await f.ReadRequest();
+                f.Event(new { signal = "filterResult", requestId = accepted.RequestId, generation = 1, accepted = true, restart = true, nextGeneration = 2 });
+                await task;
+                Check(f.Get<Guid?>("Playback") is null && f.Get<string>("SelectedFilter") == "mono" && f.Get<bool>("Paused") && f.Get<long>("NativeGeneration") == 2,
+                    "Shader replacement starts a fresh playback generation and preserves pause");
+                await f.Send(accepted);
+                var replacement = Guid.NewGuid();
+                f.Event(new { state = "preparingPlayback", playbackId = replacement, generation = 2, domain = 2, paused = true });
+                Check(f.Playback != originalPlayback, "Replacement publishes a different playback identity");
+            }
+        }
     }
 
     private sealed class DiagnosticLogger : Microsoft.Extensions.Logging.ILogger<OperationLog>
@@ -366,8 +450,15 @@ static class ResumeConcurrencyChecks
         public DvdSessionCommand Request(string action, double? position) => new() {
             RequestId = Guid.NewGuid(), Action = action, PlaybackId = Playback, PositionSeconds = position };
         public Task<object> Send(DvdSessionCommand command) => manager.CommandAsync("resume-check", disc.DiscId, Id, command);
-        public async Task<JsonElement> ReadRequest() => JsonSerializer.Deserialize<JsonElement>(await peer.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5))
-            ?? throw new Exception("Fixture pipe closed before checkpoint request"));
+        public async Task<JsonElement> ReadRequest(bool includeBuffer = false)
+        {
+            while (true)
+            {
+                var request = JsonSerializer.Deserialize<JsonElement>(await peer.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5))
+                    ?? throw new Exception("Fixture pipe closed before checkpoint request"));
+                if (includeBuffer || request.GetProperty("action").GetString() != "bufferPosition") return request;
+            }
+        }
         public void Event(object value) => typeof(DvdSessionManager).GetMethod("ApplyNativeEvent", Private)!
             .Invoke(manager, [Session, JsonSerializer.SerializeToElement(value)]);
         public void Reply(DvdSessionCommand command, JsonElement? checkpoint) => Event(new {

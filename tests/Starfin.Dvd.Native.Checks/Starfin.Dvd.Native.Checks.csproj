@@ -12,14 +12,9 @@
     <Compile Include="../../src/Starfin.Dvd.Core/Models.cs" Link="Models.cs" />
   </ItemGroup>
   <ItemGroup>
-    <EmbeddedResource Include="../../src/Starfin.Dvd.NativeHost/Shaders/crt-lottes.glsl" LogicalName="Starfin.CrtLottes.glsl" />
-    <EmbeddedResource Include="../../src/Starfin.Dvd.NativeHost/Shaders/crt-aperture.glsl" LogicalName="Starfin.CrtAperture.glsl" />
-    <EmbeddedResource Include="../../src/Starfin.Dvd.NativeHost/Shaders/crt-royale-fb-intel.glsl" LogicalName="Starfin.CrtRoyale.glsl" />
-  </ItemGroup>
-  <ItemGroup>
     <Content Include="../../tools/slangfx/win-x64/*" Condition="$([MSBuild]::IsOSPlatform('Windows'))" Link="slangfx/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../src/Starfin.Dvd.NativeHost/Shaders/newpixie/**/*" Link="slangfx/newpixie/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-    <Content Include="../../src/Starfin.Dvd.NativeHost/Shaders/cycle/**/*" Link="slangfx/cycle/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../src/Starfin.Dvd.NativeHost/Shaders/presets/**/*" Link="slangfx/presets/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="../../tools/slangfx/linux-x64/**/*" Condition="$([MSBuild]::IsOSPlatform('Linux'))" Link="slangfx/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
