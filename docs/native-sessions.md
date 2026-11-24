@@ -191,3 +191,44 @@ events after changing playback IDs. A mismatched ID returns 409.
 
 See [transport controls](transport-controls.md) for pause and duration display,
 and [return to last menu](return-to-menu.md) for checkpoint navigation.
+
+### Decoder subtitle regression
+
+The private checkpoint decoder requires both the `dvdsub` decoder and parser.
+The parser reassembles subtitle packets spanning MPEG PES packets, including
+when ordinary subtitles are off and only forced displays are selected. Omitting
+it can accumulate subtitle errors that cause FFmpeg to exit with code 69 at EOF,
+preventing buffered playback from completing. The shared Windows/Linux decoder
+build asserts that the parser is enabled; changing the build script invalidates
+cached decoder binaries automatically.
+
+The normal native check suite automatically runs a synthetic regression: a
+one-second black video plus generated non-forced 2x2 subtitle bitmaps split across
+PES packets. Repeated packets exercise fragment accumulation under forced-only
+decoding. It fails with exit 69 on the old decoder and succeeds with the parser.
+The 2 KiB black-video fixture contains no disc content and is regenerated with:
+
+```text
+ffmpeg -y -f lavfi -i color=black:size=32x32:rate=25 -t 1 -an -c:v mpeg2video -g 12 -f vob tests/Starfin.Dvd.Native.Checks/Fixtures/subtitle-black-video.vob
+```
+
+To check another decoder against this same synthetic fixture, use
+`--generated-subtitle-check <decoder-executable>`. Run the additional local-capture regression with:
+
+```text
+dotnet run -c Release --project tests/Starfin.Dvd.Native.Checks -- --subtitle-decoder-check <decoder-executable> <captured-source.vob> <source.json>
+```
+
+Use the capture harness's metadata and a sample containing fragmented subtitles
+(the Meglos reproduction fails with the previous decoder). The check requires
+decoded video, no subtitle decode errors, and successful exit after EOF. Disc
+captures remain local artifacts and are not distributed with the tests.
+
+`--completion-native <config.json>` additionally exercises the native helper
+with an isolated output directory and a real-disc resume checkpoint within the
+last 30 seconds of a title that returns to a menu. Supply `expectedRemainingSeconds`
+from the authored reachable endpoint minus the checkpoint position, excluding
+cells skipped by DVD commands; never derive it from the output under test. Run
+with `filterId` set to `none` and `newpixie`. It verifies finite HLS duration within
+0.5 seconds of that expectation, re-reads and compares the final segment before
+simulated viewer completion, and verifies the authored return to menu.

@@ -22,11 +22,14 @@ fi
 # and HLS encoding. Include every DVD audio format, subtitles and current probes.
 ./configure "${cross[@]}" --disable-doc --disable-debug --disable-x86asm --disable-autodetect --disable-everything \
     --enable-ffmpeg --disable-ffprobe --enable-protocol=file,pipe,tcp \
-    --enable-demuxer=mpegps,mpegvideo --enable-parser=mpegvideo,ac3,dca,mpegaudio \
+    --enable-demuxer=mpegps,mpegvideo --enable-parser=mpegvideo,ac3,dca,mpegaudio,dvdsub \
     --enable-decoder=mpeg1video,mpeg2video,ac3,dca,mp1,mp2,mp3,pcm_dvd,dvdsub \
     --enable-encoder=rawvideo,pcm_s16le --enable-muxer=rawvideo,pcm_s16le,nut \
     --enable-filter=bwdif,scale,fps,format,setsar,null,anull,split,select,showinfo,nullsink,aresample,overlay \
     > /out/configure.log 2>&1
+# DVD SPUs span PES packets, including with forced-only subtitles. The decoder
+# alone is insufficient: missing reassembly can fail the error-rate check at EOF.
+grep -qx '#define CONFIG_DVDSUB_PARSER 1' config_components.h
 make -j4 > /out/build.log 2>&1
 cp "$executable" /out/
 mkdir -p /out/sources

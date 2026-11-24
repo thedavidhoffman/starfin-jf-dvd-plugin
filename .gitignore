@@ -51,3 +51,6 @@ tools/decoder/sources/
 
 tools/process-guard/win-x64/
 tools/process-guard/linux-x64/
+
+# Generated black-video input for the synthetic subtitle regression (no disc content).
+!tests/Starfin.Dvd.Native.Checks/Fixtures/subtitle-black-video.vob

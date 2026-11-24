@@ -2,6 +2,26 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Text.Json;
 
+if (args.Length == 2 && args[0] == "--generated-subtitle-check")
+{
+    await DvdSubtitleDecoderChecks.Generated(Path.GetFullPath(args[1]));
+    return;
+}
+
+if (args.Length == 4 && args[0] == "--subtitle-decoder-check")
+{
+    await DvdSubtitleDecoderChecks.Run(args[1], args[2], args[3]);
+    return;
+}
+
+if (args.Length == 2 && args[0] == "--completion-native")
+{
+    using var config = JsonDocument.Parse(File.ReadAllText(args[1]));
+    using var engine = new DvdEngine(config.RootElement);
+    await engine.CheckNaturalCompletion(config.RootElement.GetProperty("expectedRemainingSeconds").GetDouble());
+    return;
+}
+
 if (args.Length == 4 && args[0] == "--output-map-transport")
 {
     await OutputCheckpointChecks.Transport(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]), Path.GetFullPath(args[3]));
@@ -103,4 +123,5 @@ if (args.Length == 4 && args[0] is not ("--filter-menu" or "--filter-menu-output
     using var engine = new DvdEngine(config.RootElement);
     await engine.CheckRobotsOverlay(args[2], folder);
 }
+await DvdSubtitleDecoderChecks.Generated();
 Console.WriteLine($"Native overlay checks passed: {NativeChecks.Count}");

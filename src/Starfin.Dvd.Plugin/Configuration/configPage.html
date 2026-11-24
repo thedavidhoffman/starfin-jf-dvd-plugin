@@ -4,6 +4,11 @@
 <body>
 <div id="StarfinDvdConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button">
     <style>
+        #StarfinDvdConfigPage .sf-beta-notice { box-sizing:border-box; margin:20px 0 24px; padding:24px; background:#252525; color:#eee; border:1px solid #777; border-left:4px solid #e5ad32; border-radius:8px; }
+        #StarfinDvdConfigPage .sf-beta-notice h2 { display:flex; align-items:center; gap:12px; margin:0 0 12px; font-size:1.25em; line-height:1.4; }
+        #StarfinDvdConfigPage .sf-beta-notice svg { width:24px; height:24px; flex-shrink:0; color:#e5ad32; }
+        #StarfinDvdConfigPage .sf-beta-notice p { margin:0; line-height:1.6; }
+        @media(max-width:600px) { #StarfinDvdConfigPage .sf-beta-notice { padding:16px; } }
         #StarfinDvdConfigPage .sf-project-link,
         #StarfinDvdConfigPage .sf-project-link:visited { color:#fff; }
         #StarfinDvdConfigPage .starfin-tabs { display:flex; gap:.5em; overflow-x:auto; border-bottom:1px solid rgba(128,128,128,.4); margin:1.5em 0; }
@@ -127,6 +132,10 @@
     <div data-role="content">
         <div class="content-primary">
             <h1>Starfin DVD</h1>
+            <aside class="sf-beta-notice" aria-labelledby="starfinBetaHeading">
+                <h2 id="starfinBetaHeading"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><circle cx="12" cy="7.5" r=".8" fill="currentColor" stroke="none"/></svg><span>DVD playback is in beta</span></h2>
+                <p>This feature is experimental. Compatibility varies by disc, and you may encounter issues with DVD menus, navigation, audio, subtitles, or playback. Some discs may not play correctly. Please report problems to help us improve the quality of this feature.</p>
+            </aside>
             <p>Choose where Jellyfin reads your DVDs. Watch them using the Starfin Roku client for Jellyfin.</p>
             <p><a class="sf-project-link" href="https://channelstore.roku.com/details/872d97aa0ce8da71a95734f7df45ca30:6de06d71e5e967932ed056d6292bd1ce/starfin" target="_blank" rel="noopener noreferrer">Get Starfin for Roku &#8599;</a></p>
             <p><a class="sf-project-link" href="https://github.com/thedavidhoffman/starfin-roku" target="_blank" rel="noopener noreferrer">Explore Starfin Roku on GitHub &#8599;</a></p>

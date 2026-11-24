@@ -4,6 +4,7 @@
     <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Content Include="Fixtures/subtitle-black-video.vob" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../tools/decoder/win-x64/ffmpeg.exe" Condition="Exists('../../tools/decoder/win-x64/ffmpeg.exe') and $([MSBuild]::IsOSPlatform('Windows'))" Link="decoder/ffmpeg.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../tools/decoder/linux-x64/ffmpeg" Condition="Exists('../../tools/decoder/linux-x64/ffmpeg') and $([MSBuild]::IsOSPlatform('Linux'))" Link="decoder/ffmpeg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Compile Include="../../src/Starfin.Dvd.Core/Encoding/DvdFilterCatalog.cs" Link="DvdFilterCatalog.cs" />
