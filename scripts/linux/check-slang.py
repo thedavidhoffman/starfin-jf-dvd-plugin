@@ -4,9 +4,9 @@ import subprocess
 from pathlib import Path
 
 runtime = Path('/out/package/dvdnav/slangfx')
-source = Path('/repo/src/Starfin.Dvd.Core/DvdFilterCatalog.cs').read_text()
+source = Path('/repo/src/Starfin.Dvd.Core/Encoding/DvdFilterCatalog.cs').read_text()
 presets = re.findall(r'new\("([^"]+)", "([^"]+\.slangp)"', source)
-assert len(presets) == 12
+assert len(presets) == 14
 for name, relative in presets:
     result = subprocess.run([str(runtime / 'slangfx'), '--preset', str(runtime / relative),
                              '--width', '320', '--height', '240'],

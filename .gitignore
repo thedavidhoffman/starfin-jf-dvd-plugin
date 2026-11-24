@@ -45,3 +45,9 @@ tests/playwright-report/
 tools/slangfx/win-x64/
 
 tools/slangfx/linux-x64/
+tools/decoder/win-x64/
+tools/decoder/linux-x64/
+tools/decoder/sources/
+
+tools/process-guard/win-x64/
+tools/process-guard/linux-x64/

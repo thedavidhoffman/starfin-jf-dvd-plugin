@@ -1,3 +1,5 @@
+using Starfin.Dvd.Plugin.Configuration;
+using Starfin.Dvd.Plugin.Library;
 namespace Starfin.Dvd.Plugin.Import;
 
 /// <summary>Processes one source; scheduling and missing-file reconciliation belong to LibraryScanner.</summary>

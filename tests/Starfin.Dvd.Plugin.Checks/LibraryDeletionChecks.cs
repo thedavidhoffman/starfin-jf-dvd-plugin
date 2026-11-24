@@ -1,3 +1,7 @@
+using Starfin.Dvd.Plugin.Artwork;
+using Starfin.Dvd.Plugin.Library;
+using Starfin.Dvd.Plugin.Metadata;
+using Starfin.Dvd.Plugin.Playback;
 using System.Text.Json;
 using MediaBrowser.Common.Configuration;
 using Microsoft.Extensions.DependencyInjection;

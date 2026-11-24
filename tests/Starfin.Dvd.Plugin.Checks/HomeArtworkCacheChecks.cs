@@ -1,3 +1,5 @@
+using Starfin.Dvd.Plugin.Artwork;
+using Starfin.Dvd.Plugin.Library;
 using System.Net;
 using System.Security.Cryptography;
 using MediaBrowser.Controller.Drawing;

@@ -4,12 +4,14 @@
     <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../src/Starfin.Dvd.Core/DvdFilterCatalog.cs" Link="DvdFilterCatalog.cs" />
-    <Compile Include="../../src/Starfin.Dvd.Core/DvdEncodingPolicy.cs" Link="DvdEncodingPolicy.cs" />
-    <Compile Include="../../src/Starfin.Dvd.Core/DvdPalette.cs" Link="DvdPalette.cs" />
-    <Compile Include="../../src/Starfin.Dvd.NativeHost/*.cs" Exclude="../../src/Starfin.Dvd.NativeHost/Program.cs" Link="NativeHost/%(Filename)%(Extension)" />
-    <Compile Include="../../src/Starfin.Dvd.Core/NavReader.cs" Link="NavReader.cs" />
-    <Compile Include="../../src/Starfin.Dvd.Core/Models.cs" Link="Models.cs" />
+    <Content Include="../../tools/decoder/win-x64/ffmpeg.exe" Condition="Exists('../../tools/decoder/win-x64/ffmpeg.exe') and $([MSBuild]::IsOSPlatform('Windows'))" Link="decoder/ffmpeg.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../tools/decoder/linux-x64/ffmpeg" Condition="Exists('../../tools/decoder/linux-x64/ffmpeg') and $([MSBuild]::IsOSPlatform('Linux'))" Link="decoder/ffmpeg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Compile Include="../../src/Starfin.Dvd.Core/Encoding/DvdFilterCatalog.cs" Link="DvdFilterCatalog.cs" />
+    <Compile Include="../../src/Starfin.Dvd.Core/Encoding/DvdEncodingPolicy.cs" Link="DvdEncodingPolicy.cs" />
+    <Compile Include="../../src/Starfin.Dvd.Core/Menus/DvdPalette.cs" Link="DvdPalette.cs" />
+    <Compile Include="../../src/Starfin.Dvd.NativeHost/**/*.cs" Exclude="../../src/Starfin.Dvd.NativeHost/Program.cs;../../src/Starfin.Dvd.NativeHost/bin/**;../../src/Starfin.Dvd.NativeHost/obj/**" Link="NativeHost/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="../../src/Starfin.Dvd.Core/Disc/NavReader.cs" Link="NavReader.cs" />
+    <Compile Include="../../src/Starfin.Dvd.Core/Disc/Models.cs" Link="Models.cs" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="../../tools/slangfx/win-x64/*" Condition="$([MSBuild]::IsOSPlatform('Windows'))" Link="slangfx/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
@@ -19,4 +21,9 @@
   <ItemGroup>
     <Content Include="../../tools/slangfx/linux-x64/**/*" Condition="$([MSBuild]::IsOSPlatform('Linux'))" Link="slangfx/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup>
+    <Content Include="../../tools/process-guard/win-x64/dvd-process-guard.exe" Condition="$([MSBuild]::IsOSPlatform('Windows'))" Link="dvd-process-guard.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../tools/process-guard/linux-x64/dvd-process-guard" Condition="$([MSBuild]::IsOSPlatform('Linux'))" Link="dvd-process-guard" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup><Compile Include="../../src/Starfin.Dvd.Core/Processes/OwnedProcess.cs" Link="OwnedProcess.cs" /></ItemGroup>
 </Project>

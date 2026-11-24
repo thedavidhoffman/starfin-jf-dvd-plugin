@@ -31,7 +31,7 @@ static class BufferPacingExperiment
         Guid playbackId = Guid.NewGuid();
         var controller = new DvdPlaybackBuffer(playbackId, directory, message => Console.Error.WriteLine("DVD buffer diagnostic: " + message));
         int holds = 0, resumes = 0;
-        using var pipeline = new SlangPlaybackPipeline(ffmpeg, directory, data.GetProperty("Audio").GetInt32(), data.GetProperty("Format").GetInt32(),
+        using var pipeline = new DvdPlaybackPipeline(ffmpeg, directory, data.GetProperty("Audio").GetInt32(), data.GetProperty("Format").GetInt32(),
             data.GetProperty("Subpicture").Deserialize<DvdSubpicture>(), plan, data.GetProperty("Wide").GetBoolean() ? 1280 : 960,
             token, paceInput: false, filterId: filter, height: 720);
         long bytesRead = 0;

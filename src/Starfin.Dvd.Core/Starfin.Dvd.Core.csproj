@@ -9,4 +9,8 @@
   <ItemGroup>
     <PackageReference Include="LTRData.DiscUtils.Udf" Version="1.0.90" />
   </ItemGroup>
+  <ItemGroup>
+    <Content Include="../../tools/process-guard/win-x64/dvd-process-guard.exe" Condition="$([MSBuild]::IsOSPlatform('Windows'))" Link="dvd-process-guard.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../tools/process-guard/linux-x64/dvd-process-guard" Condition="$([MSBuild]::IsOSPlatform('Linux'))" Link="dvd-process-guard" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

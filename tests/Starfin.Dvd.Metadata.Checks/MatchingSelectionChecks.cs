@@ -1,3 +1,5 @@
+using Starfin.Dvd.Plugin.Library;
+using Starfin.Dvd.Plugin.Metadata;
 using Starfin.Dvd.Plugin.Import;
 
 static class MatchingSelectionChecks

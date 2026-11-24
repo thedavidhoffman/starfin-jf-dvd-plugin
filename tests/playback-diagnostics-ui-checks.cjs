@@ -65,6 +65,7 @@ const server = require('./config-preview.cjs');
             assert.equal(await toggle.isChecked(), fail ? previous : !previous);
             assert.equal(await toggle.isChecked(), await page.evaluate(() => diagnosticFixture.enabled));
         }
+        assert.equal(await page.locator('#outputCheckpointMapping').count(), 0);
         assert.deepEqual(errors, []);
         console.log('PASS playback diagnostics UI default, save, refresh, failure rollback and disable');
         console.log('PASS navigation during successful/failed save and reopening after hidden completion');

@@ -319,6 +319,7 @@ Behavior beyond the endpoint schemas is documented separately:
 ## Build and package
 
 ```powershell
+powershell -File scripts/Prepare-ProcessGuard.ps1 -IncludeTests # Requires Zig (STARFIN_ZIG)
 dotnet build -c Release
 ```
 
@@ -402,3 +403,9 @@ inspection retains its raw VOBs and exported files under `assets/`.
 
 See [public documentation](docs/README.md). Project plans, experiments and historical
 verification records live separately in [working documentation](.docs/README.md).
+
+### Worker ownership and crash recovery
+
+Menu loops and playback workers share process supervision and workspace recovery.
+See [worker ownership](docs/worker-ownership.md) for lifecycle guarantees, build
+requirements and crash tests. Existing idle-session timeouts remain in effect.

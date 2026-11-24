@@ -16,6 +16,136 @@ security:
   -
     MediaBrowser: []
 paths:
+  "/Starfin/Dvd/Filters":
+    get:
+      operationId: getDvdFilters
+      tags: [Discovery]
+      summary: Discover the ordered DVD filter catalog and rendering capability
+      description: >-
+        Returns noFilter separately, followed by categories in display order.
+        Array order defines category and filter order; categories have no IDs.
+        Every effect appears exactly once. The full catalog is returned while
+        videoFilters is checking, available, or unavailable. The unreleased flat
+        filters and defaultFilterId fields are removed without a legacy response.
+        New sessions still default to no effect; filterId "none" remains supported
+        by session creation and filter commands. Capability probing, caching, and
+        playback admission semantics are unchanged.
+      responses:
+        "200":
+          description: Complete catalog with current capability status
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+              example: no-store
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DvdFilterCatalog"
+              example:
+                {
+                  "noFilter": {
+                    "id": "none",
+                    "name": "None",
+                    "description": "Plays the video without an added visual effect."
+                  },
+                  "categories": [
+                    {
+                      "name": "CRT Displays",
+                      "filters": [
+                        {
+                          "id": "crt-tv",
+                          "name": "CRT TV",
+                          "description": "Recreates a classic television with curved edges, scanlines, color bleed, and static."
+                        },
+                        {
+                          "id": "soft-crt",
+                          "name": "Soft CRT",
+                          "description": "Softens the picture with gentle glow, scanlines, and film grain."
+                        },
+                        {
+                          "id": "newpixie",
+                          "name": "NewPixie CRT",
+                          "description": "Recreates an aged CRT display with curved edges, rolling scanlines, blur, and ghosting."
+                        },
+                        {
+                          "id": "newpixie-mini",
+                          "name": "NewPixie Mini",
+                          "description": "A lighter CRT look with curved edges and static scanlines, without motion trails."
+                        },
+                        {
+                          "id": "pvm-grille",
+                          "name": "PVM Grille",
+                          "description": "A sharp broadcast-monitor look with fine scanlines and subtle highlight glow."
+                        }
+                      ]
+                    },
+                    {
+                      "name": "Picture Effects",
+                      "filters": [
+                        {
+                          "id": "grain",
+                          "name": "Grain",
+                          "description": "Adds animated film grain, especially in darker areas."
+                        },
+                        {
+                          "id": "mono",
+                          "name": "Mono",
+                          "description": "Converts the picture to black and white."
+                        },
+                        {
+                          "id": "saturation",
+                          "name": "Saturation",
+                          "description": "Boosts color intensity for a more vivid picture."
+                        },
+                        {
+                          "id": "chroma-shift",
+                          "name": "Chroma Shift",
+                          "description": "Adds colored fringes near the edges of the picture."
+                        }
+                      ]
+                    },
+                    {
+                      "name": "Stylized",
+                      "filters": [
+                        {
+                          "id": "eink",
+                          "name": "Eink",
+                          "description": "Simulates a paper display with limited gray tones and refresh ghosting."
+                        },
+                        {
+                          "id": "gameboy",
+                          "name": "Game Boy",
+                          "description": "Recreates a green Game Boy LCD with 480 dots across, dithering, and motion trails."
+                        },
+                        {
+                          "id": "amber-terminal",
+                          "name": "Amber Terminal",
+                          "description": "An amber monochrome display with scanlines, glow, and lingering image trails."
+                        },
+                        {
+                          "id": "green-terminal",
+                          "name": "Green Terminal",
+                          "description": "A green monochrome display with scanlines, glow, and lingering image trails."
+                        },
+                        {
+                          "id": "paper-terminal",
+                          "name": "Paper Terminal",
+                          "description": "A crisp white monochrome display with scanlines and lighter glow and image trails."
+                        }
+                      ]
+                    }
+                  ],
+                  "capabilities": {
+                    "videoFilters": {
+                      "state": "available",
+                      "message": "Video filters are available.",
+                      "checkedAtUtc": "2026-11-24T12:00:00Z"
+                    }
+                  }
+                }
+        "401":
+          description: Authentication required; body is supplied by Jellyfin middleware.
   "/Starfin/Dvd/Titles/{metadataId}/Metadata":
     get:
       operationId: getTitleMetadata
@@ -2013,6 +2143,63 @@ components:
       name: "Authorization"
       description: "Full Jellyfin header value, e.g. MediaBrowser Client=\"Starfin\", Device=\"Roku\", DeviceId=\"device-id\", Version=\"1.0\", Token=\"<token>\". Preserve on media/image requests. Session ownership is tied to the authenticated token."
   schemas:
+    DvdFilter:
+      type: object
+      additionalProperties: false
+      required: [id, name, description]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+    DvdFilterCategory:
+      type: object
+      additionalProperties: false
+      required: [name, filters]
+      properties:
+        name:
+          type: string
+        filters:
+          type: array
+          description: Effects in display order; never contains none.
+          items:
+            $ref: "#/components/schemas/DvdFilter"
+    DvdVideoFilterCapability:
+      type: object
+      additionalProperties: false
+      required: [state, message, checkedAtUtc]
+      properties:
+        state:
+          type: string
+          enum: [checking, available, unavailable]
+        message:
+          type: string
+        checkedAtUtc:
+          type: [string, "null"]
+          format: date-time
+          description: Probe completion time; explicitly null before the first completed probe.
+    DvdFilterCatalog:
+      type: object
+      additionalProperties: false
+      required: [noFilter, categories, capabilities]
+      properties:
+        noFilter:
+          $ref: "#/components/schemas/DvdFilter"
+          description: The none option, separate from the effect categories.
+        categories:
+          type: array
+          description: CRT Displays, Picture Effects, then Stylized, in display order.
+          items:
+            $ref: "#/components/schemas/DvdFilterCategory"
+        capabilities:
+          type: object
+          additionalProperties: false
+          required: [videoFilters]
+          properties:
+            videoFilters:
+              $ref: "#/components/schemas/DvdVideoFilterCapability"
     Info:
       type: "object"
       properties:

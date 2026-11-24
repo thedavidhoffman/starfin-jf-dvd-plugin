@@ -27,6 +27,9 @@ static class PlaybackBufferChecks
             NativeChecks.Expect(buffer.CanFeed(), "Buffer permits initial production");
             Playlist(0, 15); clock.Advance(.2);
             NativeChecks.Expect(!buffer.CanFeed(), "Buffer holds at thirty seconds");
+            File.Move(Path.Combine(root, "index.m3u8"), Path.Combine(root, "replacing.m3u8")); clock.Advance(.2);
+            NativeChecks.Expect(!buffer.CanFeed(), "Temporarily missing playlist retains completed range and production hold");
+            File.Move(Path.Combine(root, "replacing.m3u8"), Path.Combine(root, "index.m3u8")); clock.Advance(.2);
             buffer.Report(Guid.NewGuid(), 20); buffer.Report(id, double.NaN); buffer.Report(id, 500);
             NativeChecks.Expect(!buffer.CanFeed(), "Stale identity and impossible positions cannot release production");
             buffer.Report(id, 5);

@@ -8,8 +8,10 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="Fixtures/TitleTimeline/*.json" />
+    <EmbeddedResource Include="Fixtures/time-warrior-timing.json" />
     <ProjectReference Include="../../src/Starfin.Dvd.Plugin/Starfin.Dvd.Plugin.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.TestHost" Version="10.0.0" />
     <PackageReference Include="Jellyfin.Controller" Version="12.0.0" />
+    <Content Include="../../tools/process-guard/win-x64/dvd-process-guard-startup-test.exe" Condition="$([MSBuild]::IsOSPlatform('Windows'))" Link="dvd-process-guard-startup-test.exe" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

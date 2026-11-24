@@ -20,7 +20,7 @@ static class SlangTransportChecks
                 encoding: plan, outputWidth: pal ? 1280 : 960, filterId: "newpixie", bufferedPlayback: true))
             {
                 ids = output.PipelineProcessIds;
-                NativeChecks.Expect(output.UsingSlang && ids.Length == 3, name + " starts all Slang stages");
+                NativeChecks.Expect(output.UsesRenderer && ids.Length == 3, name + " starts all Slang stages");
                 await using var input = File.OpenRead(source);
                 byte[] buffer = new byte[32768]; int count;
                 while ((count = await input.ReadAsync(buffer, timeout.Token)) > 0)
@@ -29,7 +29,7 @@ static class SlangTransportChecks
                 bool ready;
                 while (!(ready = output.Ready()) && watch.Elapsed < TimeSpan.FromSeconds(30)) await Task.Delay(100, timeout.Token);
                 NativeChecks.Expect(ready, name + " publishes streaming HLS before EOF");
-                NativeChecks.Expect(output.UsingSlang && !output.UsedSoftwareFallback, name + " did not silently fall back");
+                NativeChecks.Expect(output.UsesRenderer && !output.UsedSoftwareFallback, name + " did not silently fall back");
                 await output.CompleteAsync(timeout.Token);
             }
             NativeChecks.Expect(ids.All(Exited), name + " cleans all processes");

@@ -61,7 +61,7 @@ static class FilterBenchmark
         var segments = new List<object>();
         var seen = new HashSet<string>();
         double? ready = null;
-        using var pipeline = new SlangPlaybackPipeline(ffmpeg, directory, data.GetProperty("Audio").GetInt32(), data.GetProperty("Format").GetInt32(),
+        using var pipeline = new DvdPlaybackPipeline(ffmpeg, directory, data.GetProperty("Audio").GetInt32(), data.GetProperty("Format").GetInt32(),
             subpicture, plan, width, timeout.Token, paceInput: rate != 0, filterId: filter, height: height, readRate: rate, catchupRate: catchup);
         var producer = Task.Run(async () =>
         {

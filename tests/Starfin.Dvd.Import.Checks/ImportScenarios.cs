@@ -1,3 +1,5 @@
+using Starfin.Dvd.Plugin.Library;
+using Starfin.Dvd.Plugin.Metadata;
 using System.Net;
 using System.Net.Http.Json;
 using System.Reflection;

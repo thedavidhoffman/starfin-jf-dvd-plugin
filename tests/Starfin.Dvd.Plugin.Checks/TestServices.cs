@@ -8,8 +8,9 @@ public class TestPaths : DispatchProxy
 
 public class TestEncoder : DispatchProxy
 {
+    public string EncoderPath { get; set; } = Path.GetFullPath("tools/ffmpeg/win-x64/ffmpeg.exe");
     protected override object? Invoke(MethodInfo? method, object?[]? args) => method?.Name == "get_EncoderPath"
-        ? Path.GetFullPath("tools/ffmpeg/win-x64/ffmpeg.exe") : throw new NotSupportedException(method?.Name);
+        ? EncoderPath : throw new NotSupportedException(method?.Name);
 }
 
 public class TestEncodingConfiguration : DispatchProxy

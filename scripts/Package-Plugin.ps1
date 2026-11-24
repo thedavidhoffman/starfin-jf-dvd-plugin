@@ -4,6 +4,7 @@ $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path $PSScriptRoot -Parent
 Push-Location $projectRoot
 try {
+    & (Join-Path $PSScriptRoot 'Prepare-CheckpointDecoder.ps1') -Runtime $Runtime
     if ($Runtime -eq 'linux-x64') {
         & (Join-Path $PSScriptRoot 'Prepare-SlangRuntime.ps1') -Runtime linux-x64
         $linuxOutput = Join-Path $projectRoot ('artifacts/linux-alpha-' + [Guid]::NewGuid().ToString('N'))
@@ -21,6 +22,7 @@ try {
         return
     }
     & (Join-Path $PSScriptRoot 'Prepare-SlangRuntime.ps1')
+    & (Join-Path $PSScriptRoot 'Prepare-ProcessGuard.ps1')
     $bundledRoot = Join-Path $projectRoot "tools/ffmpeg/$Runtime"
     $bundledExe = Join-Path $bundledRoot 'ffmpeg.exe'
     $provenance = Get-Content (Join-Path $bundledRoot 'provenance.json') -Raw | ConvertFrom-Json
@@ -40,19 +42,20 @@ try {
     New-Item -ItemType Directory -Force $packageRoot | Out-Null
     $nativeRoot = Join-Path $packageRoot 'dvdnav'
     New-Item -ItemType Directory -Force $nativeRoot | Out-Null
+    Copy-Item tools/process-guard/win-x64/dvd-process-guard.exe $nativeRoot
     Copy-Item tools/dvdnav/win-x64/* -Destination $nativeRoot -Recurse
     Copy-Item artifacts/native-checkpoint/win-x64/libdvdnav-4.dll, artifacts/native-checkpoint/win-x64/checkpoint-build.json $nativeRoot
+    Copy-Item tools/process-guard/process-guard.c, scripts/Prepare-ProcessGuard.ps1 (Join-Path $nativeRoot 'sources')
     Copy-Item tools/dvdnav/checkpoint.c, scripts/Build-DvdCheckpoint.ps1 (Join-Path $nativeRoot 'sources')
     foreach ($name in @('Starfin.Dvd.NativeHost.exe','Starfin.Dvd.NativeHost.dll','Starfin.Dvd.NativeHost.deps.json','Starfin.Dvd.NativeHost.runtimeconfig.json')) {
         Copy-Item (Join-Path 'src/Starfin.Dvd.NativeHost/bin/Release/net10.0' $name) $nativeRoot
     }
     Copy-Item src/Starfin.Dvd.NativeHost/bin/Release/net10.0/slangfx (Join-Path $nativeRoot 'slangfx') -Recurse
+    Copy-Item tools/decoder/win-x64 (Join-Path $nativeRoot 'decoder') -Recurse
     # Include corresponding helper sources with their original relative project layout.
     $managed = Join-Path $nativeRoot 'sources/managed/src'
-    New-Item -ItemType Directory -Force (Join-Path $managed 'Starfin.Dvd.NativeHost'), (Join-Path $managed 'Starfin.Dvd.Core') | Out-Null
-    Copy-Item src/Starfin.Dvd.NativeHost/Shaders (Join-Path $managed 'Starfin.Dvd.NativeHost/Shaders') -Recurse
-    Get-ChildItem src/Starfin.Dvd.NativeHost -File | Copy-Item -Destination (Join-Path $managed 'Starfin.Dvd.NativeHost')
-    Copy-Item src/Starfin.Dvd.Core/DvdFilterCatalog.cs, src/Starfin.Dvd.Core/NavReader.cs, src/Starfin.Dvd.Core/Models.cs, src/Starfin.Dvd.Core/DvdPalette.cs, src/Starfin.Dvd.Core/DvdEncodingPolicy.cs (Join-Path $managed 'Starfin.Dvd.Core')
+    python (Join-Path $PSScriptRoot 'Stage-ManagedSources.py') $projectRoot $managed
+    if ($LASTEXITCODE -ne 0) { throw 'Managed source staging failed.' }
     Copy-Item src/Starfin.Dvd.Plugin/LICENSE (Join-Path $nativeRoot 'sources/managed')
     Copy-Item -LiteralPath 'src/Starfin.Dvd.Plugin/bin/Release/net10.0/Starfin.Dvd.Plugin.dll' -Destination $packageRoot
     $scannerAssemblies = @('Starfin.Dvd.Core.dll', 'DiscUtils.Core.dll', 'DiscUtils.Iso9660.dll', 'DiscUtils.Streams.dll', 'DiscUtils.Udf.dll', 'LTRData.Extensions.dll')

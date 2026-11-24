@@ -13,6 +13,11 @@ Public documentation for users and client developers:
 - [Automatic-action menu buttons](menu-auto-action.md)
 - [Original DVD menu highlights](menu-highlights.md)
 
+Developer reference:
+
+- [Source organization and packaging](project-layout.md)
+- [Worker ownership and cleanup](worker-ownership.md)
+
 These documents describe the current source contract. Individual documents identify
 features not yet packaged. Development plans, experiments and historical verification
 records belong in `/.docs`; they are not the current public API reference.

@@ -1,3 +1,8 @@
+using Starfin.Dvd.Plugin.Artwork;
+using Starfin.Dvd.Plugin.Library;
+using Starfin.Dvd.Plugin.Metadata;
+using Starfin.Dvd.Plugin.Playback;
+using Starfin.Dvd.Plugin.Controllers;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;

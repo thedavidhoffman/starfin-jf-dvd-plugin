@@ -13,7 +13,7 @@ static class SlangFilterChecks
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(3));
         var applications = new List<(string Id, double Position)>();
         int[] processes;
-        using (var pipeline = new SlangPlaybackPipeline(ffmpeg, root, 0, 0, null, plan, 960, timeout.Token, paceInput: false, filterId: "grain", applied: (id, position) => applications.Add((id, position))))
+        using (var pipeline = new DvdPlaybackPipeline(ffmpeg, root, 0, 0, null, plan, 960, timeout.Token, paceInput: false, filterId: "grain", applied: (id, position) => applications.Add((id, position))))
         {
             processes = pipeline.ProcessIds;
             var produce = Task.Run(async () => {
@@ -40,7 +40,7 @@ static class SlangFilterChecks
             byte[] buffer = new byte[32768]; int count;
             while ((count = await input.ReadAsync(buffer, timeout.Token)) > 0) await output.WriteAsync(buffer.AsMemory(0, count), timeout.Token);
             await output.CompleteAsync(timeout.Token);
-            NativeChecks.Expect(output.UsedSoftwareFallback && output.UsingSlang, "Hardware encoder retry preserves the explicitly selected shader");
+            NativeChecks.Expect(output.UsedSoftwareFallback && output.UsesRenderer, "Hardware encoder retry preserves the explicitly selected shader");
             var last = File.ReadLines(Path.Combine(retry, "slang-renderer.jsonl")).Last();
             NativeChecks.Expect(last.Contains("\"preset\":\"grain\"") && last.Contains("\"received\":839"), "Encoder retry retains the selected shader and all frames");
         }

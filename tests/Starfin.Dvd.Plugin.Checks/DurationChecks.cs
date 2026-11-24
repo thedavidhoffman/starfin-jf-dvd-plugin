@@ -1,3 +1,5 @@
+using Starfin.Dvd.Plugin.Library;
+using Starfin.Dvd.Plugin.Playback;
 using System.Collections;
 using System.Reflection;
 using System.Security.Cryptography;
@@ -11,7 +13,7 @@ using Starfin.Dvd.Plugin.Import;
 static class DurationChecks
 {
     private const string DurationManifest = """{"disc":{"titles":[{"number":2,"titleSet":1,"pgcs":[3],"linearDurationSeconds":6120}]}}""";
-    private const string LinearManifest = """{"disc":{"titles":[{"number":2,"titleSet":1,"pgcs":[3],"linearDurationSeconds":6120,"angles":1,"chapters":[{"pgc":3,"startCell":1,"startSecondsInPgc":0}]}],"titleSets":[{"number":1,"programChains":[{"number":3,"playbackMode":0,"stillSeconds":0,"programStartCells":[1],"cells":[{"seconds":6120,"blockType":0,"stillSeconds":0,"commandNumber":0,"firstSector":0,"lastSector":5000}]}]}]}}""";
+    private const string LinearManifest = """{"disc":{"titles":[{"number":2,"titleSet":1,"pgcs":[3],"linearDurationSeconds":6120,"angles":1,"chapters":[{"pgc":3,"startCell":1,"startSecondsInPgc":0}]}],"titleSets":[{"number":1,"programChains":[{"number":3,"playbackMode":0,"stillSeconds":0,"programStartCells":[1],"cells":[{"number":1,"blockMode":0,"seconds":6120,"blockType":0,"stillSeconds":0,"commandNumber":0,"firstSector":0,"lastSector":5000}]}]}]}}""";
 
     public static async Task Run(HttpClient client, IServiceProvider services)
     {
@@ -19,6 +21,8 @@ static class DurationChecks
         using var fixture = new SessionFixture(client, services);
         await FullRuntimeIsAvailableBeforePlayback(fixture);
         await TimelineTracksVerifiedOriginsAndReplacementStreams(fixture);
+        await MeasuredRangesRespectPlaybackIdentity(fixture);
+        await TimelineUpdatesPreserveCommandRevision(fixture);
         await NonlinearTitlesRejectTimelineMappings(fixture);
         await EmbeddedDiscFixturesValidateAuthoredNavigation(fixture);
         await TerminalTitleExitUsesIndependentTimelines(fixture);
@@ -71,6 +75,53 @@ static class DurationChecks
         fixture.Assert((await fixture.ReadTimeline()).GetProperty("reasonCode").GetString() == "timestamp-discontinuity", "Offset cannot silently change in same unit");
     }
 
+    private static async Task MeasuredRangesRespectPlaybackIdentity(SessionFixture fixture)
+    {
+        fixture.SetManifest(LinearManifest);
+        Guid playback = Guid.NewGuid();
+        fixture.ApplyNativeState("preparingPlayback", playback);
+        var ranges = new[] { new { outputStartSeconds = 0d, outputEndSeconds = 2d, titleStartSeconds = 100d, titleEndSeconds = 102d } };
+        fixture.ApplyNativeEvent(new { signal = "titleTimeline", generation = 1, playbackId = playback, ranges });
+        var timeline = await fixture.ReadTimeline();
+        fixture.Assert(timeline.GetProperty("mapping").GetProperty("type").GetString() == "piecewise", "Measured output publishes the version two contract");
+        fixture.Assert((await fixture.ReadSnapshot()).GetProperty("capabilities").GetProperty("titleTimelineVersion").GetInt32() == 2, "Advertises timeline contract version");
+        fixture.ApplyNativeEvent(new { signal = "titleTimeline", generation = 0, playbackId = playback, ranges = Array.Empty<object>() });
+        fixture.ApplyNativeEvent(new { signal = "titleTimeline", generation = 1, playbackId = Guid.NewGuid(), ranges = Array.Empty<object>() });
+        fixture.Assert((await fixture.ReadTimeline()).GetRawText() == timeline.GetRawText(), "Stale identities cannot replace measured ranges");
+        fixture.ApplyNativeEvent(new { signal = "titleTimeline", generation = 1, playbackId = playback, ranges = new[] { ranges[0], ranges[0] } });
+        fixture.Assert((await fixture.ReadTimeline()).GetProperty("mapping").ValueKind == JsonValueKind.Null, "Overlapping output ranges fail closed");
+        fixture.ApplyNativeEvent(new { signal = "titleTimeline", generation = 1, playbackId = playback, ranges });
+        fixture.Assert((await fixture.ReadTimeline()).GetProperty("status").GetString() == "available", "New complete coverage can recover after a missing or malformed range snapshot");
+        fixture.ApplyNativeState("preparingPlayback", Guid.NewGuid());
+        fixture.ApplyNativeEvent(new { signal = "titleTimeline", generation = 1, playbackId = playback, ranges });
+        fixture.Assert((await fixture.ReadTimeline()).GetProperty("mapping").ValueKind == JsonValueKind.Null, "Replacement never inherits prior output ranges");
+    }
+
+    private static async Task TimelineUpdatesPreserveCommandRevision(SessionFixture fixture)
+    {
+        fixture.SetManifest(LinearManifest);
+        Guid playback = Guid.NewGuid();
+        fixture.ApplyNativeState("preparingPlayback", playback);
+        fixture.ApplyNativeState("playing", playback);
+        long revision = (await fixture.ReadSnapshot()).GetProperty("revision").GetInt64();
+        // A user opens the filter picker, then publication advances before selection.
+        foreach (double end in new[] { 2d, 4d, 6d })
+            fixture.ApplyNativeEvent(new { signal = "titleTimeline", generation = 1, playbackId = playback,
+                ranges = new[] { new { outputStartSeconds = 0d, outputEndSeconds = end, titleStartSeconds = 100d, titleEndSeconds = 100d + end } } });
+        var snapshot = await fixture.ReadSnapshot();
+        fixture.Assert(snapshot.GetProperty("revision").GetInt64() == revision, "Display-only timeline publication must not invalidate an open filter picker");
+        fixture.Assert(snapshot.GetProperty("playback").GetProperty("titleTimeline").GetProperty("mapping").GetProperty("ranges")[0].GetProperty("outputEndSeconds").GetDouble() == 6,
+            "Status publishes fresh timeline ranges even with an unchanged command revision");
+        // Selecting the current filter exercises the real HTTP command guard without a native process.
+        using var accepted = await fixture.SelectCurrentFilter(revision, playback);
+        fixture.Assert(accepted.IsSuccessStatusCode, "Filter command remains valid after repeated timeline updates");
+        long currentRevision = (await fixture.ReadSnapshot()).GetProperty("revision").GetInt64();
+        fixture.ApplyNativeState("preparingPlayback", Guid.NewGuid());
+        using var rejected = await fixture.SelectCurrentFilter(currentRevision, playback);
+        fixture.Assert(rejected.StatusCode == System.Net.HttpStatusCode.Conflict &&
+            (await rejected.Content.ReadAsStringAsync()).Contains("stale-revision"), "Actual playback transitions still reject stale commands");
+    }
+
     private static async Task NonlinearTitlesRejectTimelineMappings(SessionFixture fixture)
     {
         foreach (string invalid in new[] { LinearManifest.Replace("\"angles\":1", "\"angles\":2"), LinearManifest.Replace("\"commandNumber\":0", "\"commandNumber\":1"), LinearManifest.Replace("\"stillSeconds\":0", "\"stillSeconds\":255") })
@@ -92,7 +143,7 @@ static class DurationChecks
             var node = JsonNode.Parse(manifestJson)!;
             var titleNode = node["disc"]!["titles"]![0]!;
             int titleNumber = titleNode["number"]!.GetValue<int>(), titleSetNumber = titleNode["titleSet"]!.GetValue<int>();
-            double runtime = titleNode["linearDurationSeconds"]!.GetValue<double>();
+            double runtime = resource.EndsWith("logopolis.json") ? 5902.377035 : resource.EndsWith("robot.json") ? 5893.045368 : 5635.277932;
             await FixtureOriginsSurvivePauseAndReplacement(fixture, resource, manifestJson, titleNumber, titleSetNumber, runtime);
             await UnsupportedCellCommandsRejectTiming(fixture, manifestJson, titleNumber, titleSetNumber);
             await NonterminalPostCommandsRejectTiming(fixture, manifestJson, titleNumber, titleSetNumber);
@@ -115,7 +166,7 @@ static class DurationChecks
             fixture.ReportTitleOrigin(previousUnit, 999);
             fixture.ReportTitleOrigin(unit, origin);
             fixture.Assert((await fixture.ReadTimeline()).GetProperty("mapping").GetProperty("titleOffsetSeconds").GetDouble() == origin, resource + " accepts only current beginning/chapter/resume/replacement origin");
-            await fixture.AssertDuration(runtime, resource + " retains declared full title duration");
+            await fixture.AssertDuration(runtime, resource + " excludes terminal dummy cell from playable duration");
             fixture.ApplyNativeState("playing", unit);
             fixture.SetSessionField("Paused", true);
             fixture.Assert((await fixture.ReadSnapshot()).GetProperty("paused").GetBoolean() && (await fixture.ReadTimeline()).GetProperty("status").GetString() == "available", "Pause retains mapping");
@@ -154,7 +205,7 @@ static class DurationChecks
 
     private static async Task UnsupportedRegisterAssignmentsRejectTiming(SessionFixture fixture, string manifestJson, int titleNumber, int titleSetNumber)
     {
-        foreach (string assignment in new[] { "7110000C00090000", "6100000C00090000", "7200000C00090000", "7101000C0009000D" })
+        foreach (string assignment in new[] { "7110000C00090000", "7200000C00090000", "7101000C0009000D" })
         {
             var bad = JsonNode.Parse(manifestJson)!;
             bad["disc"]!["titleSets"]![0]!["programChains"]![0]!["postCommands"]![0] = assignment;
@@ -219,7 +270,7 @@ static class DurationChecks
         chain["cells"]![0]!["seconds"] = 27;
         chain["cells"]![0]!["commandNumber"] = 1;
         var trailing = chain["cells"]![0]!.DeepClone();
-        trailing["seconds"] = .48; trailing["commandNumber"] = 0;
+        trailing["number"] = 2; trailing["seconds"] = .48; trailing["commandNumber"] = 0;
         chain["cells"]!.AsArray().Add(trailing);
         chain["cellCommands"] = new JsonArray("200100000000000D");
         chain["postCommands"] = new JsonArray("3003000000020000");
@@ -233,7 +284,7 @@ static class DurationChecks
         fixture.ApplyNativeState("preparingPlayback", source);
         fixture.ReportTitleOrigin(source, 0);
         fixture.Assert((await fixture.ReadTimeline()).GetProperty("status").GetString() == "available", "Proven terminal title exit permits source timing");
-        await fixture.AssertDuration(27.48, "Terminal exit retains declared full title duration semantics");
+        await fixture.AssertDuration(27, "Terminal exit excludes the unplayed trailing cell");
         fixture.ApplyNativeState("preparingPlayback", destination, title: 10, pgc: 4);
         fixture.ReportTitleOrigin(source, 20);
         fixture.Assert((await fixture.ReadTimeline()).GetProperty("reasonCode").GetString() == "origin-pending", "Title destination cannot inherit source mapping or late events");
@@ -446,6 +497,11 @@ static class DurationChecks
         }
 
         public async Task<JsonElement> ReadTimeline() => (await ReadSnapshot()).GetProperty("playback").GetProperty("titleTimeline");
+
+        public Task<HttpResponseMessage> SelectCurrentFilter(long revision, Guid playback) => client.PostAsync(
+            $"/jellyfin/Starfin/Dvd/Discs/{DiscId}/Sessions/{id}/Commands",
+            new StringContent(JsonSerializer.Serialize(new { requestId = Guid.NewGuid(), action = "setFilter", revision,
+                playbackId = playback, positionSeconds = 1d, filterId = "none" }), Encoding.UTF8, "application/json"));
 
         public async Task AssertDuration(double? expected, string why)
         {

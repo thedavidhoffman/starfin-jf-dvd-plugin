@@ -1,3 +1,5 @@
+using Starfin.Dvd.Plugin.Artwork;
+using Starfin.Dvd.Plugin.Library;
 using System.Net;
 using System.Text.Json.Nodes;
 using System.Text.Json;

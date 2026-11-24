@@ -4,6 +4,9 @@ set -euo pipefail
 mkdir -p /work/repo /work/native /out
 cd /repo
 tar --exclude=bin --exclude=obj -cf - src tests tools/Libdvdnav.Experiment/NuGet.Config tools/ffmpeg/downloads.lock.json tools/dvdnav/native-packages.lock.json | tar -xf - -C /work/repo
+mkdir -p /work/repo/tools/decoder
+cp -r /repo/tools/decoder/linux-x64 /work/repo/tools/decoder/
+chmod 755 /work/repo/tools/decoder/linux-x64/ffmpeg
 python3 - <<'PY'
 import hashlib,json,pathlib
 root=pathlib.Path('/repo')
@@ -13,6 +16,9 @@ for item in json.loads((root/'tools/dvdnav/sources.lock.json').read_text()):
         assert hashlib.sha256(path.read_bytes()).hexdigest()==item['sha256'], str(path)
 entry=json.loads((root/'tools/ffmpeg/linux-x64/provenance.json').read_text())
 assert hashlib.sha256((root/'tools/ffmpeg/linux-x64/ffmpeg').read_bytes()).hexdigest()==entry['executableSha256']
+decoder=root/'tools/decoder/linux-x64'
+record=json.loads((decoder/'build.json').read_text())
+assert record['telemetryAbi']==2 and hashlib.sha256((decoder/'ffmpeg').read_bytes()).hexdigest()==record['executableSha256']
 PY
 for archive in /repo/tools/dvdnav/win-x64/sources/*.tar.gz; do tar -xf "$archive" -C /work/native; done
 export PKG_CONFIG_PATH=/work/prefix/lib/pkgconfig
@@ -33,20 +39,22 @@ python3 /repo/scripts/linux/prepare-slang.py
 export VK_DRIVER_FILES="${VK_DRIVER_FILES:-/out/test-vulkan/lvp.json}"
 export LD_LIBRARY_PATH=/out/test-vulkan/lib
 cd /work/repo
+mkdir -p tools/process-guard/linux-x64
+cc -O2 /repo/tools/process-guard/process-guard.c -o tools/process-guard/linux-x64/dvd-process-guard
 dotnet build src/Starfin.Dvd.Plugin -c Release
 dotnet publish src/Starfin.Dvd.NativeHost -c Release -r linux-x64 --self-contained true -o /work/helper
 stage=/out/package
 mkdir -p "$stage/dvdnav/sources/managed/src" "$stage/ffmpeg"
 cp -r /work/helper/. "$stage/dvdnav/"
+cp -r /repo/tools/decoder/linux-x64/. "$stage/dvdnav/decoder/"
+chmod 755 "$stage/dvdnav/decoder/ffmpeg"
 for lib in libdvdnav.so.4 libdvdread.so.8 libdvdcss.so.2; do
     cp -L "/work/prefix/lib/$lib" "$stage/dvdnav/$lib"
     patchelf --set-rpath '$ORIGIN' "$stage/dvdnav/$lib"
 done
 cp /repo/tools/dvdnav/win-x64/sources/*.tar.gz /repo/tools/dvdnav/checkpoint.c /repo/tools/dvdnav/sources.lock.json /repo/scripts/linux/build.sh "$stage/dvdnav/sources/"
-cp -r /repo/src/Starfin.Dvd.NativeHost "$stage/dvdnav/sources/managed/src/"
-find "$stage/dvdnav/sources/managed/src/Starfin.Dvd.NativeHost" -type d \( -name bin -o -name obj \) -prune -exec rm -rf '{}' +
-mkdir -p "$stage/dvdnav/sources/managed/src/Starfin.Dvd.Core"
-cp /repo/src/Starfin.Dvd.Core/{DvdEncodingPolicy,DvdFilterCatalog,DvdPalette,NavReader,Models}.cs "$stage/dvdnav/sources/managed/src/Starfin.Dvd.Core/"
+cp /repo/tools/process-guard/process-guard.c "$stage/dvdnav/sources/"
+python3 /repo/scripts/Stage-ManagedSources.py /repo "$stage/dvdnav/sources/managed/src/"
 cp /repo/src/Starfin.Dvd.Plugin/LICENSE "$stage/dvdnav/sources/managed/"
 mkdir -p "$stage/dvdnav/licenses"
 for component in libdvdcss-1.6.0 libdvdread-7.1.1 libdvdnav-7.0.0; do cp "/work/native/$component/COPYING" "$stage/dvdnav/licenses/$component.txt"; done

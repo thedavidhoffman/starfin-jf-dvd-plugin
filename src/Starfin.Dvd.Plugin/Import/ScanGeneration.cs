@@ -1,3 +1,5 @@
+using Starfin.Dvd.Plugin.Library;
+using Starfin.Dvd.Plugin.Playback;
 using System.Security.Cryptography;
 
 namespace Starfin.Dvd.Plugin.Import;

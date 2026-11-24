@@ -1,3 +1,5 @@
+using Starfin.Dvd.Plugin.Library;
+using Starfin.Dvd.Plugin.Metadata;
 using Microsoft.Extensions.Hosting;
 using Starfin.Dvd.Plugin.Configuration;
 

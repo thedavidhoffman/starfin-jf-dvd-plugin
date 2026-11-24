@@ -7,3 +7,15 @@ filter_linear0 = true
 scale_type0    = viewport
 scale0         = 1.0
 wrap_mode0     = clamp_to_edge
+
+parameters = "amount;curvature;mask_strength;mask_px;scan_strength;bleed;glow_tv;static_tv;hum;vignette_tv"
+amount = 1
+curvature = 0.18
+mask_strength = 0
+mask_px = 2
+scan_strength = 0.152
+bleed = 2.5
+glow_tv = 0.35
+static_tv = 0.05
+hum = 0.08
+vignette_tv = 0.3

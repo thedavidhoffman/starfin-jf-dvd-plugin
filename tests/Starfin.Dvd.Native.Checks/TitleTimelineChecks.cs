@@ -32,7 +32,7 @@ static class TitleTimelineChecks
             var timeline = new DvdTitleTimeline(100, pts, filter != "none", observations.Add);
             timeline.ObserveNav(pts, 100); timeline.ObserveNav(pts + 45000, 100.5);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
-            using (var output = new DvdTranscoder(ffmpeg, directory, audio ? 0 : -1, 0, timeout.Token, encoding: plan,
+            using (var output = new LegacyTimelineTranscoder(ffmpeg, directory, audio ? 0 : -1, 0, timeout.Token, encoding: plan,
                 filterId: filter, outputWidth: 960, bufferedPlayback: filter != "none", titleTimeline: timeline))
             {
                 for (int offset = 0; offset < media.Length; offset += 32768)

@@ -2,6 +2,26 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Text.Json;
 
+if (args.Length == 4 && args[0] == "--output-map-transport")
+{
+    await OutputCheckpointChecks.Transport(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]), Path.GetFullPath(args[3]));
+    return;
+}
+
+if (args.Length == 2 && args[0] == "--output-map-native")
+{
+    using var config = JsonDocument.Parse(File.ReadAllText(args[1]));
+    using var engine = new DvdEngine(config.RootElement);
+    await engine.CheckOutputMappingNative(config.RootElement.GetProperty("title").GetInt32());
+    return;
+}
+
+if (args.Length == 2 && args[0] == "--checkpoint-map-experiment")
+{
+    CheckpointMapExperiment.Run(args[1]);
+    return;
+}
+
 if (args.Length == 2 && args[0] is "--filter-benchmark" or "--capture-benchmark" or "--buffer-pacing" or "--buffer-native" or "--title-origin-native" or "--timeline-disc-probe" or "--title-wait-native" or "--unfiltered-native" or "--title-wait-stream")
 {
     using var config = JsonDocument.Parse(File.ReadAllText(args[1]));
@@ -48,6 +68,10 @@ if (args.Length == 1 && args[0] == "--diagnostic-child")
 await PlaybackDiagnosticChecks.Run();
 await PlaybackBufferChecks.Run();
 TitleTimelineChecks.Run();
+OutputCheckpointIndexChecks.Run();
+OutputCheckpointChecks.Run();
+MeasuredTitleTimelineChecks.Run();
+HlsPublicationWindowChecks.Run();
 NativeChecks.Run();
 if (args.Length == 3 && args[0] == "--title-timeline")
     await TitleTimelineChecks.Encode(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
@@ -60,7 +84,7 @@ DvdEngine.CheckTitleContinuation();
 DvdEngine.CheckMenuLoopIdentity();
 DvdEngine.CheckMenuLoopCommands();
 await DvdEngine.CheckMenuLifetime();
-if (args.Length == 4 && args[0] == "--filter-menu")
+if (args.Length == 4 && args[0] is "--filter-menu" or "--filter-menu-output")
 {
     string folder = Path.GetFullPath(args[3]); Directory.CreateDirectory(folder);
     using var config = JsonDocument.Parse(JsonSerializer.Serialize(new { iso = Path.GetFullPath(args[1]), ffmpeg = Path.GetFullPath(args[2]), output = folder, checkpointEnabled = true }));
@@ -71,7 +95,7 @@ if (args.Length == 3 && args[0] == "--ffmpeg")
     await EncodingChecks.Run(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
 if (args.Length == 3 && args[0] == "--slang-transport")
     await SlangTransportChecks.Run(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
-if (args.Length == 4 && args[0] != "--filter-menu")
+if (args.Length == 4 && args[0] is not ("--filter-menu" or "--filter-menu-output"))
 {
     // Explicit fixture inputs only; never discovers or touches installed data.
     string folder = Path.GetFullPath(args[3]); Directory.CreateDirectory(folder);

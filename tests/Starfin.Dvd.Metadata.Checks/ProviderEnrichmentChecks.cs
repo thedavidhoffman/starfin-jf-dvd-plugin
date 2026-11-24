@@ -1,3 +1,4 @@
+using Starfin.Dvd.Plugin.Metadata;
 using System.Reflection;
 using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Entities;

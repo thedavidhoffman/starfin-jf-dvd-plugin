@@ -1,3 +1,7 @@
+using Starfin.Dvd.Plugin.Configuration;
+using Starfin.Dvd.Plugin.Library;
+using Starfin.Dvd.Plugin.Playback;
+using Starfin.Dvd.Plugin.Controllers;
 using System.Collections;
 using System.Diagnostics;
 using System.Reflection;
@@ -442,7 +446,9 @@ static class ResumeConcurrencyChecks
                 RedirectStandardInput = true, RedirectStandardOutput = true };
             start.ArgumentList.Add(typeof(ResumeConcurrencyChecks).Assembly.Location);
             start.ArgumentList.Add("--resume-command-sink");
-            peer = Process.Start(start)!; Set("Process", peer);
+            var workspace = Starfin.Dvd.OwnedWorkspace.Create(paths.Scratch, Id);
+            Set("Workspace", workspace);
+            peer = workspace.Start(start); Set("Process", peer);
             registry = (IDictionary)typeof(DvdSessionManager).GetField("sessions", Private)!.GetValue(manager)!;
             registry.Add(Id, Session);
             store.Claim(user, Guid.Parse(disc.DiscId), Id, Playback, false);

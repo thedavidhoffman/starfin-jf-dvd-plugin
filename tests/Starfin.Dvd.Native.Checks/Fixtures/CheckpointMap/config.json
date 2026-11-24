@@ -1,0 +1,10 @@
+{
+  "nav": "nav.json",
+  "sourceFrames": "source-frames.json",
+  "positions": [5, 28.2],
+  "modes": [
+    { "name": "none", "muxStats": "mux.txt" },
+    { "name": "synthetic-filter", "muxStats": "filtered-mux.txt", "normalizedStats": "normalized.txt" }
+  ],
+  "report": "../../../../artifacts/checkpoint-map-synthetic-report.json"
+}
