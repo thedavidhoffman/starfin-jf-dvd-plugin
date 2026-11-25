@@ -18,7 +18,13 @@ if (args.Length == 2 && args[0] == "--completion-native")
 {
     using var config = JsonDocument.Parse(File.ReadAllText(args[1]));
     using var engine = new DvdEngine(config.RootElement);
-    await engine.CheckNaturalCompletion(config.RootElement.GetProperty("expectedRemainingSeconds").GetDouble());
+    var data = config.RootElement;
+    double remaining = data.TryGetProperty("title", out var title)
+        ? engine.PrepareCompletionTitle(title.GetInt32(), data.GetProperty("startSeconds").GetDouble(), data.GetProperty("titleDurationSeconds").GetDouble())
+        : data.GetProperty("expectedRemainingSeconds").GetDouble();
+    if (data.TryGetProperty("expectedRemainingSeconds", out var measuredRemaining)) remaining = measuredRemaining.GetDouble();
+    await engine.CheckNaturalCompletion(remaining,
+        data.TryGetProperty("continuationSeconds", out var continuation) ? continuation.Deserialize<double[]>() : null);
     return;
 }
 
@@ -86,6 +92,8 @@ if (args.Length == 1 && args[0] == "--diagnostic-child")
     Environment.Exit(23);
 }
 await PlaybackDiagnosticChecks.Run();
+AudioStartupChecks.Run();
+DvdEngine.CheckPlaybackUnitBoundaries();
 await PlaybackBufferChecks.Run();
 TitleTimelineChecks.Run();
 OutputCheckpointIndexChecks.Run();

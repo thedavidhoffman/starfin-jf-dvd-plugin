@@ -38,6 +38,8 @@ if (args.Contains("--resume-command-sink"))
 }
 
 SessionTransitionChecks.Run();
+RequestDiagnosticsChecks.Run();
+await RequestDiagnosticsChecks.ResponseLifetime();
 SessionResponseChecks.Run();
 SessionPlaylistChecks.Run();
 if (args.Contains("--session-unit-only")) return;

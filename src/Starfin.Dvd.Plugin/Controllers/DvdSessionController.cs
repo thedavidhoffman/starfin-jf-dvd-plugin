@@ -9,6 +9,7 @@ namespace Starfin.Dvd.Plugin.Controllers;
 [ApiController]
 [Authorize]
 [Route("Starfin/Dvd/Discs/{discId:guid}/Sessions")]
+[TypeFilter(typeof(Starfin.Dvd.Plugin.Playback.DvdRequestDiagnostics))]
 public sealed class DvdSessionController(DvdSessionManager sessions) : ControllerBase
 {
     public sealed class StartRequest { public Guid RequestId { get; set; } public string StartMode { get; set; } = "normal"; public string? FilterId { get; set; } }
@@ -41,7 +42,7 @@ public sealed class DvdSessionController(DvdSessionManager sessions) : Controlle
             status = result switch { ObjectResult value => value.StatusCode ?? 200, StatusCodeResult value => value.StatusCode, _ => 200 };
             return result;
         }
-        finally { sessions.LogMediaRequest(discId, sessionId, playbackId, file, status, bytes, clock.Elapsed.TotalMilliseconds); }
+        finally { sessions.LogMediaRequest(discId, sessionId, playbackId, file, status, bytes, clock.Elapsed.TotalMilliseconds, HttpContext.TraceIdentifier); }
     }
     private IActionResult Execute(Func<string, IActionResult> action)
     {

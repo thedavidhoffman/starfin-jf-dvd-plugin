@@ -52,10 +52,12 @@ layout(push_constant) uniform Push
 	vec4 OutputSize;
 	float curvature;
 	float vignette;
+    float brightness;
 } params;
 
 #pragma parameter curvature "Curvature" 2.0 0.0001 4.0 0.25
 #pragma parameter vignette "Vignette" 1.0 0.0 1.0 0.05
+#pragma parameter brightness "Brightness" 1.0 0.5 2.0 0.05
 
 #define gl_FragCoord (vTexCoord.xy * params.OutputSize.xy)
 
@@ -155,7 +157,7 @@ void main()
     col*=1.0-0.23*(clamp((mod(gl_FragCoord.xy.x, 3.0))/2.0,0.0,1.0));
 		
     /* Tone map */
-    col = filmic( col );
+    col = filmic( col * params.brightness );
 		
     uv = curved_uv;
 

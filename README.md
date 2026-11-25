@@ -1,42 +1,32 @@
 # Starfin: A Jellyfin DVD ISO Player
 
-The Starfin DVD player is a Jellyfin 12.0 / .NET 10 plugin that scans DVD ISO libraries, extracts menu assets, uses libdvdnav sessions for menu actions, and streams selected content to the
-[Starfin](https://github.com/thedavidhoffman/starfin-roku) Roku client.
+The Starfin DVD player is a Jellyfin 12.4 / .NET 10 plugin that scans DVD ISO libraries, extracts menu assets, and creates a DVD manifest. The
+[Starfin](https://github.com/thedavidhoffman/starfin-roku) Roku client then reads the manifest for a DVD and requests the DVD menu assets, rebuilding interactable DVD menus on the front-end and streaming playback directly from the ISO file.
+
+This plugin is currently only supported by my [Starfin](https://github.com/thedavidhoffman/starfin-roku) Roku client, but there is an API that is documented in this project
+ that would allow other clients for both Roku and other platforms to support DVD ISO
+ playback using this plugin.
+
+ISSUES ARE TURNED OFF IN THIS REPO. Please use [Discussions](https://github.com/thedavidhoffman/starfin-jf-dvd-plugin/discussions) instead. I've turned off issues since this is a beta and highly experimental and don't want 1,000 issues open. This is a temporary measure and we'll see how discussions work for the time being.
 
 ## Table of contents
 
 - [AI disclaimer](#ai-disclaimer)
-- [Alpha disclaimer](#alpha-disclaimer)
+- [Beta disclaimer](#beta-disclaimer)
 - [Functionality and platform support](#functionality-and-platform-support)
 - [Installation](#installation)
 - [DVD file and folder conventions](#dvd-file-and-folder-conventions)
+- [Architecture](#architecture)
 - [API](#api)
 - [Build and package](#build-and-package)
 - [Use and upgrade](#use-and-upgrade)
 - [Checks](#checks)
 
- I built this because I've forever wanted DVD ISO
- playback support in my home media server (Plex/Jellyfin) and finally having a
- pretty decent working model of that between this plugin and the [Starfin](https://github.com/thedavidhoffman/starfin-roku) Roku app
- I maintain is a dream come true for an old school DVD fan like me.
-
- Now if you're reading this and saying, why not just rip the DVD to MKV and
- host that on your home media server, I do that, all of the time. But I also
- have a lot of DVDs with extras and documentaries that I haven't ripped and
- going back and ripping those extras, identifying them, naming them, and organizing
- them is a bit of a PITA. So DVD ISO support is a nice option to have. And looking out
- on the internet, there seems to be a niche audience out there that might find this
- to be of interest.
-
- This plugin is currently only supported by my [Starfin](https://github.com/thedavidhoffman/starfin-roku) Roku client, but there is an API that is documented in this project
- that would allow other clients for both Roku and other platforms to support DVD ISO
- playback using this plugin.
-
 ## AI disclaimer
 This plugin was built using Codex.
 
-## Alpha disclaimer
- THIS IS AN EARLY ALPHA; see the supported/unsupported details below.
+## Beta disclaimer
+ THIS IS AN EARLY BETA; see the supported/unsupported details below.
  Expect bugs, incomplete DVD compatibility, and breaking changes to APIs and stored data.
  Updates may require rescanning libraries and a matching Starfin client update.
  Back up your Jellyfin configuration and plugin data before installing updates.
@@ -52,9 +42,6 @@ Supported functionality includes:
   extraction of DVD structure and menu assets.
 - Related discs and sides grouped under a shared title, with metadata matching,
   manual identification and posters.
-- Full provider title details and one image per available title-artwork type,
-  including backdrops and logos. Existing matches are enriched on the next scan;
-  season/episode catalogs and alternative artwork galleries are not fetched.
 - Interactive original DVD menus through libdvdnav, including authored chapter,
   audio/language and bonus-feature selections where supported by the disc.
 - Original DVD button highlights, extracted during scanning and served as transparent
@@ -66,14 +53,9 @@ Supported functionality includes:
   with short buffering times, fetching these brief transitions from the server
   introduces delays that disrupt navigation. A local DVD player can present them
   smoothly; this server-to-client streaming approach cannot reliably reproduce
-  that experience. Authored transitions remain when they cannot be safely skipped.
+  that experience.
 - Streaming selected content, play/pause, DVD main-menu navigation and return to
   the last menu within the same session.
-- DVD-menu-selected subtitles and Info Text, rendered into the streamed video
-  with the disc's colors and timing, including forced-display subpictures.
-- Custom Home and library artwork, image resizing, and configuration/operation logs.
-- Duration-only runtime information for supported linear titles (available in
-  package 0.1.42 and later).
 - Per-user DVD playback resume: stop watching and return to your saved position,
   with DVD navigation context, audio and subtitle selections preserved. Progress
   is saved periodically and when stopping playback through a resume-capable
@@ -85,7 +67,6 @@ Testing has primarily used **Region 1 DVDs**, with some testing against **Region
 Current limitations:
 
 - Seeking and scrubbing are not supported.
-- Frame-exact resume is not supported; saved resume uses a short replay allowance.
 - Separate client subtitle selection and angle switching are not supported.
 - Jellyfin watched-state updates are not supported.
 - Some dynamic or timed DVD menus are not fully supported; compatibility with
@@ -98,23 +79,18 @@ Current limitations:
 
 The initial release targets **Windows x64 and Linux x64**:
 
-| Platform | Status |
-| --- | --- |
-| Windows x64 | Current development builds and packages are available. |
-| Linux x64 | Alpha package tested in the official Jellyfin 12.4.0 Docker image; Synology hardware validation remains pending. |
-
 The Linux alpha targets the official Debian-based Jellyfin container. ARM64 and
 macOS are outside the initial release targets.
 
 ## Installation
 
-The alpha uses **manual ZIP installation**; there is no plugin repository URL to
+This beta uses **manual ZIP installation**; there is no plugin repository URL to
 add in Jellyfin. These instructions cover the current **Windows x64** package.
 For Linux x64 Docker installation, see [Linux package](LINUX-PACKAGE.md).
 
 ### Requirements
 
-- Jellyfin 12.0 on Windows x64.
+- Jellyfin 12.4 on Windows x64 or Linux x64.
 - A compatible Starfin Roku client build with DVD support.
 - The .NET 10 x64 runtime available to run the bundled native-session helper.
   The .NET SDK is only needed when building from source.
@@ -124,39 +100,6 @@ For Linux x64 Docker installation, see [Linux package](LINUX-PACKAGE.md).
 
 The ZIP includes the DVD-capable FFmpeg and native DVD navigation dependencies;
 you do not need to install a separate FFmpeg.
-
-DVD H.264 encoding follows Jellyfin's hardware acceleration backend and hardware
-encoding switch. Windows supports QSV, NVENC, and AMF; unsupported backends use
-software. The plugin tests its own FFmpeg with CPU filters and the selected encoder
-before use, and follows the configured QSV device. ISO reading, DVD decoding,
-deinterlacing, scaling, subtitles, and highlight extraction remain on the CPU.
-Scan logs and session logs report requested settings/device, fresh probes versus
-cached results, the applied encoder, and fallback reasons. Each FFmpeg launch
-(probe, image, menu video, playback, or retry) logs its executable, working directory,
-and exact argument array as JSON. Long commands use numbered parts with a shared
-ID to avoid log-entry truncation; concatenate those parts to recover the JSON.
-These are diagnostic arguments, not a shell command to paste directly. Settings are
-read for each disc processed and each new playback session; existing scanned media
-is reused without forcing a rescan just because the encoder settings changed.
-
-Session start mode and bookmark resume requests/restoration are always logged.
-Resume entries label the DVD title and position within its program chain;
-unpausing is logged separately. In the plugin's Logs tab, **Enable playback
-diagnostics** adds HLS request results, client position reports, and checkpoint
-save/skip/timeout outcomes to both plugin and Jellyfin logs. It defaults off and
-applies immediately to active sessions. HLS entries describe prepared responses,
-not confirmed client delivery. Authentication tokens and native checkpoint
-payloads are excluded.
-
-Hardware output uses a separate bitrate profile (6 Mbps for menus, 8 Mbps for
-playback, capped at 8 Mbps) and can be larger than software CRF output. Failed scan
-encodes retry in software. Playback startup can retry from up to 16 MiB of buffered
-input before video is published; failures after playback begins are reported
-normally rather than restarting already-presented video. Capability results expire
-after 30 minutes (5 minutes for failures) and are invalidated by relevant settings
-or FFmpeg path, size, or modification-time changes. The native helper keeps its own
-cache for the session. GPU/driver availability and container permissions still
-determine whether the selected backend can be used.
 
 ### Install on Windows
 
@@ -238,27 +181,6 @@ DVD ISO/
   Starship Troopers (1997)/
     Starship Troopers - Side 1.iso
     Starship Troopers - Side 2.iso
-  Example Title (2000)/
-    Disc 1/
-      dvd.iso
-    Disc 2/
-      dvd.iso
-  Another Title (2001)/
-    Side 1/
-      dvd.iso
-    Side 2/
-      dvd.iso
-  Example Disc and Side Set (2002)/
-    Disc 1/
-      Side 1/
-        dvd.iso
-      Side 2/
-        dvd.iso
-    Disc 2/
-      Side 1/
-        dvd.iso
-      Side 2/
-        dvd.iso
 ```
 
 - Markers are case-insensitive and can appear anywhere in a filename:
@@ -280,6 +202,90 @@ DVD ISO/
 Naming controls title identification and disc/side organization. DVD menus and
 playback actions come from the DVD itself, not from these filenames.
 
+## Architecture
+
+### DVD ISO scanning
+
+Scanning builds the library catalog and reusable menu assets. It does not
+pre-render the title's video or its visual filters; title playback reads the
+original ISO when requested.
+
+```mermaid
+flowchart TD
+    Settings["Plugin configuration: library folders and Scan"] --> Scanner["LibraryScanner: discover ISO files"]
+    ISO[("Original DVD ISOs")] --> Scanner
+    Scanner --> Reuse{"Compatible, unchanged assets?"}
+    Reuse -->|Yes| Existing["Reuse published assets"]
+    Reuse -->|No| Inspect["DVD.Core DiscInspector: DVD structure and menu inventory"]
+    Inspect --> Extract["NativeHost + libdvdnav: extract menu media"]
+    Extract --> Export["MenuAssetProcessor + FFmpeg: convert menu media and extract highlights"]
+    Export --> Stage["Staged manifest, menu images, preview videos and highlight sheets"]
+    Existing --> Stage
+    Stage --> Validate["Validate assets and recheck source ISO"]
+    Validate --> Publish["Publish completed generation and update library catalog"]
+    Publish --> Store[("Jellyfin plugin data: catalog, manifests and menu assets")]
+    Publish --> Metadata["MetadataService: group discs and match title metadata/artwork"]
+    Metadata --> Store
+```
+
+New results become visible only after successful publication. Failed or
+interrupted scans retain the previous published results. Metadata lookup failures
+do not prevent DVD playback; source ISOs remain unchanged.
+
+### Serving menus and streaming playback
+
+The plugin exposes authenticated APIs to Starfin Roku. Menu presentation uses
+scanned assets, while a native session runs the DVD's navigation and selects the
+title, audio and subtitles. The server applies visual filters before encoding;
+the Roku receives an ordinary HLS video stream.
+
+```mermaid
+flowchart TD
+    Roku["Starfin Roku: library, DVD controls and video player"]
+    API["Jellyfin plugin: authenticated DVD controllers"]
+    Roku -->|Browse, session commands, filter selection and progress| API
+    API -->|Catalog, menu state, timeline and media URLs| Roku
+    Store[("Published catalog, manifests and menu assets")]
+    Store --> API
+    Store -->|Menu preview video| Loop["MenuLoopManager + FFmpeg: looping menu HLS"]
+    Loop --> API
+
+    API --> Session["DvdSessionManager: session ownership and commands"]
+    Session <-->|Commands and state| Native["NativeHost + libdvdnav: DVD navigation and selected content"]
+    ISO[("Original DVD ISO")] --> Native
+
+    subgraph Pipeline["Server-side title playback pipeline"]
+        Decode["Checkpoint-aware FFmpeg decoder: deinterlace and composite selected/forced subtitles"]
+        Prepare["Scale and normalize frame rate; RGBA video frames"]
+        Shader["slangfx / Vulkan: selected shader preset and its render passes"]
+        Encode["FFmpeg: H.264 video, AAC audio and HLS muxing"]
+        HLS[("Session workspace: playlist and video segments")]
+        Decode -->|Filter enabled| Prepare --> Shader --> Encode
+        Decode -->|Filtered path: PCM audio bypasses shader| Encode
+        Decode -->|No filter: raw video + PCM audio in NUT transport| Encode
+        Encode --> HLS
+    end
+
+    Native -->|Selected DVD program stream| Decode
+    HLS --> API
+    API -->|HLS playlists and segments| Roku
+    Session <-->|Save and restore playback position| Bookmarks[("Per-user DVD bookmarks")]
+```
+
+- **Filters:** Subtitle composition happens before the visual effect. NewPixie
+  CRT uses multiple shader passes; simpler presets can use one. Audio bypasses
+  the shader. Encoding follows Jellyfin's configured hardware backend when
+  available, with software fallback.
+- **Timing and filter changes:** Native checkpoints are associated with decoder
+  source locations and encoded output timing, accounting for DVD timestamp
+  boundaries. A filter change restores a checkpoint and creates a replacement
+  stream while preserving DVD state and pause intent.
+- **Buffering and cleanup:** Reported player progress bounds title production.
+  Shared process supervision and workspace cleanup manage native helpers,
+  decoder/renderer/encoder workers, menu loops and temporary media. See
+  [native sessions](docs/native-sessions.md) and
+  [worker ownership](docs/worker-ownership.md) for details.
+
 ## API
 
 The [OpenAPI specification](docs/openapi.yaml) documents the endpoints, request and
@@ -292,29 +298,6 @@ path (for example, `/jellyfin`). Send `Authorization: MediaBrowser ...` on every
 request, including images, HLS playlists and segments. Configuration endpoints
 require administrator/elevated access; playback sessions belong to the token that
 created them.
-
-Starfin's normal flow is:
-
-1. After authentication, call `/Starfin/Dvd/Info` with a three-second client timeout
-   to discover the plugin version and `homeImageTag`.
-2. Load `/Starfin/Dvd/Images/Home?tag=<homeImageTag>&width=600` directly. Discovery
-   confirms plugin availability, not library or playback readiness.
-3. Fetch `/Starfin/Dvd/Libraries` when the user opens DVDs, then follow each
-   library's supplied path. Group disc entries by shared `metadataId` for title
-   cards, retaining disc and side numbers.
-4. Use supplied artwork, poster, manifest and session paths. Maintain session
-   heartbeats and discard events for superseded playback IDs.
-
-`/Info` replaces `/Version`, and image URLs use `tag`; there are no compatibility
-aliases. No startup catalog fetch is required.
-
-Behavior beyond the endpoint schemas is documented separately:
-
-- [Discovery](docs/plugin-discovery.md)
-- [Artwork, image caching and storage](docs/artwork.md)
-- [Title metadata and provider artwork](docs/title-metadata.md)
-- [Native DVD session protocol](docs/native-sessions.md)
-- [Transport controls and duration-only display](docs/transport-controls.md)
 
 ## Build and package
 

@@ -57,6 +57,7 @@ layout(push_constant) uniform Push
  	float scanroll;
 	float vignette;
 	float ghosting;
+    float brightness;
 } params;
 
 #pragma parameter use_frame "Use Frame Image" 0.0 0.0 1.0 1.0
@@ -66,6 +67,7 @@ layout(push_constant) uniform Push
 #pragma parameter scanroll "Rolling Scanlines" 1.0 0.0 1.0 1.0
 #pragma parameter vignette "Vignette" 1.0 0.0 1.0 0.05
 #pragma parameter ghosting "Ghosting" 1.0 0.0 2.0 0.10
+#pragma parameter brightness "Brightness" 1.0 0.5 2.0 0.05
 #define gl_FragCoord (vTexCoord.xy * params.OutputSize.xy)
 #define backbuffer accum1
 #define blurbuffer blur2
@@ -191,7 +193,7 @@ void main()
     col*=1.0-0.23*(clamp((mod(gl_FragCoord.xy.x, 3.0))/2.0,0.0,1.0));
 		
     /* Tone map */
-    col = filmic( col );
+    col = filmic( col * params.brightness );
 		
     /* Noise */
     /*vec2 seed = floor(curved_uv*resolution.xy*vec2(0.5))/resolution.xy;*/

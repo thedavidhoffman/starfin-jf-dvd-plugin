@@ -9,6 +9,7 @@ namespace Starfin.Dvd.Plugin.Controllers;
 [ApiController]
 [Authorize]
 [Route("Starfin/Dvd/Info")]
+[TypeFilter(typeof(Starfin.Dvd.Plugin.Playback.DvdRequestDiagnostics))]
 public sealed class InfoController(ArtworkStore artwork, DvdFilterCapabilities filters) : ControllerBase
 {
     [HttpGet]

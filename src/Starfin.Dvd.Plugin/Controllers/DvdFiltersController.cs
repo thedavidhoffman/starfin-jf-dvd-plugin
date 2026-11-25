@@ -6,6 +6,7 @@ using Starfin.Dvd;
 namespace Starfin.Dvd.Plugin.Controllers;
 
 [ApiController, Authorize, Route("Starfin/Dvd/Filters")]
+[TypeFilter(typeof(Starfin.Dvd.Plugin.Playback.DvdRequestDiagnostics))]
 public sealed class DvdFiltersController(DvdFilterCapabilities capabilities) : ControllerBase
 {
     private sealed record Filter(string id, string name, string description);

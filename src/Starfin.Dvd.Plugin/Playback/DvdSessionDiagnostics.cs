@@ -9,13 +9,13 @@ public sealed partial class DvdSessionManager
         if (log.PlaybackDiagnosticsEnabled) log.Write("INFO", line, disc: Guid.Parse(s.Disc.DiscId), name: s.Disc.Name);
     }
 
-    public void LogMediaRequest(Guid discId, Guid sessionId, Guid playbackId, string file, int status, int bytes, double elapsedMs)
+    public void LogMediaRequest(Guid discId, Guid sessionId, Guid playbackId, string file, int status, int bytes, double elapsedMs, string? serverRequestId = null)
     {
         if (!log.PlaybackDiagnosticsEnabled) return;
         sessions.TryGetValue(sessionId, out var session);
         log.Write("INFO", "DVD playback diagnostic: " + JsonSerializer.Serialize(new
         {
-            eventName = "hls-request", sessionId, playbackId, file, status,
+            eventName = "hls-request", serverRequestId, sessionId, playbackId, file, status,
             preparedBytes = bytes, processingMs = elapsedMs,
             outcome = status == 200 ? "response-prepared" : "request-failed"
         }), disc: discId, name: session?.DiscId == discId.ToString("D") ? session.Disc?.Name : null);

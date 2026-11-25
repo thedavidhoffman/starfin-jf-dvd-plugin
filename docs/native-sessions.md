@@ -232,3 +232,47 @@ cells skipped by DVD commands; never derive it from the output under test. Run
 with `filterId` set to `none` and `newpixie`. It verifies finite HLS duration within
 0.5 seconds of that expectation, re-reads and compares the final segment before
 simulated viewer completion, and verifies the authored return to menu.
+
+### HTTP response lifetime diagnostics
+
+With playback diagnostics enabled, DVD discovery and session endpoints emit
+`http-request` events on arrival and on response completion, request cancellation,
+or unhandled execution failure. `serverRequestId` correlates these records with
+HLS `response-prepared` events. Records contain fixed controller/action names,
+parsed disc/session/playback IDs, status, outcome, and elapsed milliseconds;
+URLs, credentials, and bodies are excluded. A failed execution may still carry
+the pre-error response status, so use the outcome as well as the status.
+
+`response-completed` means the server finished its response, not that the Roku
+received or decoded the video. Aborts and completion races produce one terminal
+event. Diagnostics do not change buffering, request timeouts, or response bodies.
+
+### Short title transitions with absent audio
+
+DVD navigation can advertise an audio selection even when a short title contains
+no packets for that stream. Before launching a filtered transport, a per-unit
+startup buffer looks for the selected physical MPEG audio or private audio PES
+identity. Ordinary audio starts the pipeline as soon as it is observed. If the
+whole unit ends first, video-only playback is used without skipping the unit,
+changing the selected filter, or changing the DVD VM's audio selection.
+
+The prefix is limited to 16 MiB. Reaching that limit is inconclusive: the requested
+audio path is retained, rather than silently discarding audio that might arrive
+later. This fixes complete short silent units, not arbitrary long streams whose
+advertised audio never arrives. The next unit makes its own decision. Buffered
+bytes are forwarded unchanged, and checkpoint measurement begins before native
+NAV indexing so deferred startup preserves source offsets and timeline mapping.
+
+Workers report their logical stage on failure. Full diagnostics stay in server
+logs; native session failure responses contain a concise playback message.
+
+The `--slang-transport` native checks include half-second units with advertised
+but absent audio, audio returning in the next unit, measured checkpoint mapping,
+invalid source rejection, cancellation, A/V synchronization, and worker cleanup.
+`--completion-native` also accepts an explicit `title`, `startSeconds`, and
+`titleDurationSeconds` for an isolated end-of-title seek. `continuationSeconds`
+lists independently determined durations of subsequent authored units before
+menu return. An `expectedRemainingSeconds` override must be based on independently
+measured source timing when authored IFO duration differs from decodable media;
+the seek fixture saves `completion-source.vob` for that measurement. Copyrighted
+captures and machine-specific configurations remain local artifacts.

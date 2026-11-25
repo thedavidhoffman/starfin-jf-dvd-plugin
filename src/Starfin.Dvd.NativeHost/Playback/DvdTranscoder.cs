@@ -9,6 +9,8 @@ sealed class DvdTranscoder : IDisposable
     private readonly string directory;
     private readonly string ffmpeg;
     private readonly int audio, format;
+    private DvdAudioStartup? audioStartup;
+    private bool omitAbsentAudio;
     private readonly DvdSubpicture? subpicture;
     private readonly Action<Process>? processChanged;
     private readonly CancellationToken token;
@@ -27,7 +29,7 @@ sealed class DvdTranscoder : IDisposable
     private readonly Action? completeTelemetry;
     private CheckpointTelemetry? telemetry;
     private bool CanRetry => !published && encoding.Hardware;
-    internal int[] PipelineProcessIds => pipeline?.ProcessIds ?? [Process.Id];
+    internal int[] PipelineProcessIds => pipeline?.ProcessIds ?? (Process is null ? [] : [Process.Id]);
     internal bool UsesRenderer => pipeline?.UsesRenderer == true;
     public bool UsedSoftwareFallback { get; private set; }
     internal const int ReplayLimit = 16 * 1024 * 1024;
@@ -45,16 +47,21 @@ sealed class DvdTranscoder : IDisposable
         this.beginTelemetry = beginTelemetry; this.completeTelemetry = completeTelemetry;
         this.outputWidth = outputWidth;
         if (!DvdFilterCatalog.Contains(filterId)) throw new ArgumentException("Unknown DVD filter.", nameof(filterId));
-        Start();
+        // Establish the attempt before the native reader indexes any buffered
+        // NAV packets; starting workers later must not reset those measurements.
+        telemetry = beginTelemetry?.Invoke();
+        if (filterId != "none" && DvdFfmpegArguments.AudioStreamId(audio, format) is int selectedAudio)
+            audioStartup = new(selectedAudio);
+        else Start();
     }
     private void Start()
     {
         token.ThrowIfCancellationRequested();
         completing = false;
-        telemetry = beginTelemetry?.Invoke();
+        telemetry ??= beginTelemetry?.Invoke();
         if (filterId != "none" || telemetry is not null)
         {
-            try { pipeline = new DvdPlaybackPipeline(ffmpeg, directory, audio, format, subpicture, encoding, outputWidth, token,
+            try { pipeline = new DvdPlaybackPipeline(ffmpeg, directory, omitAbsentAudio ? -1 : audio, format, subpicture, encoding, outputWidth, token,
                 paceInput: !bufferedPlayback, filterId: filterId, applied: filterApplied, height: 720, telemetry: telemetry); }
             catch { telemetry?.Dispose(); throw; }
             Process = pipeline.Input;
@@ -75,6 +82,14 @@ sealed class DvdTranscoder : IDisposable
     public async Task WriteAsync(ReadOnlyMemory<byte> bytes, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (audioStartup is not null)
+        {
+            int consumed = audioStartup.Append(bytes.Span);
+            if (!audioStartup.Decided) return;
+            await StartBufferedAudioAsync(false, cancellationToken);
+            bytes = bytes[consumed..];
+            if (bytes.IsEmpty) return;
+        }
         if (CanRetry)
         {
             if (replay.Length + bytes.Length > ReplayLimit)
@@ -94,6 +109,18 @@ sealed class DvdTranscoder : IDisposable
             // Replay already includes this write. Never read or execute the DVD VM again.
             await RetrySoftwareAsync(e.Message, cancellationToken);
         }
+    }
+    private async Task StartBufferedAudioAsync(bool completeUnit, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using var startup = audioStartup!;
+        audioStartup = null;
+        omitAbsentAudio = completeUnit && !startup.Found;
+        Console.Error.WriteLine($"DVD encoding: selected audio startup={(omitAbsentAudio ? "absent-in-complete-unit" : startup.Found ? "present" : "probe-limit-inconclusive")}; bufferedBytes={startup.Bytes.Length}.");
+        Start();
+        // Use the ordinary write path so hardware retry and checkpoint offsets
+        // see exactly the same bytes as a pipeline that started immediately.
+        await WriteAsync(startup.Bytes, cancellationToken);
     }
     private async Task RetrySoftwareAsync(string reason, CancellationToken cancellationToken)
     {
@@ -121,6 +148,7 @@ sealed class DvdTranscoder : IDisposable
     }
     public bool Ready()
     {
+        if (audioStartup is not null) return false;
         if (Environment.TickCount64 < nextProbe) return false;
         nextProbe = Environment.TickCount64 + 100;
         bool ready = (pipeline?.Healthy ?? true) && (!Process.HasExited || Process.ExitCode == 0) && PublishedReady();
@@ -130,6 +158,7 @@ sealed class DvdTranscoder : IDisposable
     internal void CheckPipeline()
     {
         token.ThrowIfCancellationRequested();
+        if (audioStartup is not null) return;
         if (pipeline is not null) pipeline.ThrowIfFailed();
         else CheckProcess(Process, completing);
     }
@@ -142,6 +171,7 @@ sealed class DvdTranscoder : IDisposable
     }
     public async Task CompleteAsync(CancellationToken token)
     {
+        if (audioStartup is not null) await StartBufferedAudioAsync(true, token);
         try { await FinishAsync(token); }
         catch (Exception e) when ((e is IOException or TimeoutException) && CanRetry && !token.IsCancellationRequested)
         {
@@ -178,6 +208,7 @@ sealed class DvdTranscoder : IDisposable
     }
     private void StopProcess()
     {
+        if (Process is null) return;
         if (pipeline is not null) { pipeline.Dispose(); return; }
         try { if (!Process.HasExited) Process.Kill(true); }
         catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { Console.Error.WriteLine(e.Message); }
@@ -185,7 +216,7 @@ sealed class DvdTranscoder : IDisposable
         catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { Console.Error.WriteLine(e.Message); }
         try { errors.Wait(TimeSpan.FromSeconds(2)); } catch (AggregateException e) { Console.Error.WriteLine(e.GetBaseException().Message); }
     }
-    public void Dispose() { StopProcess(); telemetry?.Dispose(); if (pipeline is null) Process.Dispose(); replay.Dispose(); }
+    public void Dispose() { audioStartup?.Dispose(); StopProcess(); telemetry?.Dispose(); if (pipeline is null) Process?.Dispose(); replay.Dispose(); }
     internal static IEnumerable<string> EncoderArguments(int audio, int format, DvdSubpicture? subpicture = null, DvdEncodingPlan? encoding = null)
         => DvdFfmpegArguments.Playback(audio, format, subpicture, encoding ?? DvdEncodingPlan.Software(), true);
     private bool PublishedReady()

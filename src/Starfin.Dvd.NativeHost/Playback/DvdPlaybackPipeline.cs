@@ -9,6 +9,7 @@ sealed class DvdPlaybackPipeline : IDisposable
 {
     private readonly CancellationTokenSource lifetime;
     private readonly List<Process> children = [];
+    private readonly Dictionary<Process, string> stages = [];
     private readonly List<Task<string>> diagnostics = [];
     private readonly List<Task> transfers = [];
     private readonly List<TcpListener> listeners = [];
@@ -129,7 +130,8 @@ sealed class DvdPlaybackPipeline : IDisposable
         foreach (string arg in arguments) start.ArgumentList.Add(arg);
         DvdEncodingLog.Command(Console.Error.WriteLine, purpose, start);
         var process = OwnedProcess.Start(start);
-        children.Add(process); diagnostics.Add(PlaybackProcessDiagnostics.Capture(process, purpose)); return process;
+        children.Add(process); stages.Add(process, purpose);
+        diagnostics.Add(PlaybackProcessDiagnostics.Capture(process, purpose)); return process;
     }
     private async Task Monitor()
     {
@@ -138,7 +140,7 @@ sealed class DvdPlaybackPipeline : IDisposable
             var pending = children.Select(async child =>
             {
                 await child.WaitForExitAsync(lifetime.Token);
-                if (child.ExitCode != 0) throw new IOException($"{Path.GetFileName(child.StartInfo.FileName)} exited {child.ExitCode}.");
+                if (child.ExitCode != 0) throw new IOException($"{stages[child]} exited {child.ExitCode}.");
             }).Concat(transfers).ToList();
             while (pending.Count > 0)
             {

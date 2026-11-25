@@ -102,7 +102,12 @@ sealed partial class DvdEngine : IDisposable
             Console.Out.WriteLine(message.ToJsonString()); Console.Out.Flush();
         }
     }
-    public void Failure(string message) { state = "failed"; Emit(new { state, error = message }); }
+    public void Failure(string message)
+    {
+        Console.Error.WriteLine("DVD session failure: " + message);
+        state = "failed";
+        Emit(new { state, error = "DVD playback could not continue. Please reopen the disc and try again. Technical details are in the server log." });
+    }
 
     public async Task Command(JsonElement command)
     {

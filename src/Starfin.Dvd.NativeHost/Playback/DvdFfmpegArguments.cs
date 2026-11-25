@@ -25,14 +25,17 @@ static class DvdFfmpegArguments
             + (subtitles is null ? "null" : $"[0:i:0x{0x20 + subtitles.Stream:x}]overlay=eof_action=pass:repeatlast=0")
             + suffix + $"[{label}]";
 
-    internal static string? AudioMap(int audio, int format)
+    internal static int? AudioStreamId(int audio, int format)
     {
         if (audio < 0 || format == 65535) return null;
         int id = format switch { 0 => 0x80, 2 or 3 => 0xc0, 4 => 0xa0, 6 => 0x88, _ => throw new IOException("Selected DVD audio format is not supported.") };
         // Physical PES identity preserves commentary selection regardless of discovery
         // order. Optional mapping permits short authored cells without that audio.
-        return $"0:i:0x{id + audio:x}?";
+        return id + audio;
     }
+
+    internal static string? AudioMap(int audio, int format) =>
+        AudioStreamId(audio, format) is int id ? $"0:i:0x{id:x}?" : null;
 
     internal static IEnumerable<string> EncodeHls(DvdEncodingPlan encoding) =>
     [
