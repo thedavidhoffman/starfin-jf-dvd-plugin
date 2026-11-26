@@ -503,6 +503,7 @@ sealed partial class DvdEngine : IDisposable
         DvdTranscoder output;
         DvdPlaybackBuffer? buffer;
         string? lastTiming = null;
+        (int Attempt, string Status, string? Reason)? lastTimelineDiagnostic = null;
         long nextTimelinePublication = 0;
         lock (filterGate)
         {
@@ -527,6 +528,18 @@ sealed partial class DvdEngine : IDisposable
             if (checkpointMap is null || !force && Environment.TickCount64 < nextTimelinePublication) return;
             nextTimelinePublication = Environment.TickCount64 + 1000;
             var ranges = checkpointMap.Timeline();
+            var diagnostic = checkpointMap.Diagnostics();
+            var status = ranges.Length > 0 ? "available" : "unavailable";
+            var reason = diagnostic.Failure ?? (ranges.Length == 0 ? "origin-pending" : null);
+            var diagnosticKey = (diagnostic.Attempt, status, reason);
+            if (lastTimelineDiagnostic != diagnosticKey)
+            {
+                lastTimelineDiagnostic = diagnosticKey;
+                Console.Error.WriteLine("DVD encoding: title timeline measurement: " + JsonSerializer.Serialize(new
+                {
+                    playbackId = playback, status, reason, rangeCount = ranges.Length, diagnostic
+                }));
+            }
             string timing = JsonSerializer.Serialize(ranges);
             if (timing == lastTiming) return;
             lastTiming = timing;

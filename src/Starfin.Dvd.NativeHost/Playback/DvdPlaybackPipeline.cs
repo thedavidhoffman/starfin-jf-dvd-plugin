@@ -86,7 +86,12 @@ sealed class DvdPlaybackPipeline : IDisposable
         encode.AddRange(["-map", "0:v:0"]);
         if (hasAudio) encode.AddRange(["-map", filtered ? "0:a:0" : "0:a:0?"]); else encode.Add("-an");
         encode.AddRange(["-vf", (filtered ? "setsar=1," : "") + "format=yuv420p" + encoding.FilterSuffix]);
-        if (telemetry is not null) encode.AddRange(["-stats_mux_pre:v:0", telemetry.Output, "-stats_mux_pre_fmt:v:0", "{n} {ni} {tb} {pts}"]);
+        // Preserve NUT timestamp precision: the default frame-rate time base can
+        // collapse distinct frames at a DVD cell boundary onto the same PTS.
+        if (telemetry is not null) encode.AddRange([
+            "-enc_time_base:v:0", "demux",
+            "-stats_enc_pre:v:0", telemetry.Encoding, "-stats_enc_pre_fmt:v:0", "{n} {ni} {tb} {pts}",
+            "-stats_mux_pre:v:0", telemetry.Output, "-stats_mux_pre_fmt:v:0", "{n} {ni} {tb} {pts}"]);
         encode.AddRange(DvdFfmpegArguments.EncodeHls(encoding));
         return encode;
     }

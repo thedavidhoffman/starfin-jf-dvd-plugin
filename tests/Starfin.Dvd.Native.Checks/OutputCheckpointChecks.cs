@@ -27,6 +27,9 @@ static class OutputCheckpointChecks
         InterleavedTelemetryAndRetry();
         MissingOrCorruptTelemetry();
         PublishedWindow();
+        QuickSyncTimestampAssociation();
+        TimestampFailures();
+        QuickSyncCaptureChecks.Run();
     }
     private static string Playlist(int first, int count) => "#EXTM3U\n" + string.Concat(Enumerable.Range(first, count).Select(i => $"#EXTINF:2,\nsegment-{i}.ts\n"));
     private static void InterleavedTelemetryAndRetry()
@@ -36,13 +39,16 @@ static class OutputCheckpointChecks
         int first = map.ResetAttempt();
         map.Output(first, "0 0 1/90000 126000");
         map.Source(first, "0 20 0 1/90000"); map.Source(first, "1 2060 0 1/90000");
+        map.Encoding(first, "0 0 1/90000 126000"); map.Encoding(first, "1 1 1/90000 306000");
         map.Output(first, "1 1 1/90000 306000");
         map.ObservePlaylist(Playlist(0, 3));
         NativeChecks.Expect(map.Select(id, 3) == "after-reset", "Join uses observed output origin and source offsets, independent of NAV reset");
         int retry = map.ResetAttempt();
         map.Source(first, "2 5000 0 1/90000"); map.Output(first, "2 2 1/1 999");
+        map.Encoding(first, "2 2 1/1 999");
         NativeChecks.Expect(map.Select(id, 3) is null, "Retry discards previous published timeline and associations");
         map.Source(retry, "0 20 0 1/90000"); map.Output(retry, "0 0 1/1 0");
+        map.Encoding(retry, "0 0 1/1 0");
         map.ObservePlaylist(Playlist(0, 3)); map.CompleteAttempt();
         NativeChecks.Expect(map.Select(id, 1) == "first", "Exact-input retry retains checkpoints and ignores old telemetry callbacks");
         NativeChecks.Expect(map.Select(Guid.NewGuid(), 1) is null, "Different playback cannot use current measured map");
@@ -52,21 +58,31 @@ static class OutputCheckpointChecks
         var id = Guid.NewGuid(); var map = new PlaybackMeasurements<string>(id, "unused");
         map.Add(0, "unknown"); int attempt = map.ResetAttempt();
         map.Source(attempt, "0 -1 0 1/90000"); map.Output(attempt, "0 0 1/1 0");
+        map.Encoding(attempt, "0 0 1/1 0");
         map.ObservePlaylist(Playlist(0, 3));
         NativeChecks.Expect(map.Select(id, 1) is null, "Missing packet identity never inherits a neighbor");
         map.Source(attempt, "2 10 0 1/90000");
         NativeChecks.Expect(map.Reason == "invalid-source-sequence", "Skipped source frame rejects generation");
         attempt = map.ResetAttempt(); map.Source(attempt, "0 10 0 1/90000"); map.Output(attempt, "0 1 1/1 0");
         NativeChecks.Expect(map.Reason == "invalid-output-sequence", "Encoder duplicate/drop cannot silently shift source association");
+        var diagnostic = map.Diagnostics();
+        NativeChecks.Expect(diagnostic.Failure == "invalid-output-sequence" && diagnostic.RejectedRecord == "0 1 1/1 0" &&
+            diagnostic.SourceFrames == 1 && diagnostic.OutputFrames == 0 && diagnostic.JoinedFrames == 0,
+            "Rejected encoder telemetry retains the offending record and accepted frame counts for diagnosis");
         attempt = map.ResetAttempt(); map.Source(attempt, "0 10 0 1/90000"); map.CompleteAttempt();
         NativeChecks.Expect(map.Reason == "incomplete-frame-association", "Incomplete pipeline cannot retain usable bookmarks after EOF");
+        diagnostic = map.Diagnostics();
+        NativeChecks.Expect(diagnostic.Attempt == attempt && diagnostic.RejectedRecord is null && diagnostic.Failure == "incomplete-frame-association",
+            "Retry diagnostics clear the previous rejected record and identify the new attempt failure");
     }
     private static void PublishedWindow()
     {
         var id = Guid.NewGuid(); var map = new PlaybackMeasurements<string>(id, "unused");
         map.Add(0, "first"); map.Add(2048, "next"); int attempt = map.ResetAttempt();
         map.Source(attempt, "0 20 0 1/90000"); map.Output(attempt, "0 0 1/1 0");
+        map.Encoding(attempt, "0 0 1/1 0");
         map.Source(attempt, "1 2060 0 1/90000"); map.Output(attempt, "1 1 1/1 2");
+        map.Encoding(attempt, "1 1 1/1 2");
         NativeChecks.Expect(map.Select(id, 1) is null, "Mux telemetry alone cannot publish checkpoint");
         map.ObservePlaylist(Playlist(0, 3));
         NativeChecks.Expect(map.Select(id, 1) == "first", "Completed HLS unlocks measured checkpoint");
@@ -74,6 +90,53 @@ static class OutputCheckpointChecks
         NativeChecks.Expect(map.Select(id, 1) is null && map.Select(id, 3) == "next", "Evicted HLS time rejected while retained range remains selectable");
         map.ObservePlaylist(Playlist(5, 3));
         NativeChecks.Expect(map.Reason == "published-segment-gap", "Unobserved playlist gap fails closed");
+    }
+
+    private static void QuickSyncTimestampAssociation()
+    {
+        var id = Guid.NewGuid(); var map = new PlaybackMeasurements<string>(id, "unused");
+        map.Add(0, "origin"); int attempt = map.ResetAttempt();
+        map.AddNavigation(0, 90000, 180000, 10);
+        // Actual QSV sentinel from the Synology log. Independent TCP readers
+        // can deliver mux output before either of the input telemetry channels.
+        map.Output(attempt, "0 18446744073709551615 1/90000 0");
+        map.Output(attempt, "1 18446744073709551615 1/90000 3003");
+        map.Encoding(attempt, "0 0 1001/30000 0");
+        map.Encoding(attempt, "1 1 1001/30000 1");
+        map.ObservePlaylist(Playlist(0, 3));
+        NativeChecks.Expect(map.Select(id, 1) is null, "QSV packets cannot publish before source identity arrives");
+        map.Source(attempt, "0 20 90000 1/90000");
+        map.Source(attempt, "1 20 93003 1/90000");
+        map.CompleteAttempt();
+        NativeChecks.Expect(map.Select(id, 1) == "origin" && map.Diagnostics().JoinedFrames == 2,
+            "QSV unknown mux identity joins through verified pre-encode timestamps");
+        NativeChecks.Expect(map.Timeline() is [{ titleStartSeconds: 10 }], "QSV publishes measured authored title ranges");
+        attempt = map.ResetAttempt();
+        map.Source(attempt, "0 20 90000 1/90000"); map.Output(attempt, "0 18446744073709551615 1/90000 0");
+        map.CompleteAttempt();
+        NativeChecks.Expect(map.Reason == "incomplete-frame-association", "Missing pre-encode channel rejects completion instead of guessing");
+    }
+
+    private static void TimestampFailures()
+    {
+        var map = new PlaybackMeasurements<string>(Guid.NewGuid(), "unused");
+        int attempt = map.ResetAttempt();
+        map.Source(attempt, "0 20 0 1/90000"); map.Encoding(attempt, "0 0 1/25 0");
+        map.Output(attempt, "0 18446744073709551615 1/90000 1");
+        NativeChecks.Expect(map.Reason == "encoder-timestamp-mismatch", "Even one unmatched output tick rejects QSV association");
+        attempt = map.ResetAttempt();
+        map.Encoding(attempt, "0 0 1/25 0"); map.Encoding(attempt, "1 1 1/25 0");
+        NativeChecks.Expect(map.Reason == "invalid-encoding-sequence", "Duplicate pre-encode timestamp is ambiguous");
+        attempt = map.ResetAttempt();
+        map.Encoding(attempt, "0 18446744073709551615 1/25 0");
+        NativeChecks.Expect(map.Reason == "invalid-encoding-sequence", "Pre-encode source identity remains mandatory");
+        attempt = map.ResetAttempt();
+        for (int i = 0; i <= 4096; i++) map.Encoding(attempt, $"{i} {i} 1/25 {i}");
+        NativeChecks.Expect(map.Reason == "telemetry-backlog", "Pre-encode queue remains bounded when other channels stall");
+        NativeChecks.Expect(new FrameTimestamp(1, 1, 2).Matches(new(1, 1, 1)) &&
+            new FrameTimestamp(-1, 1, 2).Matches(new(-1, 1, 1)), "FFmpeg half-tick rounding is away from zero");
+        NativeChecks.Expect(new FrameTimestamp(long.MaxValue, int.MaxValue, int.MaxValue).Matches(new(long.MaxValue, 1, 1)),
+            "Timestamp rescaling does not overflow int64 intermediates");
     }
 }
 

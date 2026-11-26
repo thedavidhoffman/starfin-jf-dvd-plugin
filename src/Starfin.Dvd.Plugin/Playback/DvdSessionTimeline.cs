@@ -69,7 +69,12 @@ public sealed partial class DvdSessionManager
             // Advancing the command revision here races a user's filter selection.
             // Status includes fresh ranges even when the command revision is unchanged.
             if (JsonSerializer.Serialize(s.TitleTimeline) != JsonSerializer.Serialize(rangeTimeline))
-            { s.TitleTimeline = rangeTimeline; s.Changed = DateTimeOffset.UtcNow; }
+            {
+                if (s.TitleTimeline.status != rangeTimeline.status || s.TitleTimeline.reasonCode != rangeTimeline.reasonCode)
+                    log.Write("INFO", $"DVD title timeline: playbackId={s.Playback}; status={rangeTimeline.status}; reason={rangeTimeline.reasonCode}; rangeCount={rangeTimeline.mapping?.ranges?.Length ?? 0}",
+                        disc: Guid.Parse(s.DiscId), name: s.Disc.Name);
+                s.TitleTimeline = rangeTimeline; s.Changed = DateTimeOffset.UtcNow;
+            }
             return true;
         }
         // Compatibility with an older helper during an in-place upgrade.

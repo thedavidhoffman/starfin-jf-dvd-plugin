@@ -1,5 +1,5 @@
 param([ValidateSet('win-x64','linux-x64')][string]$Runtime = 'win-x64', [switch]$NoRestore,
-    [ValidatePattern('^[a-z]+\.[0-9]+(?:\.[0-9]+)*$')][string]$ReleaseLabel = 'alpha.0.1')
+    [ValidatePattern('^[a-z]+\.[0-9]+(?:\.[0-9]+)*$')][string]$ReleaseLabel = 'beta.0.1')
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path $PSScriptRoot -Parent
 Push-Location $projectRoot
@@ -7,16 +7,16 @@ try {
     & (Join-Path $PSScriptRoot 'Prepare-CheckpointDecoder.ps1') -Runtime $Runtime
     if ($Runtime -eq 'linux-x64') {
         & (Join-Path $PSScriptRoot 'Prepare-SlangRuntime.ps1') -Runtime linux-x64
-        $linuxOutput = Join-Path $projectRoot ('artifacts/linux-alpha-' + [Guid]::NewGuid().ToString('N'))
+        $linuxOutput = Join-Path $projectRoot ('artifacts/linux-build-' + [Guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Force $linuxOutput | Out-Null
-        docker build -t starfin-dvd-linux-builder:alpha01 scripts/linux
+        docker build -t starfin-dvd-linux-builder:1 scripts/linux
         if ($LASTEXITCODE -ne 0) { throw 'Linux build image failed.' }
-        docker run --rm --mount "type=bind,source=$projectRoot,target=/repo,readonly" --mount "type=bind,source=$linuxOutput,target=/out" starfin-dvd-linux-builder:alpha01 bash /repo/scripts/linux/build.sh
+        docker run --rm --env "STARFIN_RELEASE_LABEL=$ReleaseLabel" --mount "type=bind,source=$projectRoot,target=/repo,readonly" --mount "type=bind,source=$linuxOutput,target=/out" starfin-dvd-linux-builder:1 bash /repo/scripts/linux/build.sh
         if ($LASTEXITCODE -ne 0) { throw 'Linux build or validation failed.' }
         docker run --rm --network none --entrypoint /bin/sh --mount "type=bind,source=$projectRoot,target=/repo,readonly" --mount "type=bind,source=$linuxOutput,target=/out" jellyfin/jellyfin@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771 /repo/scripts/linux/container-smoke.sh
         if ($LASTEXITCODE -ne 0) { throw 'Official Jellyfin container playback validation failed.' }
         $zip = Join-Path $projectRoot "artifacts/Starfin.Dvd.Plugin-linux-x64.$ReleaseLabel.zip"
-        Copy-Item -LiteralPath (Join-Path $linuxOutput 'Starfin.Dvd.Plugin-linux-x64.alpha.0.1.zip') -Destination $zip
+        Copy-Item -LiteralPath (Join-Path $linuxOutput "Starfin.Dvd.Plugin-linux-x64.$ReleaseLabel.zip") -Destination $zip
         Get-Item $zip | Select-Object FullName, Length
         Get-FileHash $zip -Algorithm SHA256
         return

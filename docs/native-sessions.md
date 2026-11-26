@@ -194,6 +194,25 @@ and [return to last menu](return-to-menu.md) for checkpoint navigation.
 
 ### Filtered media transport and ending checks
 
+Title playback associates three bounded telemetry streams: decoder source identity,
+HLS encoder input identity/PTS, and muxed packet PTS. The encoder retains the NUT
+input time base (`-enc_time_base:v:0 demux`) so nearby frames at DVD cell boundaries
+are not rounded onto the same timestamp. Before publishing a checkpoint or title
+range, the helper verifies the one-to-one frame sequence and matches the pre-encode
+timestamp to the packet timestamp using FFmpeg's integer rescaling rule.
+
+Quick Sync may report an unknown input identity on muxed packets. That sentinel is
+accepted only with a matching pre-encode identity and timestamp; it never triggers
+an ordinal-only fallback. Duplicate timestamps, conflicting identities, missing
+telemetry, and unmatched frames at EOF reject the attempt's mapping. All three
+channels reset on encoder retry and share the existing telemetry lifetime. This
+association uses the encoder clock, not the original DVD timestamps, so DVD cell
+timestamp resets remain handled by the measured source/title mapping.
+
+Normal logs report timeline measurement status/reason changes and accepted source,
+pre-encode, output, and joined frame counts, with a bounded rejected record when
+available. No per-frame diagnostic logging is enabled.
+
 Filtered playback sends rendered RGBA frames and stereo 48 kHz PCM through
 `DvdMediaBridge` to `decoder/dvd-media-bridge`. A two-packet managed queue applies
 backpressure; the native helper uses pinned FFmpeg libraries to mux one NUT input

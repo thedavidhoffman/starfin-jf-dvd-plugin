@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 
-/// <summary>Two bounded streaming telemetry channels, separate from diagnostic stderr.</summary>
+/// <summary>Bounded source, pre-encode and mux telemetry channels, separate from diagnostic stderr.</summary>
 sealed class CheckpointTelemetry : IDisposable
 {
     private readonly CancellationTokenSource lifetime = new();
@@ -10,11 +10,12 @@ sealed class CheckpointTelemetry : IDisposable
     private readonly List<Task> readers = [];
     private readonly Action<string> reject;
     internal string Source { get; }
+    internal string Encoding { get; }
     internal string Output { get; }
-    internal CheckpointTelemetry(Action<string> source, Action<string> output, Action<string> reject)
+    internal CheckpointTelemetry(Action<string> source, Action<string> encoding, Action<string> output, Action<string> reject)
     {
         this.reject = reject;
-        Source = Listen(source); Output = Listen(output);
+        Source = Listen(source); Encoding = Listen(encoding); Output = Listen(output);
     }
     private string Listen(Action<string> observe)
     {

@@ -1,6 +1,8 @@
 import ctypes
 import hashlib
 import json
+import os
+import re
 import shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -25,7 +27,10 @@ build = dict(checkpointAbi=1, libdvdnav='7.0.0', runtime='linux-x64',
 (stage / 'dvdnav/checkpoint-build.json').write_text(json.dumps(build, indent=2) + '\n')
 for name in ['Starfin.Dvd.NativeHost', '../ffmpeg/ffmpeg', '../ffmpeg/ffmpeg.bin', 'slangfx/slangfx', 'slangfx/slangfx.bin', 'decoder/ffmpeg', 'decoder/dvd-media-bridge']:
     (stage / 'dvdnav' / name).chmod(0o755)
-archive = Path('/out/Starfin.Dvd.Plugin-linux-x64.alpha.0.1.zip')
+release_label = os.environ.get('STARFIN_RELEASE_LABEL', 'beta.0.1')
+if not re.fullmatch(r'[a-z]+\.[0-9]+(?:\.[0-9]+)*', release_label):
+    raise ValueError('Invalid package release label')
+archive = Path('/out') / f'Starfin.Dvd.Plugin-linux-x64.{release_label}.zip'
 with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as z:
     for path in sorted(stage.rglob('*')):
         if path.is_file():

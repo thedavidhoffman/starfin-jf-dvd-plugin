@@ -42,6 +42,7 @@ static class HlsPublicationWindowChecks
         int attempt = measurements.ResetAttempt();
         measurements.Source(attempt, "0 20 0 1/90000");
         measurements.Output(attempt, "0 0 1/90000 0");
+        measurements.Encoding(attempt, "0 0 1/90000 0");
         NativeChecks.Expect(buffer.CanFeed() && measurements.Select(playback, 1) is null,
             "Pacing and bookmarks start with the same empty publication window");
         window.Observe(Playlist(3));

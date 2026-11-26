@@ -53,7 +53,10 @@ sealed class LegacyTimelinePipeline : IDisposable
             encode.AddRange(["-map", "0:v:0"]);
             if (hasAudio) encode.AddRange(["-map", filtered ? "1:a:0" : "0:a:0?"]); else encode.Add("-an");
             encode.AddRange(["-vf", (filtered ? "setsar=1," : "") + "format=yuv420p" + encoding.FilterSuffix]);
-            if (telemetry is not null) encode.AddRange(["-stats_mux_pre:v:0", telemetry.Output, "-stats_mux_pre_fmt:v:0", "{n} {ni} {tb} {pts}"]);
+            if (telemetry is not null) encode.AddRange([
+                "-enc_time_base:v:0", "demux",
+                "-stats_enc_pre:v:0", telemetry.Encoding, "-stats_enc_pre_fmt:v:0", "{n} {ni} {tb} {pts}",
+                "-stats_mux_pre:v:0", telemetry.Output, "-stats_mux_pre_fmt:v:0", "{n} {ni} {tb} {pts}"]);
             encode.AddRange(LegacyTimelineArguments.EncodeHls(encoding));
             var encoder = Launch(ffmpeg, encode, "Slang encode/HLS", false);
             if (filtered) renderer = new SlangRenderer(executable, runtime, directory, width, filterId, applied: applied, height: height);
