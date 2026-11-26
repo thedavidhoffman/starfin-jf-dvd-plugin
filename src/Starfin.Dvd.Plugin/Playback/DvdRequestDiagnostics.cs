@@ -14,7 +14,9 @@ public sealed class DvdRequestDiagnostics(OperationLog log) : IAsyncResourceFilt
         if (!log.PlaybackDiagnosticsEnabled) { await next(); return; }
         var http = context.HttpContext;
         var route = context.RouteData.Values;
-        // Only fixed route metadata and parsed IDs are logged, never URLs or credentials.
+        // Only allowlisted metadata is logged, never URLs or credentials.
+        var client = await DvdClientIdentity.ReadAsync(http);
+        var userId = DvdBookmarkStore.UserId(http.User);
         Guid? Id(string key) => Guid.TryParse(route[key]?.ToString(), out var id) ? id : null;
         var discId = Id("discId");
         var sessionId = Id("sessionId");
@@ -26,6 +28,7 @@ public sealed class DvdRequestDiagnostics(OperationLog log) : IAsyncResourceFilt
             {
                 eventName = "http-request", serverRequestId = http.TraceIdentifier,
                 controller, action, discId, sessionId, playbackId,
+                userId, deviceId = client.DeviceId, deviceName = client.DeviceName, client = client.Client, clientVersion = client.Version,
                 status = http.Response.StatusCode, outcome, elapsedMs
             }), disc: discId));
         http.Response.RegisterForDispose(observer);

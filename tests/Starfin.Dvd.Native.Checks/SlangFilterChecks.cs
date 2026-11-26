@@ -1,3 +1,4 @@
+using static MediaProcessFixture;
 using System.Diagnostics;
 using System.Text.Json;
 using Starfin.Dvd;
@@ -16,6 +17,7 @@ static class SlangFilterChecks
         using (var pipeline = new DvdPlaybackPipeline(ffmpeg, root, 0, 0, null, plan, 960, timeout.Token, paceInput: false, filterId: "grain", applied: (id, position) => applications.Add((id, position))))
         {
             processes = pipeline.ProcessIds;
+            var workers = pipeline.WorkerProcessIds;
             var produce = Task.Run(async () => {
                 await using var input = File.OpenRead(source);
                 await input.CopyToAsync(pipeline.Input.StandardInput.BaseStream, timeout.Token);
@@ -24,7 +26,7 @@ static class SlangFilterChecks
             while (pipeline.RenderedFrames < 500 && !produce.IsCompleted) await Task.Delay(20, timeout.Token);
             NativeChecks.Expect(pipeline.RenderedFrames >= 500 && applications.Count == 1 && applications[0].Id == "grain", "Selected preset remains unchanged beyond 15 seconds");
             await produce;
-            NativeChecks.Expect(pipeline.ProcessIds.Take(2).SequenceEqual(processes.Take(2)), "Fixed preset retains decoder and HLS encoder");
+            NativeChecks.Expect(new[] { "DVD decode/subtitles/audio", "DVD media bridge", "DVD encode/HLS" }.All(stage => pipeline.WorkerProcessIds[stage] == workers[stage]), "Fixed preset retains decoder, media bridge and HLS encoder");
         }
         NativeChecks.Expect(processes.All(Exited), "Selected pipeline releases processes");
         NativeChecks.Expect(applications.Count == 1 && applications[0] == ("grain", 0d), "Fixed filter reports one application at stream origin");
@@ -47,18 +49,4 @@ static class SlangFilterChecks
         Console.WriteLine("PASS selectable filters: fixed preset, continuous HLS and audio, complete frame count");
     }
 
-    internal static bool Exited(int id)
-    {
-        try { using var p = Process.GetProcessById(id); return p.HasExited; } catch (ArgumentException) { return true; }
-    }
-    internal static async Task<string> Ffmpeg(string ffmpeg, string[] args)
-    {
-        var start = new ProcessStartInfo(ffmpeg) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
-        start.ArgumentList.Add("-hide_banner"); start.ArgumentList.Add("-loglevel"); start.ArgumentList.Add("error");
-        foreach (string arg in args) start.ArgumentList.Add(arg);
-        using var p = Process.Start(start)!; var errors = p.StandardError.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(5));
-        try { await p.WaitForExitAsync(timeout.Token); } finally { if (!p.HasExited) p.Kill(true); }
-        string text = await errors; NativeChecks.Expect(p.ExitCode == 0, "FFmpeg filter validation: " + text); return text;
-    }
 }

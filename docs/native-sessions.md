@@ -192,6 +192,48 @@ events after changing playback IDs. A mismatched ID returns 409.
 See [transport controls](transport-controls.md) for pause and duration display,
 and [return to last menu](return-to-menu.md) for checkpoint navigation.
 
+### Filtered media transport and ending checks
+
+Filtered playback sends rendered RGBA frames and stereo 48 kHz PCM through
+`DvdMediaBridge` to `decoder/dvd-media-bridge`. A two-packet managed queue applies
+backpressure; the native helper uses pinned FFmpeg libraries to mux one NUT input
+for the HLS encoder. Video timestamps count frames at 30000/1001; audio timestamps
+count samples at 48000 Hz, preserving the decoder's existing rebased timeline.
+Mux interleaving is bounded so either track can finish first without waiting for
+more packets from the finished track. No tail frames are dropped and no silence
+is added to equalize track lengths.
+
+The internal packet protocol uses an eight-byte header: kind, three reserved zero
+bytes, and little-endian payload length. Kinds 1/2 carry one complete RGBA frame
+or aligned stereo PCM (at most 65536 bytes); kinds 3/4 explicitly finish each track.
+Malformed, truncated, or trailing input fails the worker. The existing pipeline
+monitor owns all processes and tears down the complete pipeline on failure or
+cancellation. Unfiltered playback continues to use decoder-produced NUT directly.
+
+`scripts/Prepare-CheckpointDecoder.ps1 -Runtime win-x64` (or `linux-x64`) builds
+both the checkpoint decoder and bridge. Build provenance records the bridge ABI,
+source hash, and executable hash; the complete decoder directory is packaged.
+
+The native check suite validates the packet protocol. Additional media checks:
+
+```text
+dotnet run -c Release --project tests/Starfin.Dvd.Native.Checks -- --media-bridge <ffmpeg> <isolated-output>
+dotnet run -c Release --project tests/Starfin.Dvd.Native.Checks -- --slang-transport <ffmpeg> <isolated-output>
+```
+
+These cover exact RGBA/PCM round trips, unequal track lengths through the production
+checkpoint decoder (including a long video-only tail), complete HLS decoding, audio/video sync, short silent units,
+checkpoint mapping, cancellation, and shader/bridge failure cleanup. Real-disc
+ending checks use `--completion-native <fixture.json>` with an isolated saved
+checkpoint or title seek; they verify retained final segments, explicit viewer
+completion, duplicate-completion rejection, and authored menu return.
+
+The default native suite also checks managed transport with controlled streams:
+full-queue backpressure, cancellation and destination failure with blocked producers,
+fragmented PCM, rejected incomplete samples, and exact pooled-buffer release.
+The pipeline owns renderer execution and TCP connections; the managed bridge
+accepts media streams and frames without knowing about either external worker.
+
 ### Decoder subtitle regression
 
 The private checkpoint decoder requires both the `dvdsub` decoder and parser.

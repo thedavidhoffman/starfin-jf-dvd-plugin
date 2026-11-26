@@ -6,7 +6,7 @@ cd /repo
 tar --exclude=bin --exclude=obj -cf - src tests tools/Libdvdnav.Experiment/NuGet.Config tools/ffmpeg/downloads.lock.json tools/dvdnav/native-packages.lock.json | tar -xf - -C /work/repo
 mkdir -p /work/repo/tools/decoder
 cp -r /repo/tools/decoder/linux-x64 /work/repo/tools/decoder/
-chmod 755 /work/repo/tools/decoder/linux-x64/ffmpeg
+chmod 755 /work/repo/tools/decoder/linux-x64/{ffmpeg,dvd-media-bridge}
 python3 - <<'PY'
 import hashlib,json,pathlib
 root=pathlib.Path('/repo')
@@ -19,6 +19,7 @@ assert hashlib.sha256((root/'tools/ffmpeg/linux-x64/ffmpeg').read_bytes()).hexdi
 decoder=root/'tools/decoder/linux-x64'
 record=json.loads((decoder/'build.json').read_text())
 assert record['telemetryAbi']==2 and hashlib.sha256((decoder/'ffmpeg').read_bytes()).hexdigest()==record['executableSha256']
+assert record['bridgeAbi']==1 and hashlib.sha256((decoder/'dvd-media-bridge').read_bytes()).hexdigest()==record['bridgeSha256']
 PY
 for archive in /repo/tools/dvdnav/win-x64/sources/*.tar.gz; do tar -xf "$archive" -C /work/native; done
 export PKG_CONFIG_PATH=/work/prefix/lib/pkgconfig
@@ -47,7 +48,7 @@ stage=/out/package
 mkdir -p "$stage/dvdnav/sources/managed/src" "$stage/ffmpeg"
 cp -r /work/helper/. "$stage/dvdnav/"
 cp -r /repo/tools/decoder/linux-x64/. "$stage/dvdnav/decoder/"
-chmod 755 "$stage/dvdnav/decoder/ffmpeg"
+chmod 755 "$stage/dvdnav/decoder/ffmpeg" "$stage/dvdnav/decoder/dvd-media-bridge"
 for lib in libdvdnav.so.4 libdvdread.so.8 libdvdcss.so.2; do
     cp -L "/work/prefix/lib/$lib" "$stage/dvdnav/$lib"
     patchelf --set-rpath '$ORIGIN' "$stage/dvdnav/$lib"
@@ -80,6 +81,7 @@ chmod 755 "$stage/dvdnav/Starfin.Dvd.NativeHost" "$stage/ffmpeg/ffmpeg" "$stage/
 dotnet run --project tests/Starfin.Dvd.Checks -c Release
 dotnet run --project tests/Starfin.Dvd.Native.Checks -c Release
 dotnet run --project tests/Starfin.Dvd.Native.Checks -c Release -- --ffmpeg "$stage/ffmpeg/ffmpeg" /out/encoding-checks
+dotnet run --project tests/Starfin.Dvd.Native.Checks -c Release -- --media-bridge "$stage/ffmpeg/ffmpeg" /out/media-bridge-checks
 bash /repo/scripts/linux/smoke.sh
 dotnet publish tests/Starfin.Dvd.Checks -c Release -r linux-x64 --self-contained true -o /out/wrapper-checks
 /out/wrapper-checks/Starfin.Dvd.Checks --native-extraction "$stage/dvdnav/Starfin.Dvd.NativeHost" /out/smoke/test.iso /out/smoke/wrapper

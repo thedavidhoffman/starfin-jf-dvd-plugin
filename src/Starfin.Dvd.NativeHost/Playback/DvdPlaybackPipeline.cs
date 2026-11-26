@@ -23,6 +23,9 @@ sealed class DvdPlaybackPipeline : IDisposable
     public Process Input { get; private set; } = null!;
     public bool Healthy => failure is null && (renderer?.Healthy ?? true) && children.All(p => !p.HasExited || p.ExitCode == 0);
     internal int[] ProcessIds => children.Select(p => p.Id).Concat(renderer?.ProcessIds ?? []).ToArray();
+    internal IReadOnlyDictionary<string, int> WorkerProcessIds => stages.Select(p => new KeyValuePair<string, int>(p.Value, p.Key.Id))
+        .Concat((renderer?.ProcessIds ?? []).Select(id => new KeyValuePair<string, int>("Slang renderer", id)))
+        .ToDictionary(p => p.Key, p => p.Value);
 
     public DvdPlaybackPipeline(string ffmpeg, string directory, int audio, int format,
         DvdSubpicture? subpicture, DvdEncodingPlan encoding, int width, CancellationToken token, bool paceInput = true, string filterId = "newpixie", Action<string, double>? applied = null,
@@ -37,42 +40,51 @@ sealed class DvdPlaybackPipeline : IDisposable
             bool filtered = filterId != "none";
             if (filtered && !File.Exists(executable)) throw new IOException("Slang runtime is missing from dvdnav/slangfx.");
             bool hasAudio = audio >= 0 && format != 65535;
-            string? audioOutput = null, audioInput = null;
+            string? audioOutput = null;
+            TcpListener? audioSource = null;
             if (hasAudio && filtered)
             {
-                var fromDecoder = Listen(); var toEncoder = Listen();
-                audioOutput = Address(fromDecoder); audioInput = Address(toEncoder);
-                transfers.Add(RelayAudio(fromDecoder, toEncoder, lifetime.Token));
+                audioSource = Listen();
+                audioOutput = Address(audioSource);
             }
 
-            var encode = EncoderArguments(encoding, width, height, filtered, hasAudio, audioInput, telemetry);
+            var encode = EncoderArguments(encoding, filtered, hasAudio, telemetry);
             var encoder = Launch(ffmpeg, encode, "DVD encode/HLS", false);
-            if (filtered) renderer = new SlangRenderer(executable, runtime, directory, width, filterId, applied: applied, height: height);
+            DvdMediaBridge? bridge = null;
+            if (filtered)
+            {
+                renderer = new SlangRenderer(executable, runtime, directory, width, filterId, applied: applied, height: height);
+                string helper = Path.Combine(AppContext.BaseDirectory, "decoder", OperatingSystem.IsWindows() ? "dvd-media-bridge.exe" : "dvd-media-bridge");
+                var muxer = Launch(helper, [width.ToString(System.Globalization.CultureInfo.InvariantCulture), height.ToString(System.Globalization.CultureInfo.InvariantCulture), hasAudio ? "1" : "0"], "DVD media bridge", true);
+                bridge = new DvdMediaBridge(width, height, hasAudio);
+                transfers.Add(bridge.WriteAsync(muxer.StandardInput.BaseStream, lifetime.Token));
+                transfers.Add(RelayMedia(muxer, encoder, lifetime.Token));
+                if (audioSource is not null) transfers.Add(RelayAudio(audioSource, bridge, lifetime.Token));
+            }
             // Raw frames carry no PTS: CFR video and PCM audio must share the decoder's
             // rebased timeline. Subtitle composition precedes the selected effect.
             var decode = DecoderArguments(audio, format, subpicture, width, height, filtered, hasAudio, audioOutput,
                 paceInput, readRate, catchupRate, telemetry);
             string decoder = telemetry is null ? ffmpeg : Path.Combine(AppContext.BaseDirectory, "decoder", OperatingSystem.IsWindows() ? "ffmpeg.exe" : "ffmpeg");
             Input = Launch(decoder, decode, "DVD decode/subtitles/audio", true);
-            transfers.Add(renderer is not null ? renderer.RunAsync(Input.StandardOutput.BaseStream, encoder.StandardInput.BaseStream, lifetime.Token)
-                : RelayVideo(Input, encoder, lifetime.Token));
+            transfers.Add(renderer is not null ? RenderVideo(renderer, Input.StandardOutput.BaseStream, bridge!, lifetime.Token)
+                : RelayMedia(Input, encoder, lifetime.Token));
             monitor = Monitor();
-            Console.Error.WriteLine($"DVD encoding: filter={filterId}; transport={(filtered ? "RGBA/PCM" : "NUT")}; encoder={encoding.Encoder}; processes={string.Join(',', ProcessIds)}.");
+            Console.Error.WriteLine($"DVD encoding: filter={filterId}; transport={(filtered ? "bounded RGBA/PCM to NUT" : "NUT")}; encoder={encoding.Encoder}; processes={string.Join(',', ProcessIds)}.");
         }
         catch { Dispose(); throw; }
     }
 
-    private static List<string> EncoderArguments(DvdEncodingPlan encoding, int width, int height,
-        bool filtered, bool hasAudio, string? audioInput, CheckpointTelemetry? telemetry)
+    private static List<string> EncoderArguments(DvdEncodingPlan encoding,
+        bool filtered, bool hasAudio, CheckpointTelemetry? telemetry)
     {
         var encode = DvdFfmpegArguments.Global();
         encode.AddRange(encoding.DeviceArguments);
-        if (filtered) encode.AddRange(["-thread_queue_size", "8", "-f", "rawvideo", "-pixel_format", "rgba", "-video_size", $"{width}x{height}",
-            "-framerate", "30000/1001", "-probesize", "32", "-i", "pipe:0"]);
-        else encode.AddRange(["-f", "nut", "-i", "pipe:0"]);
-        if (hasAudio && filtered) encode.AddRange(["-thread_queue_size", "64", "-f", "s16le", "-ar", "48000", "-ac", "2", "-probesize", "32", "-i", audioInput!]);
+        encode.AddRange(["-f", "nut"]);
+        if (filtered) encode.AddRange(["-probesize", "32"]); // Bridge headers fully describe both raw streams.
+        encode.AddRange(["-i", "pipe:0"]);
         encode.AddRange(["-map", "0:v:0"]);
-        if (hasAudio) encode.AddRange(["-map", filtered ? "1:a:0" : "0:a:0?"]); else encode.Add("-an");
+        if (hasAudio) encode.AddRange(["-map", filtered ? "0:a:0" : "0:a:0?"]); else encode.Add("-an");
         encode.AddRange(["-vf", (filtered ? "setsar=1," : "") + "format=yuv420p" + encoding.FilterSuffix]);
         if (telemetry is not null) encode.AddRange(["-stats_mux_pre:v:0", telemetry.Output, "-stats_mux_pre_fmt:v:0", "{n} {ni} {tb} {pts}"]);
         encode.AddRange(DvdFfmpegArguments.EncodeHls(encoding));
@@ -104,10 +116,23 @@ sealed class DvdPlaybackPipeline : IDisposable
         return decode;
     }
 
-    private static async Task RelayVideo(Process decoder, Process encoder, CancellationToken token)
+    private static async Task RelayMedia(Process source, Process encoder, CancellationToken token)
     {
-        await decoder.StandardOutput.BaseStream.CopyToAsync(encoder.StandardInput.BaseStream, token);
+        await source.StandardOutput.BaseStream.CopyToAsync(encoder.StandardInput.BaseStream, token);
         encoder.StandardInput.Close();
+    }
+
+    private static async Task RenderVideo(SlangRenderer renderer, Stream source, DvdMediaBridge bridge, CancellationToken token)
+    {
+        await renderer.RunAsync(source, bridge.Video, token);
+        await bridge.CompleteVideoAsync(token);
+    }
+
+    private static async Task RelayAudio(TcpListener listener, DvdMediaBridge bridge, CancellationToken token)
+    {
+        using var connection = await listener.AcceptTcpClientAsync(token);
+        listener.Stop();
+        await bridge.ReadAudioAsync(connection.GetStream(), token);
     }
 
     private TcpListener Listen()
@@ -115,14 +140,6 @@ sealed class DvdPlaybackPipeline : IDisposable
         var listener = new TcpListener(IPAddress.Loopback, 0); listener.Start(1); listeners.Add(listener); return listener;
     }
     private static string Address(TcpListener listener) => $"tcp://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}";
-    private static async Task RelayAudio(TcpListener source, TcpListener destination, CancellationToken token)
-    {
-        using var input = await source.AcceptTcpClientAsync(token);
-        using var output = await destination.AcceptTcpClientAsync(token);
-        source.Stop(); destination.Stop();
-        await input.GetStream().CopyToAsync(output.GetStream(), token);
-        output.Client.Shutdown(SocketShutdown.Send);
-    }
     private Process Launch(string executable, IEnumerable<string> arguments, string purpose, bool stdout)
     {
         var start = new ProcessStartInfo(executable) { WorkingDirectory = directory, UseShellExecute = false,

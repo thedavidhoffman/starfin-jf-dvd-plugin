@@ -15,6 +15,18 @@ public sealed class ConfigurationController(DvdFfmpegDiscovery discovery) : Cont
 {
     public sealed record DiagnosticsSettings(bool Enabled);
 
+    [HttpGet("ActiveSessions")]
+    public IActionResult ActiveSessions([FromServices] Starfin.Dvd.Plugin.Playback.DvdSessionManager sessions,
+        [FromServices] MediaBrowser.Controller.Library.IUserManager users)
+    {
+        Response.Headers.CacheControl = "no-store";
+        var activity = sessions.ActiveSessions().Select(s => s with
+        {
+            UserName = s.UserId == Guid.Empty ? null : users.GetUserById(s.UserId)?.Username
+        }).ToArray();
+        return new JsonResult(new { sessions = activity }, LibraryStore.Json);
+    }
+
     [HttpGet("PlaybackDiagnostics")]
     public IActionResult PlaybackDiagnostics()
     {

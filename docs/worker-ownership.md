@@ -38,7 +38,12 @@ reuse cannot revive the original relationship. This avoids requiring
 `pidfd_open` on older kernels. Each worker gets its own process group and a
 parent-death SIGKILL tied to the supervisor, rather than a transient .NET
 thread. Normal worker exit and owner death terminate the group. Every playback
-stage uses supervision, including nested decoder, shader and encoder workers.
+stage uses supervision, including nested decoder, shader, media bridge and encoder workers.
+The filtered transport queues at most two raw media packets before the native
+bridge combines them into one NUT stream. Each producer explicitly finishes its
+track; malformed packets and interrupted producers fail the pipeline. Bridge
+exit and relay failures use the same pipeline monitor and teardown as the other
+workers, including cancellation and filter replacement.
 The supervisor also acts as a child subreaper to reap surviving descendants
 during normal cleanup. If it is itself killed, reaping adopted processes is the
 responsibility of the host/container init process.

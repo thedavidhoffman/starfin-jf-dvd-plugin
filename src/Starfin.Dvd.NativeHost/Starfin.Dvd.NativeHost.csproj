@@ -5,6 +5,8 @@
     <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable><TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
+    <Content Include="../../tools/decoder/win-x64/dvd-media-bridge.exe" Condition="Exists('../../tools/decoder/win-x64/dvd-media-bridge.exe') and $([MSBuild]::IsOSPlatform('Windows'))" Link="decoder/dvd-media-bridge.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="../../tools/decoder/linux-x64/dvd-media-bridge" Condition="Exists('../../tools/decoder/linux-x64/dvd-media-bridge') and $([MSBuild]::IsOSPlatform('Linux'))" Link="decoder/dvd-media-bridge" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../tools/decoder/win-x64/ffmpeg.exe" Condition="Exists('../../tools/decoder/win-x64/ffmpeg.exe') and $([MSBuild]::IsOSPlatform('Windows'))" Link="decoder/ffmpeg.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../tools/decoder/linux-x64/ffmpeg" Condition="Exists('../../tools/decoder/linux-x64/ffmpeg') and $([MSBuild]::IsOSPlatform('Linux'))" Link="decoder/ffmpeg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Compile Include="../Starfin.Dvd.Core/Encoding/DvdFilterCatalog.cs" Link="DvdFilterCatalog.cs" />

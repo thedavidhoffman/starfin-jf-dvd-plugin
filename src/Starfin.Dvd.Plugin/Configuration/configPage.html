@@ -136,13 +136,13 @@
                 <h2 id="starfinBetaHeading"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><circle cx="12" cy="7.5" r=".8" fill="currentColor" stroke="none"/></svg><span>DVD playback is in beta</span></h2>
                 <p>This feature is experimental. Compatibility varies by disc, and you may encounter issues with DVD menus, navigation, audio, subtitles, or playback. Some discs may not play correctly. Please report problems to help us improve the quality of this feature.</p>
             </aside>
-            <p>Choose where Jellyfin reads your DVDs. Watch them using the Starfin Roku client for Jellyfin.</p>
             <p><a class="sf-project-link" href="https://channelstore.roku.com/details/872d97aa0ce8da71a95734f7df45ca30:6de06d71e5e967932ed056d6292bd1ce/starfin" target="_blank" rel="noopener noreferrer">Get Starfin for Roku &#8599;</a></p>
             <p><a class="sf-project-link" href="https://github.com/thedavidhoffman/starfin-roku" target="_blank" rel="noopener noreferrer">Explore Starfin Roku on GitHub &#8599;</a></p>
             <p id="starfinDvdMessage" role="status" aria-live="polite"></p>
             <div class="starfin-tabs" role="tablist" aria-label="DVD configuration">
                 <button type="button" id="starfinLibrariesTab" class="starfin-tab" role="tab" aria-selected="true" aria-controls="starfinLibrariesPanel">Libraries</button>
                 <button type="button" id="starfinArtworkTab" class="starfin-tab" role="tab" aria-selected="false" aria-controls="starfinArtworkPanel" tabindex="-1">Artwork</button>
+                <button type="button" id="starfinSessionsTab" class="starfin-tab" role="tab" aria-selected="false" aria-controls="starfinSessionsPanel" tabindex="-1">Sessions</button>
                 <button type="button" id="starfinLogsTab" class="starfin-tab" role="tab" aria-selected="false" aria-controls="starfinLogsPanel" tabindex="-1">Logs</button>
                 <button type="button" id="starfinAboutTab" class="starfin-tab" role="tab" aria-selected="false" aria-controls="starfinAboutPanel" tabindex="-1">About</button>
             </div>
@@ -203,6 +203,18 @@
                     <button is="emby-button" type="button" id="librarySave" class="raised button-submit" disabled>Save changes</button>
                 </div>
             </dialog>
+            <section id="starfinSessionsPanel" role="tabpanel" aria-labelledby="starfinSessionsTab" hidden>
+                <h2>Active DVD Sessions</h2>
+                <p>DVD sessions refresh every five seconds while this tab is visible. Playback state reflects client reports; network buffering may not be reported. Disconnected clients remain listed until their sessions expire.</p>
+                <p id="starfinSessionsStatus" role="status" aria-live="polite">Loading sessions…</p>
+                <p id="starfinSessionsEmpty" hidden>No active DVD sessions.</p>
+                <div style="overflow-x:auto">
+                    <table id="starfinSessionsTable" hidden style="width:100%;border-collapse:collapse;text-align:left">
+                        <thead><tr><th scope="col">Client</th><th scope="col">User</th><th scope="col">Disc / title</th><th scope="col">State</th><th scope="col">Filter</th><th scope="col">Last activity</th></tr></thead>
+                        <tbody></tbody>
+                    </table>
+                </div>
+            </section>
             <section id="starfinArtworkPanel" role="tabpanel" aria-labelledby="starfinArtworkTab" hidden>
                 <h2>Artwork</h2>
                 <p>Choose the images shown in Starfin. Default artwork is used until you add your own.</p>
@@ -378,6 +390,83 @@
             });
         });
         page.addEventListener('pageshow', function () { select(tabs[0]); });
+    }());
+    </script>
+    <script type="text/javascript">
+    (function () {
+        'use strict';
+        var page = document.querySelector('#StarfinDvdConfigPage');
+        var panel = page.querySelector('#starfinSessionsPanel');
+        var table = page.querySelector('#starfinSessionsTable');
+        var body = table.querySelector('tbody');
+        var status = page.querySelector('#starfinSessionsStatus');
+        var empty = page.querySelector('#starfinSessionsEmpty');
+        var active = false, generation = 0, timer, request = null, loaded = false, names = null, lastSessions = null;
+        function visible() { return active && !panel.hidden && !document.hidden; }
+        function filterName(id) { return id ? (names && names[id] || id) : 'Not yet applied'; }
+        function render(sessions) {
+            var retained = new Set();
+            sessions.forEach(function (session) {
+                retained.add(session.sessionId);
+                var row = Array.from(body.rows).find(function (r) { return r.dataset.sessionId === session.sessionId; });
+                if (!row) {
+                    row = body.insertRow(); row.dataset.sessionId = session.sessionId;
+                    for (var i = 0; i < 6; i++) { var cell = row.insertCell(); cell.style.padding = '.8em .8em .8em 0'; cell.style.verticalAlign = 'top'; }
+                }
+                var client = session.client || {};
+                var device = client.deviceName || 'Unknown device';
+                var app = [client.client, client.version].filter(Boolean).join(' ');
+                var filter = filterName(session.selectedFilterId);
+                if (session.selectedFilterId !== session.appliedFilterId) filter += ' (applied: ' + filterName(session.appliedFilterId) + ')';
+                var labels = { preparing: 'Preparing', playing: 'Playing', paused: 'Paused', menu: 'DVD menu', still: 'Still frame' };
+                var values = [device + (app ? ' \u00b7 ' + app : ''),
+                    session.userName || 'Unknown user', session.discName + (session.titleNumber ? ' \u00b7 Title ' + session.titleNumber : ''),
+                    labels[session.state] || session.state, filter, new Date(session.lastActivityUtc).toLocaleString()];
+                values.forEach(function (value, i) { if (row.cells[i].textContent !== value) row.cells[i].textContent = value; });
+            });
+            Array.from(body.rows).forEach(function (row) { if (!retained.has(row.dataset.sessionId)) row.remove(); });
+            table.hidden = sessions.length === 0; empty.hidden = sessions.length !== 0;
+        }
+        async function refresh(ticket) {
+            var controller = new AbortController();
+            request = controller;
+            // Bound both the response and body read so a stalled connection cannot stop polling.
+            var deadline = setTimeout(function () { controller.abort(); }, 10000);
+            try {
+                var response = await fetch(ApiClient.getUrl('Starfin/Dvd/Configuration/ActiveSessions'), {
+                    signal: controller.signal, cache: 'no-store',
+                    headers: { Authorization: 'MediaBrowser Token="' + ApiClient.accessToken() + '"' }
+                });
+                if (!response.ok) throw new Error('Session request failed');
+                var result = await response.json();
+                if (ticket !== generation || !visible()) return;
+                if (!result || !Array.isArray(result.sessions)) throw new Error('Invalid session response');
+                lastSessions = result.sessions; render(lastSessions); loaded = true;
+                status.textContent = '';
+            } catch (error) {
+                if (ticket !== generation || !visible()) return;
+                status.textContent = loaded ? 'Session list may be out of date. Refresh failed; retrying automatically.' : 'Could not load sessions. Retrying automatically.';
+            } finally {
+                clearTimeout(deadline);
+                if (request === controller) request = null;
+                if (ticket === generation && visible()) timer = setTimeout(function () { refresh(ticket); }, 5000);
+            }
+        }
+        function sync() {
+            clearTimeout(timer); var ticket = ++generation;
+            if (request) { request.abort(); request = null; }
+            if (!visible()) return;
+            refresh(ticket);
+            if (!names) ApiClient.ajax({ type: 'GET', url: ApiClient.getUrl('Starfin/Dvd/Filters'), dataType: 'json' }).then(function (catalog) {
+                var filters = [catalog.noFilter].concat(catalog.categories.flatMap(function (c) { return c.filters; }));
+                names = {}; filters.forEach(function (filter) { names[filter.id] = filter.name; });
+                if (ticket === generation && visible() && lastSessions) render(lastSessions);
+            }).catch(function () { /* IDs remain useful if catalog discovery is unavailable. */ });
+        }
+        page.addEventListener('pageshow', function () { active = true; sync(); });
+        page.addEventListener('pagehide', function () { active = false; sync(); });
+        page.addEventListener('starfin-tabchange', sync);
+        document.addEventListener('visibilitychange', sync);
     }());
     </script>
     <script type="text/javascript">

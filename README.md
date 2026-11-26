@@ -258,10 +258,11 @@ flowchart TD
         Decode["Checkpoint-aware FFmpeg decoder: deinterlace and composite selected/forced subtitles"]
         Prepare["Scale and normalize frame rate; RGBA video frames"]
         Shader["slangfx / Vulkan: selected shader preset and its render passes"]
+        Bridge["Bounded media bridge: frame/sample timestamps, single NUT stream"]
         Encode["FFmpeg: H.264 video, AAC audio and HLS muxing"]
         HLS[("Session workspace: playlist and video segments")]
-        Decode -->|Filter enabled| Prepare --> Shader --> Encode
-        Decode -->|Filtered path: PCM audio bypasses shader| Encode
+        Decode -->|Filter enabled| Prepare --> Shader --> Bridge --> Encode
+        Decode -->|Filtered path: PCM audio bypasses shader| Bridge
         Decode -->|No filter: raw video + PCM audio in NUT transport| Encode
         Encode --> HLS
     end
@@ -276,6 +277,10 @@ flowchart TD
   CRT uses multiple shader passes; simpler presets can use one. Audio bypasses
   the shader. Encoding follows Jellyfin's configured hardware backend when
   available, with software fallback.
+- **Track endings:** Filtered video and audio share one NUT input to the encoder.
+  A two-packet queue and bounded mux interleaving let either track finish first
+  without blocking the other, dropping frames, or padding audio. The native
+  bridge uses the pinned FFmpeg libraries and existing process supervision.
 - **Timing and filter changes:** Native checkpoints are associated with decoder
   source locations and encoded output timing, accounting for DVD timestamp
   boundaries. A filter change restores a checkpoint and creates a replacement

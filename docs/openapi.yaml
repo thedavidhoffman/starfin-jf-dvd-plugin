@@ -16,6 +16,42 @@ security:
   -
     MediaBrowser: []
 paths:
+  "/Starfin/Dvd/Configuration/ActiveSessions":
+    get:
+      operationId: getActiveDvdSessions
+      tags: [Configuration]
+      summary: Read active plugin DVD sessions (administrator only)
+      description: >-
+        Requires elevated Jellyfin access. Returns only live plugin DVD sessions,
+        excluding stopped, failed and resource-released sessions. Reads do not
+        renew session leases. Disconnected clients remain until normal expiry.
+        State is server-observed, with playing requiring client startup acknowledgement;
+        encoding completion does not mean the client has finished playback.
+        Client labels are optional, untrusted diagnostic metadata captured at session
+        creation from Jellyfin authorization context, never ownership credentials.
+        User identity comes from authenticated Jellyfin identity. No tokens, source
+        paths, playback URLs or internal process information are returned.
+      responses:
+        "200":
+          description: Current snapshot; sessions may be empty
+          headers:
+            Cache-Control:
+              schema: { type: string }
+              example: no-store
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessions]
+                properties:
+                  sessions:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/DvdSessionActivity"
+        "401":
+          description: Authentication required
+        "403":
+          description: Elevated access required
   "/Starfin/Dvd/Filters":
     get:
       operationId: getDvdFilters
@@ -2143,6 +2179,28 @@ components:
       name: "Authorization"
       description: "Full Jellyfin header value, e.g. MediaBrowser Client=\"Starfin\", Device=\"Roku\", DeviceId=\"device-id\", Version=\"1.0\", Token=\"<token>\". Preserve on media/image requests. Session ownership is tied to the authenticated token."
   schemas:
+    DvdSessionActivity:
+      type: object
+      required: [sessionId, userId, client, discId, discName, state, selectedFilterId, lastActivityUtc]
+      properties:
+        sessionId: { type: string, format: uuid }
+        userId: { type: string, format: uuid, description: Authenticated user ID; empty GUID when unavailable }
+        userName: { type: [string, "null"], description: Current Jellyfin user name when the account exists }
+        client:
+          type: object
+          description: Optional client labels, bounded to 256 characters with control characters removed
+          properties:
+            deviceId: { type: [string, "null"] }
+            deviceName: { type: [string, "null"] }
+            client: { type: [string, "null"] }
+            version: { type: [string, "null"] }
+        discId: { type: string, format: uuid }
+        discName: { type: string }
+        titleNumber: { type: [integer, "null"], description: Authored DVD title number when known }
+        state: { type: string, enum: [preparing, playing, paused, menu, still] }
+        selectedFilterId: { type: string }
+        appliedFilterId: { type: [string, "null"], description: Applied effect; may differ while a change is pending }
+        lastActivityUtc: { type: string, format: date-time, description: Last session activity from client requests; dashboard polling does not update this }
     DvdFilter:
       type: object
       additionalProperties: false

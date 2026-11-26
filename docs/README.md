@@ -8,6 +8,7 @@ Public documentation for users and client developers:
 - [Plugin discovery](plugin-discovery.md)
 - [Artwork and image caching](artwork.md)
 - [Native DVD sessions](native-sessions.md)
+- [Active session dashboard and client diagnostics](active-sessions.md)
 - [Transport controls and duration](transport-controls.md)
 - [Return to last menu](return-to-menu.md)
 - [Automatic-action menu buttons](menu-auto-action.md)

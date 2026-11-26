@@ -92,6 +92,8 @@ if (args.Length == 1 && args[0] == "--diagnostic-child")
     Environment.Exit(23);
 }
 await PlaybackDiagnosticChecks.Run();
+await MediaBridgeChecks.Protocol();
+await MediaBridgeTransportChecks.Run();
 AudioStartupChecks.Run();
 DvdEngine.CheckPlaybackUnitBoundaries();
 await PlaybackBufferChecks.Run();
@@ -123,6 +125,8 @@ if (args.Length == 3 && args[0] == "--ffmpeg")
     await EncodingChecks.Run(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
 if (args.Length == 3 && args[0] == "--slang-transport")
     await SlangTransportChecks.Run(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
+if (args.Length == 3 && args[0] == "--media-bridge")
+    await MediaBridgeChecks.UnequalTracks(Path.GetFullPath(args[1]), Path.GetFullPath(args[2]));
 if (args.Length == 4 && args[0] is not ("--filter-menu" or "--filter-menu-output"))
 {
     // Explicit fixture inputs only; never discovers or touches installed data.

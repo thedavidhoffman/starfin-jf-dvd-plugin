@@ -1,3 +1,4 @@
+using static MediaProcessFixture;
 using System.Diagnostics;
 using Starfin.Dvd;
 
@@ -12,7 +13,7 @@ static class SlangTransportChecks
         {
             string name = pal ? "pal-silent-wide" : "ntsc-audio";
             string source = Path.Combine(root, name + ".vob");
-            await RunFfmpeg(ffmpeg, ["-y", "-f", "lavfi", "-i", $"color=c=black:size=720x{(pal ? 576 : 480)}:rate={(pal ? "25" : "30000/1001")},drawbox=color=white:t=fill:enable='between(t,2,3)+between(t,28,29)'",
+            await Ffmpeg(ffmpeg, ["-y", "-f", "lavfi", "-i", $"color=c=black:size=720x{(pal ? 576 : 480)}:rate={(pal ? "25" : "30000/1001")},drawbox=color=white:t=fill:enable='between(t,2,3)+between(t,28,29)'",
                 "-f", "lavfi", "-i", "aevalsrc=exprs='if(between(t,2,3)+between(t,28,29),0.2*sin(2*PI*440*t),0)':s=48000", "-t", pal ? "12" : "32", "-c:v", "mpeg2video", "-b:v", "2000k", "-c:a", "ac3", "-f", "vob", source]);
             string dir = Path.Combine(root, name); Directory.CreateDirectory(dir);
             int[] ids;
@@ -25,7 +26,7 @@ static class SlangTransportChecks
                 while ((count = await input.ReadAsync(buffer, timeout.Token)) > 0)
                     await output.WriteAsync(buffer.AsMemory(0, count), timeout.Token);
                 ids = output.PipelineProcessIds;
-                NativeChecks.Expect(output.UsesRenderer && ids.Length == 3, name + " starts all Slang stages after audio discovery");
+                NativeChecks.Expect(output.UsesRenderer && ids.Length == 4, name + " starts decoder, shader, media bridge and encoder after audio discovery");
                 var watch = Stopwatch.StartNew();
                 bool ready;
                 while (!(ready = output.Ready()) && watch.Elapsed < TimeSpan.FromSeconds(30)) await Task.Delay(100, timeout.Token);
@@ -36,10 +37,10 @@ static class SlangTransportChecks
             NativeChecks.Expect(ids.All(Exited), name + " cleans all processes");
             string playlist = Path.Combine(dir, "index.m3u8");
             NativeChecks.Expect(File.ReadAllText(playlist).Contains("#EXT-X-ENDLIST"), name + " finishes playlist");
-            await RunFfmpeg(ffmpeg, ["-i", playlist, "-f", "null", "-"]);
+            await Ffmpeg(ffmpeg, ["-i", playlist, "-f", "null", "-"]);
             if (!pal)
             {
-                string timing = await RunFfmpeg(ffmpeg, ["-loglevel", "info", "-i", playlist,
+                string timing = await Ffmpeg(ffmpeg, ["-loglevel", "info", "-i", playlist,
                     "-vf", "setpts=PTS-STARTPTS,crop=iw/2:ih/2,blackdetect=d=0.1:pix_th=0.2:pic_th=0.98",
                     "-af", "asetpts=PTS-STARTPTS,silencedetect=n=-35dB:d=0.1", "-f", "null", "-"]);
                 File.WriteAllText(Path.Combine(dir, "timing.log"), timing);
@@ -52,9 +53,9 @@ static class SlangTransportChecks
             }
             Console.WriteLine("NEWPIXIE PASS " + name);
         }
-        foreach (bool killShader in new[] { false, true })
+        foreach (string failure in new[] { "cancelled", "shader-failure", "bridge-failure" })
         {
-            string dir = Path.Combine(root, killShader ? "shader-failure" : "cancelled"); Directory.CreateDirectory(dir);
+            string dir = Path.Combine(root, failure); Directory.CreateDirectory(dir);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
             int[] ids;
             using (var output = new DvdTranscoder(ffmpeg, dir, 0, 0, timeout.Token, encoding: plan, filterId: "newpixie", bufferedPlayback: true))
@@ -62,7 +63,12 @@ static class SlangTransportChecks
                 await output.WriteAsync(await File.ReadAllBytesAsync(Path.Combine(root, "ntsc-audio.vob")), timeout.Token);
                 ids = output.PipelineProcessIds;
                 while (!output.Ready()) await Task.Delay(50, timeout.Token);
-                if (killShader) { using var shader = Process.GetProcessById(ids[^1]); shader.Kill(); shader.WaitForExit(); }
+                if (failure != "cancelled")
+                {
+                    string stage = failure == "bridge-failure" ? "DVD media bridge" : "Slang renderer";
+                    using var worker = Process.GetProcessById(output.PipelineWorkers[stage]);
+                    worker.Kill(); worker.WaitForExit();
+                }
                 else timeout.Cancel();
                 bool failed = false;
                 try { await output.CompleteAsync(timeout.Token); }
@@ -76,9 +82,9 @@ static class SlangTransportChecks
     {
         string silent = Path.Combine(root, "half-second-silent.vob");
         string audible = Path.Combine(root, "half-second-audio.vob");
-        await RunFfmpeg(ffmpeg, ["-y", "-f", "lavfi", "-i", "color=c=blue:size=720x480:rate=30000/1001",
+        await Ffmpeg(ffmpeg, ["-y", "-f", "lavfi", "-i", "color=c=blue:size=720x480:rate=30000/1001",
             "-t", "0.5005", "-an", "-c:v", "mpeg2video", "-f", "vob", silent]);
-        await RunFfmpeg(ffmpeg, ["-y", "-f", "lavfi", "-i", "color=c=blue:size=720x480:rate=30000/1001",
+        await Ffmpeg(ffmpeg, ["-y", "-f", "lavfi", "-i", "color=c=blue:size=720x480:rate=30000/1001",
             "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-t", "0.5005",
             "-c:v", "mpeg2video", "-c:a", "ac3", "-f", "vob", audible]);
         foreach (string filter in new[] { "none", "newpixie" })
@@ -110,7 +116,7 @@ static class SlangTransportChecks
                 .Sum(l => double.Parse(l[8..].TrimEnd(',', '\r'), System.Globalization.CultureInfo.InvariantCulture));
             NativeChecks.Expect(text.Contains("#EXT-X-ENDLIST") && !text.Contains("#EXT-X-TARGETDURATION:0"), name + " publishes finite short playlist");
             NativeChecks.Expect(Math.Abs(duration - 0.5005) < 0.08, name + " preserves short title duration");
-            string decoded = await RunFfmpeg(ffmpeg, ["-loglevel", "info", "-i", playlist, "-f", "null", "-"]);
+            string decoded = await Ffmpeg(ffmpeg, ["-loglevel", "info", "-i", playlist, "-f", "null", "-"]);
             NativeChecks.Expect(decoded.Contains("Audio:") == (source == audible), name + " actual audio presence is preserved");
             NativeChecks.Expect(ids.All(Exited), name + " releases workers");
         }
@@ -131,22 +137,5 @@ static class SlangTransportChecks
         try { await waiting.CompleteAsync(cancellation.Token); }
         catch (OperationCanceledException) { stopped = true; }
         NativeChecks.Expect(stopped && waiting.PipelineProcessIds.Length == 0, "Cancellation during audio discovery launches no workers");
-    }
-    private static bool Exited(int id)
-    {
-        try { using var process = Process.GetProcessById(id); return process.HasExited; } catch (ArgumentException) { return true; }
-    }
-    private static async Task<string> RunFfmpeg(string ffmpeg, string[] args)
-    {
-        var start = new ProcessStartInfo(ffmpeg) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
-        start.ArgumentList.Add("-hide_banner"); start.ArgumentList.Add("-loglevel"); start.ArgumentList.Add("error");
-        foreach (string arg in args) start.ArgumentList.Add(arg);
-        using var p = Process.Start(start)!; var errors = p.StandardError.ReadToEndAsync();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-        try { await p.WaitForExitAsync(timeout.Token); }
-        finally { if (!p.HasExited) p.Kill(true); }
-        string diagnostic = await errors;
-        NativeChecks.Expect(p.ExitCode == 0, "FFmpeg succeeds: " + diagnostic);
-        return diagnostic;
     }
 }

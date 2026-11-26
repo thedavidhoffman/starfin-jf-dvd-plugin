@@ -10,12 +10,15 @@ if ((Get-FileHash -LiteralPath $archive).Hash -ne $lock.sha256) { throw 'Checkpo
 $output = Join-Path $source $Runtime
 $binary = Join-Path $output $(if ($Runtime -eq 'win-x64') { 'ffmpeg.exe' } else { 'ffmpeg' })
 $recordPath = Join-Path $output 'build.json'
-if ((Test-Path $recordPath) -and (Test-Path $binary)) {
+$bridge = Join-Path $output $(if ($Runtime -eq 'win-x64') { 'dvd-media-bridge.exe' } else { 'dvd-media-bridge' })
+if ((Test-Path $recordPath) -and (Test-Path $binary) -and (Test-Path $bridge)) {
     $record = Get-Content $recordPath -Raw | ConvertFrom-Json
     if ($record.executableSha256 -eq (Get-FileHash $binary).Hash -and
         $record.patchSha256 -eq (Get-FileHash (Join-Path $source 'patch-telemetry.py')).Hash -and
         $record.buildScriptSha256 -eq (Get-FileHash (Join-Path $PSScriptRoot 'decoder/build.sh')).Hash -and
-        $record.source.sha256 -eq $lock.sha256) { return }
+        $record.source.sha256 -eq $lock.sha256 -and $record.bridgeAbi -eq 1 -and
+        $record.bridgeSha256 -eq (Get-FileHash $bridge).Hash -and
+        $record.bridgeSourceSha256 -eq (Get-FileHash (Join-Path $source 'media-bridge.c')).Hash) { return }
 }
 New-Item -ItemType Directory -Force $output | Out-Null
 docker build -t starfin-checkpoint-decoder:1 (Join-Path $PSScriptRoot 'decoder')

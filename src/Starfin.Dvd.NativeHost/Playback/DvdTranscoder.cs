@@ -30,6 +30,7 @@ sealed class DvdTranscoder : IDisposable
     private CheckpointTelemetry? telemetry;
     private bool CanRetry => !published && encoding.Hardware;
     internal int[] PipelineProcessIds => pipeline?.ProcessIds ?? (Process is null ? [] : [Process.Id]);
+    internal IReadOnlyDictionary<string, int> PipelineWorkers => pipeline?.WorkerProcessIds ?? new Dictionary<string, int>();
     internal bool UsesRenderer => pipeline?.UsesRenderer == true;
     public bool UsedSoftwareFallback { get; private set; }
     internal const int ReplayLimit = 16 * 1024 * 1024;

@@ -32,12 +32,22 @@ fi
 grep -qx '#define CONFIG_DVDSUB_PARSER 1' config_components.h
 make -j4 > /out/build.log 2>&1
 cp "$executable" /out/
+cp /repo/tools/decoder/media-bridge.c tools/starfin_media_bridge.c
+cat >> Makefile <<'MAKE'
+
+tools/starfin_media_bridge$(EXESUF): tools/starfin_media_bridge.o $(FF_DEP_LIBS)
+	$(call LINK,$(LDFLAGS) $(LDEXEFLAGS) $(LD_O) tools/starfin_media_bridge.o $(FF_EXTRALIBS))
+MAKE
+make -j4 "tools/starfin_media_bridge${executable#ffmpeg}" >> /out/build.log 2>&1
+cp "tools/starfin_media_bridge${executable#ffmpeg}" "/out/dvd-media-bridge${executable#ffmpeg}"
 mkdir -p /out/sources
 cp /repo/tools/decoder/sources/ffmpeg-d838f9f9ae.tar.gz /repo/tools/decoder/patch-telemetry.py /repo/tools/decoder/source.lock.json /repo/scripts/decoder/build.sh /repo/scripts/decoder/Dockerfile /out/sources/
 cp COPYING.LGPLv2.1 /out/LICENSE.txt
+cp /repo/tools/decoder/media-bridge.c /out/sources/
 python3 - "$rid" "$executable" <<'PY'
 import hashlib,json,pathlib,sys,subprocess
 root=pathlib.Path('/out'); sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 record=dict(runtime=sys.argv[1],executableSha256=sha(root/sys.argv[2]),source=json.loads((root/'sources/source.lock.json').read_text()),patchSha256=sha(root/'sources/patch-telemetry.py'),buildScriptSha256=sha(root/'sources/build.sh'),telemetryAbi=2)
+record.update(bridgeAbi=1,bridgeSourceSha256=sha(root/'sources/media-bridge.c'),bridgeSha256=sha(root/('dvd-media-bridge'+('.exe' if sys.argv[1]=='win-x64' else ''))))
 (root/'build.json').write_text(json.dumps(record,indent=2)+'\n')
 PY

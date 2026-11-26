@@ -55,7 +55,7 @@ public sealed partial class DvdSessionManager : IDisposable
         timer = new Timer(_ => SafeSweep(), null, 10000, 10000);
         stopping = lifetime.ApplicationStopping.Register(Dispose);
     }
-    public object Start(string owner, string discId, Guid requestId, Guid userId = default, string startMode = "normal", string? filterId = null)
+    public object Start(string owner, string discId, Guid requestId, Guid userId = default, string startMode = "normal", string? filterId = null, DvdClientIdentity? client = null)
     {
         filterId ??= "none";
         if (!Starfin.Dvd.DvdFilterCatalog.Contains(filterId)) throw Error(400, "invalid-filter", "Select a filter from the DVD filter catalog.");
@@ -77,6 +77,7 @@ public sealed partial class DvdSessionManager : IDisposable
                 if (!Available) throw Error(503, "native-unavailable", "Native DVD helper is unavailable.");
                 if (sessions.Values.Count(x => !x.ResourcesReleased) >= 2) throw Error(429, "session-limit", "At most two DVD sessions may be open.");
                 session = new(requestId, owner, discId, Path.Combine(root, requestId.ToString("N")));
+                session.Client = client ?? DvdClientIdentity.Unknown;
                 session.SelectedFilter = session.InitialFilter = filterId;
                 session.UserId = userId; session.StartMode = startMode; session.ResumeInitial = startMode == "resume";
                 // Reserve capacity without doing disk/process work under the registry lock.
@@ -462,6 +463,7 @@ public sealed partial class DvdSessionManager : IDisposable
         public Task? Observers;
         public Guid Id = id;
         public Guid UserId;
+        public DvdClientIdentity Client = DvdClientIdentity.Unknown;
         public string StartMode = "normal", BookmarkStatus = "unavailable";
         public bool BookmarkStarted, ResumeInitial, NaturalCompletion, CheckpointEligible;
         public Guid? BookmarkPlayback;

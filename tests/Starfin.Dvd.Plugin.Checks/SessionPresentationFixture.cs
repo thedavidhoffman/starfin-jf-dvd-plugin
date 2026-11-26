@@ -25,6 +25,12 @@ sealed class SessionPresentationFixture : IDisposable
     }
 
     public object? Get(string name) => SessionType.GetField(name)!.GetValue(session);
+    public DvdSessionActivity? Activity() => (DvdSessionActivity?)Invoke(Manager, "Activity", [session]);
+    public void Register(DvdSessionManager manager, bool add)
+    {
+        var sessions = (System.Collections.IDictionary)Manager.GetField("sessions", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(manager)!;
+        if (add) sessions.Add(Get("Id")!, session); else sessions.Remove(Get("Id")!);
+    }
     public void Set(string name, object? value) => SessionType.GetField(name)!.SetValue(session, value);
     public static object Record(string name, params object?[] args) => Activator.CreateInstance(Nested(name), args)!;
     private static Type Nested(string name) => Manager.GetNestedType(name, BindingFlags.NonPublic)!;

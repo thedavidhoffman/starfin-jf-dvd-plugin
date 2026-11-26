@@ -23,7 +23,7 @@ build = dict(checkpointAbi=1, libdvdnav='7.0.0', runtime='linux-x64',
     extensionSha256=hashlib.sha256((root / 'tools/dvdnav/checkpoint.c').read_bytes()).hexdigest(),
     executableSha256=hashlib.sha256((stage / 'dvdnav/libdvdnav.so.4').read_bytes()).hexdigest())
 (stage / 'dvdnav/checkpoint-build.json').write_text(json.dumps(build, indent=2) + '\n')
-for name in ['Starfin.Dvd.NativeHost', '../ffmpeg/ffmpeg', '../ffmpeg/ffmpeg.bin', 'slangfx/slangfx', 'slangfx/slangfx.bin']:
+for name in ['Starfin.Dvd.NativeHost', '../ffmpeg/ffmpeg', '../ffmpeg/ffmpeg.bin', 'slangfx/slangfx', 'slangfx/slangfx.bin', 'decoder/ffmpeg', 'decoder/dvd-media-bridge']:
     (stage / 'dvdnav' / name).chmod(0o755)
 archive = Path('/out/Starfin.Dvd.Plugin-linux-x64.alpha.0.1.zip')
 with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED) as z:

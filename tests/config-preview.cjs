@@ -38,6 +38,7 @@ if(location.search.includes('empty'))fixture.catalog.libraries=[];
 window.ApiClient={getUrl:p=>'/'+p,accessToken:()=> 'preview-only',getJSON:async()=>({Path:'X:\\\\'}),getDrives:async()=>[],ajax:async o=>{
  previewRequests.push(o);let p=o.url;
  if(p.endsWith('/About'))return ${JSON.stringify(about)};
+ if(p.endsWith('/Filters'))return {noFilter:{id:'none',name:'None'},categories:[]};
  if(p.endsWith('/Libraries')&&o.type==='PUT'){fixture.catalog.libraries=JSON.parse(o.data).map((x,i)=>({...x,id:x.id==='00000000-0000-0000-0000-000000000000'?'saved-'+i:x.id,name:x.path.split(/[\\\\/]/).pop(),enabled:true,discs:[]}));return [];}
  if(p.endsWith('/Libraries'))return JSON.parse(JSON.stringify({...fixture,dataPath:'preview data',scan:previewScan}));
  if(p.endsWith('/Scan'))return previewScan={state:'running',running:true,jobId:'job',libraryId:fixture.catalog.libraries[0].id,stage:'Scanning disc',processed:1,total:9};
@@ -53,6 +54,10 @@ addEventListener('DOMContentLoaded',()=>document.querySelector('#StarfinDvdConfi
 `;
 const css = `<style>body{margin:0;background:#141416;color:#eee;font:15px system-ui} .content-primary{padding:24px 30px} h1{font-size:28px}button,input{font:inherit}button.raised{border:0;border-radius:5px;background:#33363a;color:#eee;padding:10px 15px;margin:5px 5px 5px 0;cursor:pointer}button.button-submit{background:#00a4dc;color:#fff}button:disabled{opacity:.45;cursor:default}.inputContainer{margin:15px 0}.inputLabel{display:block}input{background:#282a30;color:#eee;border:1px solid #666;padding:8px}dialog{color:#eee;background:#25262b;border:1px solid #666;border-radius:8px;padding:24px}#previewLabel{padding:8px 30px;background:#222;color:#aaa;font-size:12px}</style>`;
 const server = http.createServer((req,res)=>{
+    if(req.url === '/Starfin/Dvd/Configuration/ActiveSessions') {
+        if(req.headers.authorization !== 'MediaBrowser Token="preview-only"') { res.writeHead(401); res.end(); return; }
+        res.setHeader('Content-Type','application/json'); res.end(JSON.stringify({sessions:[]})); return;
+    }
     const match=req.url.match(/^\/poster\/(\d+)/);
     if(match){if(req.headers.authorization!=='MediaBrowser Token="preview-only"'){res.writeHead(401);res.end();return;}const file=posters[names[+match[1]]];if(file&&fs.existsSync(file)){res.setHeader('Content-Type',file.endsWith('.png')?'image/png':'image/jpeg');res.end(fs.readFileSync(file));return;}res.writeHead(404);res.end();return;}
     res.setHeader('Content-Type','text/html; charset=utf-8');
