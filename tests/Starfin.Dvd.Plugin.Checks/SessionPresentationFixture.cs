@@ -71,7 +71,7 @@ sealed class SessionPresentationFixture : IDisposable
         var menuId = Guid.NewGuid();
         Set("MenuInstance", menuId);
         Set("AutomaticContinuation", Record("AutomaticContinuationView", Guid.NewGuid(), DateTimeOffset.UtcNow.AddSeconds(10)));
-        Set("MenuContinuation", Record("MenuContinuationView", menuId, "scheduled"));
+        Set("MenuContinuation", Record("MenuContinuationView", menuId, "scheduled", 0L));
     }
 
     public void Dispose() => ((SemaphoreSlim)Get("CommandGate")!).Dispose();

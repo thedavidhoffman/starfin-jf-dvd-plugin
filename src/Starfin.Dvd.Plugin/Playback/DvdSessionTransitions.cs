@@ -126,13 +126,13 @@ public sealed partial class DvdSessionManager
             ? new(continuation.GetProperty("timerId").GetGuid(), continuation.GetProperty("expiresUtc").GetDateTimeOffset())
             : null;
         // Only publish an evaluation for this menu instance, consistent with its
-        // timer. A completed evaluation without a timer is waiting for input.
+        // timer. Evaluated menus can await client presentation or user input.
         s.MenuContinuation = s.State == "menu" && s.MenuInstance is Guid currentMenu &&
             value.TryGetProperty("menuContinuation", out var evaluation) && evaluation.ValueKind == JsonValueKind.Object &&
             evaluation.GetProperty("menuInstance").GetGuid() == currentMenu &&
             evaluation.GetProperty("state").GetString() is string evaluationState &&
-            (evaluationState is "pending" or "waitingForInput" && s.AutomaticContinuation == null ||
+            (evaluationState is "pending" or "awaitingPresentation" or "waitingForInput" && s.AutomaticContinuation == null ||
              evaluationState == "scheduled" && s.AutomaticContinuation != null)
-            ? new(currentMenu, evaluationState) : null;
+            ? new(currentMenu, evaluationState, evaluation.TryGetProperty("selectionSequence", out var sequence) ? sequence.GetInt64() : 0) : null;
     }
 }

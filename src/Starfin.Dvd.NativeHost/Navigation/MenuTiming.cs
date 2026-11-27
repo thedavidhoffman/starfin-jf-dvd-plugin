@@ -7,23 +7,44 @@ sealed partial class DvdEngine
     private AutomaticContinuation? automaticContinuation => pendingMenu?.Descriptor;
     private sealed record AutomaticContinuation(Guid timerId, DateTimeOffset expiresUtc);
     private string? menuContinuationState;
-    private sealed record MenuContinuationStatus(Guid menuInstance, string state);
+    private sealed record MenuContinuationStatus(Guid menuInstance, string state, long selectionSequence);
     private MenuContinuationStatus? menuContinuation => state == "menu" && menuInstance is Guid id && menuContinuationState is string status
-        ? new(id, status) : null;
+        ? new(id, status, menuPresentation?.Sequence ?? 0) : null;
     private bool openingMenuPresentation;
+    private MenuPresentation menuPresentation = new(false);
+
+    // A menu instance owns one presentation clock. Selection changes replace
+    // lookahead, never the clock; a retry must not extend the authored interval.
+    private sealed class MenuPresentation(bool startup)
+    {
+        internal bool Startup { get; } = startup;
+        internal long Sequence { get; set; }
+        internal Stopwatch? Clock { get; private set; }
+        private TimeSpan initialElapsed;
+        internal DateTimeOffset? StartedUtc { get; private set; }
+        internal TimeSpan Elapsed => initialElapsed + (Clock?.Elapsed ?? TimeSpan.Zero);
+        internal void Present(double elapsedSeconds)
+        {
+            if (Clock != null) return;
+            initialElapsed = TimeSpan.FromSeconds(elapsedSeconds);
+            StartedUtc = DateTimeOffset.UtcNow - initialElapsed;
+            Clock = Stopwatch.StartNew();
+        }
+    }
     private sealed record MenuContinuation(nint Handle, Point Next, TimeSpan Delay, bool Startup);
 
     // One owner couples the timeout with its duplicated VM. Cancellation frees
     // that VM once; expiry transfers it to active playback instead. Keeping the
     // task here also lets shutdown join cancelled work instead of abandoning it.
-    private sealed class PendingMenuContinuation(MenuContinuation continuation, DateTimeOffset deadline,
+    private sealed class PendingMenuContinuation(MenuContinuation continuation, DateTimeOffset? deadline,
         Action<nint> release) : IDisposable
     {
         private readonly CancellationTokenSource cancellation = new();
         private nint snapshot = continuation.Handle;
         private int disposed;
         internal MenuContinuation Continuation { get; } = continuation;
-        internal AutomaticContinuation Descriptor { get; } = new(Guid.NewGuid(), deadline);
+        internal AutomaticContinuation? Descriptor { get; private set; } = deadline is {} end ? new(Guid.NewGuid(), end) : null;
+        internal void SetDeadline(DateTimeOffset deadline) => Descriptor ??= new(Guid.NewGuid(), deadline);
         internal Task Completion { get; private set; } = Task.CompletedTask;
         internal void Start(Func<CancellationToken, Task> run) => Completion = run(cancellation.Token);
         internal nint TakeSnapshot()
@@ -50,7 +71,7 @@ sealed partial class DvdEngine
         return previous?.Completion ?? Task.CompletedTask;
     }
 
-    private void ScheduleMenuContinuation(Point first, int selected, DateTimeOffset shownUtc, Stopwatch shown, CancellationToken token = default)
+    private void ScheduleMenuContinuation(Point first, int selected, CancellationToken token = default)
     {
         // Probe only a duplicate. Buttons and checkpoints keep the original VM at
         // the displayed NAV until either a command or the authored deadline wins.
@@ -68,14 +89,63 @@ sealed partial class DvdEngine
             Emit(new { state, menuInstance, menuContinuationEvaluated = true, menu = MenuEvent(first, selected) });
             return;
         }
-        var scheduled = new PendingMenuContinuation(continuation, shownUtc + continuation.Delay, h => Native.dvdnav_free_dup(h));
+        var scheduled = new PendingMenuContinuation(continuation, null, h => Native.dvdnav_free_dup(h));
         pendingMenu = scheduled;
-        menuContinuationState = "scheduled";
+        StartPresentedMenuTimer(scheduled);
         // Scheduling finishes after the initial menu publication. Republish the
         // same menu instance so the server exposes timing with a new revision.
         Emit(new { state, menuInstance, menuContinuationEvaluated = true, menu = MenuEvent(first, selected) });
-        Console.Error.WriteLine($"Timed menu continuation scheduled in {continuation.Delay.TotalSeconds:F3} seconds.");
-        scheduled.Start(token => ContinueMenuAfterDelay(scheduled, continuation.Delay - shown.Elapsed, token));
+    }
+
+    private void StartPresentedMenuTimer(PendingMenuContinuation scheduled)
+    {
+        if (menuPresentation.StartedUtc is not {} started)
+        {
+            menuContinuationState = "awaitingPresentation";
+            return;
+        }
+        if (scheduled.Descriptor != null) return;
+        scheduled.SetDeadline(started + scheduled.Continuation.Delay);
+        menuContinuationState = "scheduled";
+        var remaining = scheduled.Continuation.Delay - menuPresentation.Elapsed;
+        scheduled.Start(token => ContinueMenuAfterDelay(scheduled, remaining, token));
+    }
+
+    private Task SynchronizeMenu(System.Text.Json.JsonElement command)
+    {
+        // Do not reinterpret a delayed report against a replacement menu, even
+        // when the DVD reuses the same artwork and button numbers.
+        if (state != "menu" || command.GetProperty("menuInstance").GetGuid() != menuInstance ||
+            command.GetProperty("generation").GetInt64() != generation || displayedMenu is not {} first)
+            return Task.CompletedTask;
+        long sequence = command.GetProperty("menuSequence").GetInt64();
+        if (sequence <= menuPresentation.Sequence) return Task.CompletedTask;
+        int button = command.GetProperty("button").GetInt32();
+        if (first.Navigation?.Buttons.Any(b => b.Group == 1 && b.Number == button) != true)
+            return Task.CompletedTask;
+        Check(Native.dvdnav_get_current_highlight(handle, out int selected));
+        menuPresentation.Sequence = sequence;
+        if (command.TryGetProperty("positionSeconds", out var elapsed) && elapsed.ValueKind == System.Text.Json.JsonValueKind.Number)
+        {
+            double seconds = elapsed.GetDouble();
+            if (double.IsFinite(seconds) && seconds is >= 0 and <= 3600) menuPresentation.Present(seconds);
+        }
+        Task cancelled = Task.CompletedTask;
+        if (selected != button)
+        {
+            cancelled = CancelMenuTimer();
+            Check(Native.dvdnav_button_select(handle, Native.dvdnav_get_current_nav_pci(handle), button));
+            // Postcommands may inspect the highlighted-button register. Re-run
+            // lookahead from the current VM, not the previously advanced copy.
+            menuContinuationState = "pending";
+            ScheduleMenuContinuation(first, button);
+        }
+        else
+        {
+            if (pendingMenu != null) StartPresentedMenuTimer(pendingMenu);
+            Emit(new { state, menuInstance, menu = MenuEvent(first, button) });
+        }
+        return cancelled;
     }
 
     private bool CanCompleteMenuEvaluation(Guid? expectedInstance, long expectedGeneration, CancellationToken token = default) =>
@@ -164,7 +234,7 @@ sealed partial class DvdEngine
                 {
                     if (!double.IsFinite(seconds) || seconds <= 0 || seconds > 600) return null;
                     if (RepeatsInteractiveMenu(first, next, watch)) return null;
-                    return new(probe.Detach(), next, TimeSpan.FromSeconds(seconds), openingMenuPresentation);
+                    return new(probe.Detach(), next, TimeSpan.FromSeconds(seconds), menuPresentation.Startup);
                 }
                 if (!seen.Add(next.Sector))
                 {

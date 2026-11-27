@@ -39,7 +39,9 @@ including inconclusive or exhausted probes; it does not claim the disc author
 intended an indefinite menu. Session expiration, shutdown, or failure can still
 end the session. Heartbeats and status polls do not navigate the DVD.
 
-When the probe finds an authored continuation, state and timer publish atomically:
+When the probe finds an authored continuation before client presentation, it
+publishes `awaitingPresentation` with a null timer. After presentation is
+acknowledged, state and timer publish atomically:
 
 ```json
 {
@@ -57,14 +59,58 @@ When the probe finds an authored continuation, state and timer publish atomicall
 }
 ```
 
-The deadline remains anchored to initial server publication. It is not extended
-by evaluation, polling, or client rendering. Timer identity stays stable until
-navigation or cancellation. Button commands and timer expiry remain serialized;
+The deadline is anchored to the first presentation acknowledgment, less the
+client's reported elapsed visible time. Network transit can delay this estimate;
+client UTC clocks are not used. Repeated acknowledgments do not restart the clock.
+Changing selection replaces native lookahead and its timer identity while retaining
+the presentation origin. Button commands and timer expiry remain serialized;
 only the winner may navigate the displayed menu.
+
+## Selection and presentation reports
+
+Servers advertise `capabilities.menuSynchronization: true`. Send `menuState` to
+the existing command endpoint, using a fresh request ID and a monotonically
+increasing `menuSequence` scoped to `menuInstance`:
+
+```json
+{
+  "requestId": "<UUID>", "action": "menuState",
+  "menuInstance": "90f7f1c2-9792-449f-ab8a-c1fa307cb319",
+  "menuSequence": 1, "button": 3, "positionSeconds": 0.25
+}
+```
+
+`button` is the currently highlighted button, not an activation. Omit
+`positionSeconds` until the menu is visible; afterward it means elapsed seconds
+since this menu was first presented (not an HLS timestamp). Report it on the first
+presentation acknowledgment and subsequent selection reports, capped at 3600.
+The authored continuation limit remains 600 seconds. Animated menus acknowledge
+after actual frame progress; still fallbacks acknowledge when revealed. Later
+buffering does not pause this presentation clock. Timed overlays and continuous
+video-position synchronization remain outside this contract.
+
+Reports are menu-instance guarded rather than revision guarded. Old instances
+return 409; the native engine ignores duplicate/out-of-order sequences and checks
+its generation again. `menuContinuation.selectionSequence` reports the highest
+sequence applied by the native engine. The HTTP response can precede that event;
+poll until the sequence is acknowledged or the menu changes. Retry delivery with
+the original request ID/body; coalesce only unsent reports.
+
+Selection updates the native highlighted-button register and refreshes lookahead
+from the unadvanced VM. It does not execute a button command. Directional
+auto-action remains a single `button` activation. Normal highlighting stays local
+and responsive while reports are in flight; older selection snapshots must not
+undo newer local input. A new menu instance restores the native selection.
+
+No presentation acknowledgment means no timed transition. There is no fabricated
+server-side presentation timeout; normal session expiry and shutdown release the
+parked VM. Deploy the coordinated Roku client with this backend for timed menus.
 
 Frontend guidance:
 
 - While `pending`, continue short status polling until evaluation completes.
+- While `awaitingPresentation`, reveal the menu and send its presentation report.
+  Poll outstanding reports until `selectionSequence` acknowledges them.
 - While `waitingForInput`, stop aggressive polling; retain session heartbeats and
   refresh after commands as usual.
 - While `scheduled`, use `expiresUtc - serverTimeUtc` to arrange a status refresh

@@ -71,7 +71,7 @@ sealed partial class DvdEngine
         {
             Console.SetOut(emitted);
             // Unsupported probe domain returns no continuation, just like exhausted or inconclusive lookahead.
-            engine.ScheduleMenuContinuation(new Point(7, [], 0, 1, 2, 1), 1, DateTimeOffset.UtcNow, System.Diagnostics.Stopwatch.StartNew());
+            engine.ScheduleMenuContinuation(new Point(7, [], 0, 1, 2, 1), 1);
         }
         finally { Console.SetOut(originalOutput); }
         NativeChecks.Expect(engine.lastEvent != null && !engine.lastEvent.ContainsKey("menuContinuationEvaluated") &&
@@ -88,6 +88,66 @@ sealed partial class DvdEngine
         engine.menuContinuationState = "waitingForInput"; engine.state = "failed";
         NativeChecks.Expect(engine.menuContinuation == null, "Failure does not expose stale menu evaluation");
         await CheckMenuTimerOwnership();
+        await CheckPresentationGatedMenuTimer();
+        await CheckObsoleteMenuReports();
+    }
+
+    private static async Task CheckPresentationGatedMenuTimer()
+    {
+        var engine = (DvdEngine)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(DvdEngine));
+        engine.menuPresentation = new(true);
+        var point = new Point(7, [], 0, 0, 4, 1);
+        int released = 0;
+        var initial = new PendingMenuContinuation(new((nint)123, point, TimeSpan.FromMinutes(2), true), null, _ => released++);
+        engine.pendingMenu = initial;
+        engine.StartPresentedMenuTimer(initial);
+        NativeChecks.Expect(initial.Descriptor == null && initial.Completion.IsCompleted && engine.menuContinuationState == "awaitingPresentation",
+            "Publication does not start a timed menu before the client sees it");
+        engine.menuPresentation.Present(5);
+        var origin = engine.menuPresentation.StartedUtc;
+        engine.StartPresentedMenuTimer(initial);
+        var deadline = initial.Descriptor!.expiresUtc;
+        NativeChecks.Expect(deadline == origin + TimeSpan.FromMinutes(2) && engine.menuContinuationState == "scheduled",
+            "Presentation acknowledgment accounts for time already visible");
+        engine.menuPresentation.Present(0);
+        NativeChecks.Expect(engine.menuPresentation.StartedUtc == origin && engine.menuPresentation.Elapsed >= TimeSpan.FromSeconds(5),
+            "Repeated presentation acknowledgment cannot restart the clock");
+        await engine.CancelMenuTimer();
+        var replacement = new PendingMenuContinuation(new((nint)124, point, TimeSpan.FromMinutes(2), true), null, _ => released++);
+        engine.pendingMenu = replacement;
+        engine.StartPresentedMenuTimer(replacement);
+        NativeChecks.Expect(replacement.Descriptor!.expiresUtc == deadline && engine.menuPresentation.Startup,
+            "Refreshing lookahead after selection preserves both deadline and startup navigation");
+        await engine.CancelMenuTimer();
+        NativeChecks.Expect(released == 2, "Both obsolete lookahead copies are released once");
+    }
+
+    private static async Task CheckObsoleteMenuReports()
+    {
+        var engine = (DvdEngine)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(DvdEngine));
+        engine.state = "menu"; engine.menuInstance = Guid.NewGuid(); engine.generation = 8;
+        engine.displayedMenu = new Point(7, [], 0, 0, 4, 1);
+        engine.menuPresentation = new(false) { Sequence = 3 };
+        foreach (var report in new[]
+        {
+            new { menuInstance = Guid.NewGuid(), generation = 8, menuSequence = 4 },
+            new { menuInstance = engine.menuInstance.Value, generation = 7, menuSequence = 4 },
+            new { menuInstance = engine.menuInstance.Value, generation = 8, menuSequence = 3 },
+            new { menuInstance = engine.menuInstance.Value, generation = 8, menuSequence = 2 }
+        })
+        {
+            // No native handle: stale reports must return before touching the VM.
+            await engine.SynchronizeMenu(JsonSerializer.SerializeToElement(report));
+            NativeChecks.Expect(engine.menuPresentation.Sequence == 3 && engine.menuPresentation.Clock == null,
+                "Obsolete instance, generation and sequence cannot select or start presentation");
+        }
+        using var gate = new SemaphoreSlim(1, 1);
+        typeof(DvdEngine).GetField("commandGate", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(engine, gate);
+        engine.state = "playing";
+        engine.worker = new TaskCompletionSource().Task;
+        await engine.Command(JsonSerializer.SerializeToElement(new { action = "menuState" })).WaitAsync(TimeSpan.FromSeconds(1));
+        NativeChecks.Expect(engine.state == "playing" && !engine.worker.IsCompleted,
+            "A menu report overtaken by timer expiry does not wait on or interrupt the content encoder");
     }
 
     // Cancellation frees the saved VM; expiry transfers it to playback exactly once.
@@ -104,12 +164,12 @@ sealed partial class DvdEngine
             try { await tick.Task.WaitAsync(token); advanced++; }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         });
-        var identity = stopped.Descriptor;
+        var identity = stopped.Descriptor!;
         NativeChecks.Expect(identity == stopped.Descriptor && identity.expiresUtc == deadline, "Timer identity/deadline stable");
         stopped.Dispose(); stopped.Dispose(); tick.TrySetResult(); await stopped.Completion;
         NativeChecks.Expect(released == 1 && advanced == 0, "Stop cancels work and frees snapshot exactly once");
         var replacement = new PendingMenuContinuation(continuation, deadline, _ => released++);
-        NativeChecks.Expect(replacement.Descriptor.timerId != identity.timerId, "Replacement gets a fresh timer ID");
+        NativeChecks.Expect(replacement.Descriptor!.timerId != identity.timerId, "Replacement gets a fresh timer ID");
         var expire = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         nint transferred = 0;
         replacement.Start(async token => { await expire.Task.WaitAsync(token); transferred = replacement.TakeSnapshot(); advanced++; });

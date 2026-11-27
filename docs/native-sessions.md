@@ -80,9 +80,9 @@ explicitly `null`). For example, these fields on a `state: "menu"` snapshot are:
 }
 ```
 
-The timer starts immediately before the helper publishes the initial menu, not
-when the client renders it. Continuation probing consumes part of that interval.
-The initial menu may therefore have no descriptor; successful scheduling publishes
+The timer waits for the client's `menuState` presentation acknowledgment. While
+lookahead is ready but the menu has not been presented, `menuContinuation.state`
+is `awaitingPresentation` and there is no deadline. Successful scheduling publishes
 the same menu again with timing and a higher revision. Polling, heartbeats, and
 unrelated snapshot updates retain the timer UUID and deadline. Each newly scheduled
 timer receives a new UUID. The descriptor clears on cancellation, menu replacement,
@@ -133,6 +133,9 @@ with `autoAction: true`, immediately send its button ID to the server without wa
 for OK. Missing flags default to false. See [automatic-action handling](menu-auto-action.md).
 For ordinary buttons, OK sends the button ID to the server;
 there are no client-executable DVD command bytes or title/chapter shortcuts.
+When `capabilities.menuSynchronization` is true, also report ordinary selection
+and the first visible presentation with `menuState`, as described in
+[menu continuation](MENU-CONTINUATION.md#selection-and-presentation-reports).
 
 ## Commands
 
@@ -151,7 +154,10 @@ There is no per-button intent prediction and no change to the session schema.
 { "requestId": "<UUID>", "revision": 12, "action": "button", "button": 3 }
 ```
 
-`button`, `menu`, `returnToLastMenu` and `stillComplete` require the current `revision`. A stale
+`button` may supply the displayed `menuInstance` instead of relying on revision;
+this permits activation across harmless selection/timing revisions, never across
+menu replacement. Without that identity, it still requires the current revision.
+`menu`, `returnToLastMenu` and `stillComplete` require the current `revision`. A stale
 revision returns 409; refresh before a new action. `menu` requests the DVD Root
 Menu, with authored Title Menu as fallback if Root is unavailable. It interrupts
 the current media; it is not a return-to-exact-position operation.

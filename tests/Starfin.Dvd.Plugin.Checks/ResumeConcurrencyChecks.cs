@@ -43,6 +43,9 @@ static class ResumeConcurrencyChecks
             await ButtonIgnoresStaleNavigation();
             await ButtonTimeoutRemainsPollable();
             await ButtonWaitEndsWhenSessionStops();
+            await MenuReportsPreserveNavigation();
+            await MenuReportsRejectInvalidIdentity();
+            await IdentifiedButtonSurvivesMenuStatusRevision();
             Console.WriteLine($"Resume concurrency checks passed: {count}");
         }
 
@@ -58,6 +61,55 @@ static class ResumeConcurrencyChecks
         {
             RequestId = Guid.NewGuid(), Action = "button", Button = 1, Revision = f.Get<long>("Revision")
         };
+
+        private async Task MenuReportsPreserveNavigation()
+        {
+            using var f = MenuFixture();
+            await f.WaitForPeerReady();
+            var instance = Guid.NewGuid(); f.Set("MenuInstance", instance);
+            var command = new DvdSessionCommand { RequestId = Guid.NewGuid(), Action = "menuState", MenuInstance = instance,
+                MenuSequence = 2, Button = 1, PositionSeconds = 0.4, Revision = -1 };
+            long revision = f.Get<long>("Revision"), generation = f.Get<long>("NativeGeneration");
+            var snapshot = JsonSerializer.SerializeToElement(await f.Send(command));
+            var sent = await f.ReadRequest();
+            Check(sent.GetProperty("menuInstance").GetGuid() == instance && sent.GetProperty("menuSequence").GetInt64() == 2 &&
+                sent.GetProperty("positionSeconds").GetDouble() == 0.4, "Menu report preserves instance, sequence and presentation elapsed time");
+            Check(snapshot.GetProperty("state").GetString() == "menu" && f.Get<long>("NativeGeneration") == generation &&
+                f.Get<long>("Revision") == revision, "Selection reports do not navigate or invalidate current native work");
+            await f.Send(command);
+            Check(f.Get<long>("Revision") == revision, "Duplicate report is accepted without navigation");
+        }
+
+        private async Task MenuReportsRejectInvalidIdentity()
+        {
+            using var f = MenuFixture();
+            var instance = Guid.NewGuid(); f.Set("MenuInstance", instance);
+            DvdSessionCommand Report() => new() { RequestId = Guid.NewGuid(), Action = "menuState", MenuInstance = instance, MenuSequence = 1, Button = 1 };
+            var stale = Report(); stale.MenuInstance = Guid.NewGuid();
+            await Reject(f.Send(stale), "stale-menu");
+            var sequence = Report(); sequence.MenuSequence = 0;
+            await Reject(f.Send(sequence), "invalid-menu-sequence");
+            var button = Report(); button.Button = 2;
+            await Reject(f.Send(button), "invalid-button");
+            var elapsed = Report(); elapsed.PositionSeconds = -1;
+            await Reject(f.Send(elapsed), "invalid-position");
+            f.Set("State", "starting");
+            await Reject(f.Send(Report()), "stale-menu");
+        }
+
+        private async Task IdentifiedButtonSurvivesMenuStatusRevision()
+        {
+            using var f = MenuFixture();
+            await f.WaitForPeerReady();
+            var instance = Guid.NewGuid(); f.Set("MenuInstance", instance);
+            var button = Button(f); button.MenuInstance = instance; button.Revision = -1;
+            var result = f.Send(button);
+            var sent = await f.ReadRequest();
+            Check(sent.GetProperty("menuInstance").GetGuid() == instance, "Activation retains the menu shown to the viewer");
+            f.Event(new { state = "preparingPlayback", generation = 2, playbackId = Guid.NewGuid(), domain = 2 });
+            Check(JsonSerializer.SerializeToElement(await result).GetProperty("state").GetString() == "preparingPlayback",
+                "Harmless selection/timer revisions do not discard OK on the same menu");
+        }
 
         private async Task ButtonReturnsResolvedNavigation()
         {

@@ -128,6 +128,15 @@ sealed partial class DvdEngine : IDisposable
             }
             if (action == "setFilter") { await SetFilter(command); return; }
             if (action == "checkpoint") { SaveProgress(command); return; }
+            if (action == "menuState")
+            {
+                // A timer may already have started content after the server
+                // accepted this report. Never wait on that long-running encoder.
+                if (state != "menu") return;
+                if (worker != null) await worker.WaitAsync(TimeSpan.FromSeconds(5));
+                cancelledTimer = SynchronizeMenu(command);
+                return;
+            }
             if (action == "button" && command.TryGetProperty("menuInstance", out var expectedMenu)
                 && expectedMenu.ValueKind == JsonValueKind.String && expectedMenu.GetGuid() != menuInstance)
             {
@@ -271,13 +280,10 @@ sealed partial class DvdEngine : IDisposable
         state = "menu";
         menuInstance = Guid.NewGuid();
         _ = CancelMenuTimer();
+        menuPresentation = new(openingMenuPresentation);
         menuContinuationState = "pending";
-        // Timing is anchored to server publication, not client rendering. Keep
-        // the probe's elapsed time in the budget so lookahead cannot extend a prompt.
-        var shownUtc = DateTimeOffset.UtcNow;
-        var shown = Stopwatch.StartNew();
         Emit(new { state, menuInstance, menu = MenuEvent(point, selected) });
-        ScheduleMenuContinuation(point, selected, shownUtc, shown, token);
+        ScheduleMenuContinuation(point, selected, token);
         openingMenuPresentation = false;
     }
 

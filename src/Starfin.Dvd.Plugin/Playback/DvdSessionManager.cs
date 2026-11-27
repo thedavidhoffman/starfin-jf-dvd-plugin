@@ -17,6 +17,8 @@ public sealed class DvdSessionCommand
     public string Action { get; set; } = "";
     public string? FilterId { get; set; }
     public int? Button { get; set; }
+    public Guid? MenuInstance { get; set; }
+    public long? MenuSequence { get; set; }
     public Guid? PlaybackId { get; set; }
     public double? PositionSeconds { get; set; }
 }
@@ -152,14 +154,18 @@ public sealed partial class DvdSessionManager : IDisposable
             string fingerprint = JsonSerializer.Serialize(command);
             if (s.Commands.TryGetValue(command.RequestId, out var prior))
             { if (prior != fingerprint) throw Error(409, "request-id-conflict", "Command identity was reused."); return Snapshot(s); }
-            if (command.Action is not ("button" or "menu" or "returnToLastMenu" or "stillComplete" or "started" or "progress" or "pause" or "resume" or "complete" or "playbackFailed" or "stop"))
+            if (command.Action is not ("menuState" or "button" or "menu" or "returnToLastMenu" or "stillComplete" or "started" or "progress" or "pause" or "resume" or "complete" or "playbackFailed" or "stop"))
                 throw Error(400, "unsupported-command", "Unsupported core DVD session command.");
             bool playbackEvent = command.Action is "started" or "progress" or "pause" or "resume" or "complete" or "playbackFailed" || command.Action == "stop" && command.PlaybackId.HasValue;
             // Revisions protect decisions about the displayed menu; playback IDs
             // protect delayed player callbacks across navigation. A harmless state
             // revision must not invalidate callbacks for the same active video.
             if (playbackEvent && (command.PlaybackId == null || command.PlaybackId != s.Playback)) throw Error(409, "stale-playback", "Playback identity is no longer current.");
-            if (!playbackEvent && command.Action != "stop" && command.Revision != s.Revision) throw Error(409, "stale-revision", "Refresh session state before acting.");
+            bool menuReport = command.Action == "menuState";
+            bool identifiedButton = command.Action == "button" && command.MenuInstance.HasValue;
+            if (identifiedButton && (s.State != "menu" || command.MenuInstance != s.MenuInstance))
+                throw Error(409, "stale-menu", "Menu identity is no longer current.");
+            if (!playbackEvent && !menuReport && !identifiedButton && command.Action != "stop" && command.Revision != s.Revision) throw Error(409, "stale-revision", "Refresh session state before acting.");
             if ((command.Action is "pause" or "resume") && s.State is not ("playing" or "awaitingCompletion"))
                 throw Error(409, "playback-not-ready", "Pause/resume requires playable media.");
             if ((command.Action is "menu" or "returnToLastMenu") && s.State is not ("menu" or "playing" or "awaitingCompletion" or "still"))
@@ -169,6 +175,16 @@ public sealed partial class DvdSessionManager : IDisposable
             string? native = null;
             switch (command.Action)
             {
+                case "menuState":
+                    if (s.State != "menu" || command.MenuInstance == null || command.MenuInstance != s.MenuInstance)
+                        throw Error(409, "stale-menu", "Menu identity is no longer current.");
+                    if (command.MenuSequence is not > 0)
+                        throw Error(400, "invalid-menu-sequence", "A positive menuSequence is required.");
+                    if (s.Menu?["buttons"] is not JsonArray menuButtons || !menuButtons.Any(b => b?["id"]?.GetValue<int>() == command.Button))
+                        throw Error(409, "invalid-button", "Button is not on the current menu.");
+                    if (command.PositionSeconds is double elapsed && (!double.IsFinite(elapsed) || elapsed < 0 || elapsed > 3600))
+                        throw Error(400, "invalid-position", "Menu presentation elapsed time must be between zero and 3600 seconds.");
+                    native = "menuState"; break;
                 case "button":
                     if (s.State != "menu" || s.Menu?["buttons"] is not JsonArray buttons || !buttons.Any(b => b?["id"]?.GetValue<int>() == command.Button))
                         throw Error(409, "invalid-button", "Button is not on the current menu.");
@@ -198,15 +214,16 @@ public sealed partial class DvdSessionManager : IDisposable
                 // This internal generation rejects queued output from interrupted
                 // native work. It is separate from the public revision and menu
                 // instance, which also guard a button racing with timer expiry.
-                if (native is not ("pause" or "resume")) s.NativeGeneration++;
+                if (native is not ("pause" or "resume" or "menuState")) s.NativeGeneration++;
                 Send(s, new { action = native, button = command.Button, playbackId = command.PlaybackId, generation = s.NativeGeneration,
-                    positionSeconds = command.PositionSeconds, menuInstance = native == "button" ? s.MenuInstance : null });
+                    positionSeconds = command.PositionSeconds, menuInstance = native is "button" or "menuState" ? s.MenuInstance : null,
+                    menuSequence = command.MenuSequence });
                 if (native is "pause" or "resume")
                 {
                     bool paused = native == "pause";
                     if (s.Paused != paused) { s.Paused = paused; s.Revision++; }
                 }
-                else BeginNavigation(s);
+                else if (native != "menuState") BeginNavigation(s);
             }
             s.Commands.Add(command.RequestId, fingerprint);
             // Bounded replay storage; old requests still carry revisions/playback identities.
@@ -446,7 +463,7 @@ public sealed partial class DvdSessionManager : IDisposable
     }
     private static PlaybackException Error(int status, string code, string message) => new(status, code, message);
     private static PlaybackException Missing() => Error(404, "session-not-found", "DVD session not found.");
-    private sealed record MenuContinuationView(Guid menuInstance, string state);
+    private sealed record MenuContinuationView(Guid menuInstance, string state, long selectionSequence = 0);
     private sealed record AutomaticContinuationView(Guid timerId, DateTimeOffset expiresUtc);
 
     private sealed class Session(Guid id, string owner, string discId, string directory)

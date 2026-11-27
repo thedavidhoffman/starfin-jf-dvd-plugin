@@ -53,7 +53,7 @@ public sealed partial class DvdSessionManager
                 statusPath = route, commandPath = route + "/Commands", heartbeatPath = route + "/Heartbeat", stopPath = route,
                 heartbeatIntervalSeconds = 30, idleTimeoutSeconds = 120, paused = s.Paused,
                 capabilities = new { canPause = true, canSeek = false, canResume = s.UserId != Guid.Empty, subtitles = true, angleSwitching = false, dvdMenu = true,
-                    transportVersion = 1, filterSelection = true, returnToLastMenu = true, previous = false, next = false, chapterSelection = false, titleTimeline = true, titleTimelineVersion = 2 },
+                    transportVersion = 1, menuSynchronization = true, filterSelection = true, returnToLastMenu = true, previous = false, next = false, chapterSelection = false, titleTimeline = true, titleTimelineVersion = 2 },
                 transport = new { canPause = s.Playback != null && s.State is ("playing" or "awaitingCompletion"),
                     canRequestMenu = s.State is "menu" or "playing" or "awaitingCompletion" or "still",
                     canReturnToLastMenu = s.State is "menu" or "playing" or "awaitingCompletion" or "still",
