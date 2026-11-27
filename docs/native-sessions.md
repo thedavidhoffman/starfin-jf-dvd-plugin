@@ -115,7 +115,8 @@ assuming synchronized clocks.
 
 | State | Client behavior |
 | --- | --- |
-| `starting`, `preparingPlayback` | Keep the previous still/fallback visible and poll. Do not start the new HLS yet. |
+| `starting` | Navigation is unresolved. Keep the previous still/fallback visible and poll; a retained menu does not need a playback spinner. |
+| `preparingPlayback` | Navigation has committed to a stream. Show the playback spinner over the retained surface and poll. Do not start the new HLS yet. |
 | `menu` | Display `menu.imagePath`, optionally play `menu.loopPath` with audio and client looping disabled. MP4 remains a fallback. |
 | `playing`, `awaitingCompletion` | Start `playback.playlistPath` once per new `playbackId`, with looping and seeking disabled. `awaitingCompletion` means encoding finished, not that the viewer finished. |
 | `still` | Retain the last video frame. For finite stills, wait until `still.expiresUtc`, then send `stillComplete`. An indefinite still has a null expiry; allow DVD Menu or exit. |
@@ -137,6 +138,14 @@ there are no client-executable DVD command bytes or title/chapter shortcuts.
 
 POST JSON to `commandPath`. Every command has a new `requestId` UUID. Retry the
 same command with exactly the same body and UUID; do not issue duplicate new IDs.
+
+Button commands wait up to 500 ms after dispatch for the current native generation
+to resolve navigation. The response is the latest session snapshot: ordinarily
+`menu` or `preparingPlayback`, or `starting` if the wait expires. Still, failure and
+stop outcomes also end the wait. Apply this response immediately; normal status
+polling handles later results. The native helper publishes `preparingPlayback`
+before encoder discovery and pipeline construction, not after video becomes ready.
+There is no per-button intent prediction and no change to the session schema.
 
 ```json
 { "requestId": "<UUID>", "revision": 12, "action": "button", "button": 3 }

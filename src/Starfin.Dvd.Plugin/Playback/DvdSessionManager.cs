@@ -264,6 +264,8 @@ public sealed partial class DvdSessionManager : IDisposable
                 (s.State != "menu" || !value.TryGetProperty("menuInstance", out var evaluatedInstance) ||
                  evaluatedInstance.GetGuid() != s.MenuInstance)) return;
             ApplyNativeState(s, state.GetString()!, value);
+            if (s.State != "starting" && s.NavigationCompletion is { } navigation && navigation.Generation == s.NativeGeneration)
+                navigation.Completion.TrySetResult();
             if (s.NaturalCompletion && s.State is "menu" or "stopped")
             {
                 TryBookmark(s, () => bookmarks.Clear(s.UserId, Guid.Parse(s.DiscId), s.Id));
@@ -420,6 +422,7 @@ public sealed partial class DvdSessionManager : IDisposable
     private void ReleaseResources(Session s)
     {
         if (s.ResourcesReleased) return;
+        s.NavigationCompletion?.Completion.TrySetResult();
         bookmarks.Release(s.UserId, Guid.Parse(s.DiscId), s.Id);
         foreach (var pending in s.CheckpointRequests.Values) pending.TrySetResult(null);
         s.CheckpointRequests.Clear();
@@ -455,6 +458,7 @@ public sealed partial class DvdSessionManager : IDisposable
         public FilterChangeResult? LastFilterChange;
         public readonly object Sync = new();
         public readonly SemaphoreSlim CommandGate = new(1, 1);
+        public (long Generation, TaskCompletionSource Completion)? NavigationCompletion;
         public Dictionary<string, DateTimeOffset> ObsoleteMedia = [];
         public volatile bool ResourcesReleased;
         public bool Pinned;

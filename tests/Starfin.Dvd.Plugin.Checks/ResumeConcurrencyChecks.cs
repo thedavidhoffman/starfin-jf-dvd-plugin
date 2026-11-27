@@ -39,7 +39,82 @@ static class ResumeConcurrencyChecks
             await FilterReplacementPreservesStateAndTimeoutBudget();
             await FilterAcknowledgmentsRemainPollableAfterTimeout();
             await ShaderReplacementPreservesPauseAndSelection();
+            await ButtonReturnsResolvedNavigation();
+            await ButtonIgnoresStaleNavigation();
+            await ButtonTimeoutRemainsPollable();
+            await ButtonWaitEndsWhenSessionStops();
             Console.WriteLine($"Resume concurrency checks passed: {count}");
+        }
+
+        private Fixture MenuFixture()
+        {
+            var f = new Fixture(manager, store, disc, paths, user);
+            f.Set("State", "menu");
+            f.Set("Menu", System.Text.Json.Nodes.JsonNode.Parse("{\"buttons\":[{\"id\":1}]}")!.AsObject());
+            return f;
+        }
+
+        private static DvdSessionCommand Button(Fixture f) => new()
+        {
+            RequestId = Guid.NewGuid(), Action = "button", Button = 1, Revision = f.Get<long>("Revision")
+        };
+
+        private async Task ButtonReturnsResolvedNavigation()
+        {
+            foreach (string outcome in new[] { "preparingPlayback", "menu", "still", "failed" })
+            {
+                using var f = MenuFixture();
+                await f.WaitForPeerReady();
+                var command = Button(f);
+                var result = f.Send(command);
+                await f.ReadRequest();
+                Check(!result.IsCompleted, "Button waits for native navigation, not its starting acknowledgment");
+                f.Event(new { state = outcome, generation = 2, playbackId = Guid.NewGuid(), domain = 2,
+                    seconds = 5, expiresUtc = DateTimeOffset.UtcNow.AddSeconds(5) });
+                var snapshot = JsonSerializer.SerializeToElement(await result);
+                Check(snapshot.GetProperty("state").GetString() == outcome, "Button returns authoritative " + outcome);
+                Check(f.Get<object?>("NavigationCompletion") is null, "Navigation waiter is released after acknowledgment");
+                if (outcome != "failed")
+                    Check(JsonSerializer.SerializeToElement(await f.Send(command)).GetProperty("revision").GetInt64() == snapshot.GetProperty("revision").GetInt64(),
+                        "Duplicate button returns snapshot without activating again");
+            }
+        }
+
+        private async Task ButtonIgnoresStaleNavigation()
+        {
+            using var f = MenuFixture();
+            await f.WaitForPeerReady();
+            var result = f.Send(Button(f));
+            await f.ReadRequest();
+            f.Event(new { state = "menu", generation = 1 });
+            f.Event(new { state = "starting", generation = 2 });
+            Check(!result.IsCompleted && f.Get<string>("State") == "starting", "Old generation and starting do not resolve button intent");
+            f.Event(new { state = "preparingPlayback", generation = 2, playbackId = Guid.NewGuid(), domain = 2 });
+            Check(JsonSerializer.SerializeToElement(await result).GetProperty("state").GetString() == "preparingPlayback", "Current navigation resolves the button wait");
+        }
+
+        private async Task ButtonTimeoutRemainsPollable()
+        {
+            using var f = MenuFixture();
+            await f.WaitForPeerReady();
+            var result = f.Send(Button(f));
+            await f.ReadRequest();
+            var snapshot = JsonSerializer.SerializeToElement(await result.WaitAsync(TimeSpan.FromSeconds(3)));
+            Check(snapshot.GetProperty("state").GetString() == "starting", "Slow navigation returns starting without claiming content");
+            Check(f.Get<object?>("NavigationCompletion") is null, "Timeout releases the navigation waiter");
+            f.Event(new { state = "preparingPlayback", generation = 2, playbackId = Guid.NewGuid(), domain = 2 });
+            Check(f.Get<string>("State") == "preparingPlayback", "Late result remains available to status polling");
+        }
+
+        private async Task ButtonWaitEndsWhenSessionStops()
+        {
+            using var f = MenuFixture();
+            await f.WaitForPeerReady();
+            var result = f.Send(Button(f));
+            await f.ReadRequest();
+            manager.Stop("resume-check", disc.DiscId, f.Id);
+            await Reject(result, "session-ended");
+            Check(f.Get<object?>("NavigationCompletion") is null, "Stopping releases the navigation waiter");
         }
 
         private async Task ProgressReportsReachPacingIndependentlyOfBookmarks()
@@ -459,6 +534,16 @@ static class ResumeConcurrencyChecks
         public DvdSessionCommand Request(string action, double? position) => new() {
             RequestId = Guid.NewGuid(), Action = action, PlaybackId = Playback, PositionSeconds = position };
         public Task<object> Send(DvdSessionCommand command) => manager.CommandAsync("resume-check", disc.DiscId, Id, command);
+        public async Task WaitForPeerReady()
+        {
+            // Complete process startup before a navigation command starts its
+            // production 500 ms deadline. Consume the echo outside session dispatch.
+            string handshake = JsonSerializer.Serialize(new { action = "fixture-ready", requestId = Guid.NewGuid() });
+            await peer.StandardInput.WriteLineAsync(handshake).WaitAsync(TimeSpan.FromSeconds(5));
+            await peer.StandardInput.FlushAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            string? reply = await peer.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            if (reply != handshake) throw new Exception("Fixture pipe peer did not acknowledge readiness.");
+        }
         public async Task<JsonElement> ReadRequest(bool includeBuffer = false)
         {
             while (true)

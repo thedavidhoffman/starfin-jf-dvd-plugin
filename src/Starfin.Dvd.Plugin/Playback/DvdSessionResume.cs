@@ -71,6 +71,7 @@ public sealed partial class DvdSessionManager
         }
         if (command.Action == "setFilter") return await SetFilterAsync(s, command);
         if (save) await SaveBookmark(s, command);
+        if (command.Action == "button") return await ActivateButtonAsync(s, owner, discId, id, command);
         return Command(owner, discId, id, command);
     }
 

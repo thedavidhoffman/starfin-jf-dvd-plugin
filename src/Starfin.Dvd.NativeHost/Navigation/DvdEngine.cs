@@ -498,6 +498,15 @@ sealed partial class DvdEngine : IDisposable
         var checkpointMap = outputCheckpoints;
         Console.Error.WriteLine($"DVD encoding: checkpoint mapping={(checkpointMap is null ? "not-title-playback" : "measured-output")}; playbackId={playback}");
         var subpicture = DvdSubpicture.Select(first.Subtitle, first.Palette, first.Domain == 2);
+        // Navigation has committed to a stream. Publish before encoder discovery
+        // or process startup so clients can acknowledge the selection promptly.
+        lock (filterGate)
+        {
+            state = "preparingPlayback";
+            Emit(new { state, playbackId = playback, title = first.Title, titleSet = first.Vts,
+                pgc = first.Pgc, domain = first.Domain, chapter = first.Chapter, audio = first.Audio,
+                subpictureStream = subpicture?.Stream, forcedSubpicturesOnly = subpicture?.ForcedOnly, filterId = first.Domain == 2 ? selectedFilter : "none" });
+        }
         var encoding = softwareEncodingOnly ? Starfin.Dvd.DvdEncodingPlan.Software("Earlier hardware failure in this session.")
             : await Starfin.Dvd.DvdEncodingPolicy.Shared.SelectAsync(ffmpeg, encodingPreferences, true, token, log: Console.Error.WriteLine);
         DvdTranscoder output;
@@ -514,10 +523,6 @@ sealed partial class DvdEngine : IDisposable
             if (buffer is not null) Console.Error.WriteLine($"DVD encoding: session={Path.GetFileName(root)}; playbackId={playback}; filter={selectedFilter}; outputHeight={(filtered ? "720" : "DVD")}; bufferLowSeconds=20; bufferHighSeconds=30; inputReadrate=off.");
             output = new DvdTranscoder(ffmpeg, directory, first.Audio, first.AudioFormat, token, subpicture, encoding, p => encoder = p, Native.dvdnav_get_video_aspect(handle) == 3 ? 1280 : 960, filterId: first.Domain == 2 ? selectedFilter : "none", filterApplied: (id, seconds) => Emit(new { signal = "filterApplied", playbackId = playback, filterId = id, positionSeconds = seconds }), bufferedPlayback: buffer is not null, publication: publication,
                 beginTelemetry: checkpointMap is null ? null : checkpointMap.BeginAttempt, completeTelemetry: checkpointMap is null ? null : checkpointMap.CompleteAttempt);
-            state = "preparingPlayback";
-            Emit(new { state, playbackId = playback, title = first.Title, titleSet = first.Vts,
-                pgc = first.Pgc, domain = first.Domain, chapter = first.Chapter, audio = first.Audio,
-                subpictureStream = subpicture?.Stream, forcedSubpicturesOnly = subpicture?.ForcedOnly, filterId = first.Domain == 2 ? selectedFilter : "none" });
         }
         using var outputLifetime = output;
         var point = first;
