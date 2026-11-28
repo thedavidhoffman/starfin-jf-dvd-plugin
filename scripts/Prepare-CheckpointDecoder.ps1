@@ -5,8 +5,8 @@ $source = Join-Path $repo 'tools/decoder'
 $lock = Get-Content (Join-Path $source 'source.lock.json') -Raw | ConvertFrom-Json
 $archive = Join-Path $source ('sources/' + $lock.archive)
 New-Item -ItemType Directory -Force (Split-Path $archive -Parent) | Out-Null
-if (-not (Test-Path -LiteralPath $archive)) { Invoke-WebRequest -Uri $lock.url -OutFile $archive }
-if ((Get-FileHash -LiteralPath $archive).Hash -ne $lock.sha256) { throw 'Checkpoint decoder source hash mismatch.' }
+. (Join-Path $PSScriptRoot 'DependencyDownloads.ps1')
+Get-VerifiedDependency $lock.url $lock.sha256 $archive
 $output = Join-Path $source $Runtime
 $binary = Join-Path $output $(if ($Runtime -eq 'win-x64') { 'ffmpeg.exe' } else { 'ffmpeg' })
 $recordPath = Join-Path $output 'build.json'

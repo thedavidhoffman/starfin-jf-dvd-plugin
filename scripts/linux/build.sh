@@ -12,7 +12,7 @@ import hashlib,json,pathlib
 root=pathlib.Path('/repo')
 for item in json.loads((root/'tools/dvdnav/sources.lock.json').read_text()):
     if item['file'].endswith('.tar.gz'):
-        path=root/'tools/dvdnav/win-x64/sources'/item['file']
+        path=root/'tools/.generated/dependencies/dvdnav/sources'/item['file']
         assert hashlib.sha256(path.read_bytes()).hexdigest()==item['sha256'], str(path)
 entry=json.loads((root/'tools/ffmpeg/linux-x64/provenance.json').read_text())
 assert hashlib.sha256((root/'tools/ffmpeg/linux-x64/ffmpeg').read_bytes()).hexdigest()==entry['executableSha256']
@@ -21,7 +21,7 @@ record=json.loads((decoder/'build.json').read_text())
 assert record['telemetryAbi']==2 and hashlib.sha256((decoder/'ffmpeg').read_bytes()).hexdigest()==record['executableSha256']
 assert record['bridgeAbi']==1 and hashlib.sha256((decoder/'dvd-media-bridge').read_bytes()).hexdigest()==record['bridgeSha256']
 PY
-for archive in /repo/tools/dvdnav/win-x64/sources/*.tar.gz; do tar -xf "$archive" -C /work/native; done
+for archive in /repo/tools/.generated/dependencies/dvdnav/sources/*.tar.gz; do tar -xf "$archive" -C /work/native; done
 export PKG_CONFIG_PATH=/work/prefix/lib/pkgconfig
 for component in libdvdcss-1.6.0 libdvdread-7.1.1 libdvdnav-7.0.0; do
     source=/work/native/$component
@@ -53,7 +53,7 @@ for lib in libdvdnav.so.4 libdvdread.so.8 libdvdcss.so.2; do
     cp -L "/work/prefix/lib/$lib" "$stage/dvdnav/$lib"
     patchelf --set-rpath '$ORIGIN' "$stage/dvdnav/$lib"
 done
-cp /repo/tools/dvdnav/win-x64/sources/*.tar.gz /repo/tools/dvdnav/checkpoint.c /repo/tools/dvdnav/sources.lock.json /repo/scripts/linux/build.sh "$stage/dvdnav/sources/"
+cp /repo/tools/.generated/dependencies/dvdnav/sources/*.tar.gz /repo/tools/dvdnav/checkpoint.c /repo/tools/dvdnav/sources.lock.json /repo/scripts/linux/build.sh "$stage/dvdnav/sources/"
 cp /repo/tools/process-guard/process-guard.c "$stage/dvdnav/sources/"
 python3 /repo/scripts/Stage-ManagedSources.py /repo "$stage/dvdnav/sources/managed/src/"
 cp /repo/src/Starfin.Dvd.Plugin/LICENSE "$stage/dvdnav/sources/managed/"

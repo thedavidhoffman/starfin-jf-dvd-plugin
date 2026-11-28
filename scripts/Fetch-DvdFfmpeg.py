@@ -1,4 +1,5 @@
 """Acquire the pinned DVD-FFmpeg candidates; does not build, package or execute them."""
+import argparse
 import concurrent.futures
 import hashlib
 import json
@@ -10,13 +11,27 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 TOOLS = ROOT / 'tools/ffmpeg'
-CACHE = ROOT / 'artifacts/ffmpeg-downloads'
+CACHE = ROOT / 'tools/.generated/downloads/ffmpeg'
 
 def sha256(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 def acquire(item):
+    destination = TOOLS / item['rid']
+    record_path = destination / 'provenance.json'
+    try:
+        record = json.loads(record_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        record = None
+    if isinstance(record, dict):
+        binary = destination / ('ffmpeg.exe' if item['rid'].startswith('win-') else 'ffmpeg')
+        if (all(record.get(key) == value for key, value in item.items())
+                and binary.exists() and sha256(binary) == record.get('executableSha256')
+                and (destination / 'archive-inventory.json').exists()
+                and any((destination / 'upstream').rglob('LICENSE.txt'))):
+            print(f"Verified existing FFmpeg: {item['rid']}", flush=True)
+            return record
     archive = CACHE / item['archive']
     if not archive.exists() or sha256(archive) != item['sha256']:
         partial = archive.with_suffix(archive.suffix + '.part')
@@ -79,8 +94,15 @@ def acquire(item):
     return provenance
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--runtime', choices=['win-x64', 'linux-x64', 'linux-arm64', 'osx-arm64'])
+    args = parser.parse_args()
     CACHE.mkdir(parents=True, exist_ok=True)
     entries = json.loads((TOOLS / 'downloads.lock.json').read_text(encoding='utf-8'))
+    if args.runtime:
+        entries = [item for item in entries if item['rid'] == args.runtime]
+        if not entries:
+            raise ValueError('Runtime missing from FFmpeg lock')
     results = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         futures = [pool.submit(acquire, item) for item in entries]

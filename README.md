@@ -306,24 +306,41 @@ created them.
 
 ## Build and package
 
-```powershell
-powershell -File scripts/Prepare-ProcessGuard.ps1 -IncludeTests # Requires Zig (STARFIN_ZIG)
-dotnet build -c Release
-```
-
-Building the source requires no ISOs, generated assets, or FFmpeg downloads.
-Windows packaging additionally requires the DVD-capable FFmpeg acquired using
-`scripts/Fetch-DvdFfmpeg.py`; see [FFmpeg setup](tools/ffmpeg/README.md).
+Prerequisites: .NET 10 SDK, Python 3.11+, PowerShell, Windows `tar` with
+Zstandard support, and Docker Desktop running Linux containers. Internet access
+is needed for the first dependency restore and container/package downloads.
 
 ```powershell
-./scripts/Package-Plugin.ps1
+./scripts/Package-Plugin.ps1 -Runtime win-x64
+./scripts/Package-Plugin.ps1 -Runtime linux-x64
 ```
 
-Packaging also acquires the pinned [native DVD libraries and sources](tools/dvdnav/README.md).
+Packaging automatically prepares the selected platform's pinned FFmpeg, DVD
+sources/libraries, Slang runtime, checkpoint decoder, and (for Windows) Zig
+0.14.1. Downloads are checked against tracked SHA-256 locks. `STARFIN_ZIG` may
+explicitly select an installed Zig 0.14.1 instead. No ISOs or experiment outputs
+are required. `-NoRestore` is for an already restored .NET workspace only.
 
-Output: `artifacts/Starfin.Dvd.Plugin-win-x64.alpha.01.zip`. Use `-Runtime linux-x64`
-with Docker's Linux engine for the Linux alpha. Follow
-[Installation](#installation) to install it. Packaging does not deploy the plugin.
+Build-time dependencies live in ignored `tools/.generated/`: `downloads/`,
+`toolchains/zig/`, and `dependencies/dvdnav/`. Existing generated runtime bundles
+remain under `tools/{ffmpeg,dvdnav,slangfx,decoder,process-guard}/<runtime>`.
+All are regenerable; tracked source, patches, lock files, and preparation scripts
+must be retained. A corrupt cached archive produces a checksum error: remove the
+identified archive and retry. Interrupted downloads are never accepted as complete.
+Missing or damaged files in the downloaded Zig installation are repaired from its
+verified archive. Invalid generated FFmpeg provenance triggers restoration rather
+than blocking setup.
+
+`artifacts/` contains disposable build outputs, caches, test results, and packages.
+It can be removed when no build/test is running; keep any samples or packages you
+want to retain. No dependency needs to be copied from an experiment directory.
+
+Outputs: `artifacts/Starfin.Dvd.Plugin-win-x64.beta.0.1.zip` and
+`artifacts/Starfin.Dvd.Plugin-linux-x64.beta.0.1.zip`. Packaging does not deploy.
+Use `-OutputDirectory .artifacts/build` to put release ZIPs and packaging staging
+under `.artifacts/build` instead of the default output directory.
+See [FFmpeg setup](tools/ffmpeg/README.md) and
+[native dependency details](tools/dvdnav/README.md).
 
 See [native sessions and Starfin handoff](docs/native-sessions.md)
 for the current contract, implementation scope and device verification requirements.

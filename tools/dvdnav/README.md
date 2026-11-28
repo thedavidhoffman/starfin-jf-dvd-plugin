@@ -50,14 +50,26 @@ version 1: 480 explicit little-endian bytes, disc identity, logical VM fields,
 rebased counter ages and an integrity checksum. It contains no native pointers.
 Any incompatible format/library change must bump this ABI and reject old data.
 
-Developers need Zig 0.14.1 to build the extension; set `STARFIN_ZIG` to its executable
-path, then run `scripts/Build-DvdCheckpoint.ps1` after preparing the native
-dependencies. No compiler is required on an end user's server. The package script
+`scripts/Build-DvdCheckpoint.ps1` prepares the locked native dependencies and
+Zig 0.14.1 automatically. Downloads, extracted development packages, and Zig live
+under `tools/.generated/`; native compilation outputs live under
+`artifacts/build/native-checkpoint/win-x64`. `STARFIN_ZIG` optionally overrides the
+compiler path and must identify version 0.14.1. Linux packaging restores shared
+sources independently, without requiring a prepared Windows runtime.
+No compiler is required on an end user's server. The package script
 builds the extension and replaces its staged `libdvdnav-4.dll`, leaving the acquired
 upstream bundle unchanged. It includes `checkpoint-build.json`, extension source
-and build script alongside the upstream source archives and existing licenses.
+and upstream source archives with existing licenses. Windows native build inputs
+are packaged under `dvdnav/sources/native` in their repository-relative layout,
+including dependency preparation scripts, the toolchain archive validator, and
+lock files. Run `scripts/Prepare-ProcessGuard.ps1` and
+`scripts/Build-DvdCheckpoint.ps1` from that directory to rebuild them.
 
 The modified DLL is compiled directly from upstream source; the MSYS2 packaging
 patch is not applied to this build. The build record identifies the source and
-extension hashes. The tested target is Windows x64; Linux distribution remains
-separate work. Replace the complete plugin/native bundle when upgrading.
+extension hashes. Linux packaging builds the same extension in its build container. Replace the complete plugin/native bundle when upgrading.
+
+The obsolete `64.patch` acquisition was removed: its previous checksum described
+an anti-bot HTML page, not a patch. The shipped checkpoint-enabled libdvdnav is
+built from the verified upstream archive plus our tracked checkpoint extension;
+it does not use the MSYS2 patch or upstream MSYS2 libdvdnav binary.

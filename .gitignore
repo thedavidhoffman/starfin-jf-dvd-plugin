@@ -1,6 +1,6 @@
 **/bin/
 **/obj/
-artifacts/
+.artifacts/
 .vs/
 tools/ffmpeg/win-x64/
 tools/ffmpeg/linux-x64/
@@ -54,3 +54,12 @@ tools/process-guard/linux-x64/
 
 # Generated black-video input for the synthetic subtitle regression (no disc content).
 !tests/Starfin.Dvd.Native.Checks/Fixtures/subtitle-black-video.vob
+
+# Restorable build dependencies and toolchains
+tools/.generated/
+
+# Local standalone shader preview and sample videos
+/.slangfx/
+
+# Native compiler scratch output
+artifacts/

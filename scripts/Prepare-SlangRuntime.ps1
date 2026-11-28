@@ -10,12 +10,12 @@ foreach ($file in $lock.files.PSObject.Properties) {
     if (!(Test-Path -LiteralPath $path) -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $file.Value) { $valid = $false }
 }
 if ($valid) { return }
-$cache = Join-Path $repo 'artifacts/slangfx-runtime'
+$cache = Join-Path $repo 'tools/.generated/downloads/slangfx'
 New-Item -ItemType Directory -Force $cache, $runtimeDirectory | Out-Null
 $archiveName = if ($Runtime -eq 'linux-x64') { 'slangfx-linux.tar.gz' } else { 'slangfx-windows.zip' }
 $archive = Join-Path $cache $archiveName
-if (!(Test-Path -LiteralPath $archive)) { Invoke-WebRequest $lock.url -OutFile $archive -UseBasicParsing }
-if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $lock.archiveSha256) { throw 'Slang runtime archive hash mismatch.' }
+. (Join-Path $PSScriptRoot 'DependencyDownloads.ps1')
+Get-VerifiedDependency $lock.url $lock.archiveSha256 $archive
 $expanded = Join-Path $cache ('package-' + [Guid]::NewGuid().ToString('N'))
 if ($Runtime -eq 'linux-x64') {
     New-Item -ItemType Directory -Force $expanded | Out-Null

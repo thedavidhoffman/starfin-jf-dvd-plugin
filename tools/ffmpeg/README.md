@@ -19,7 +19,7 @@ Run from the project root with Python 3.11 or newer:
 python scripts/Fetch-DvdFfmpeg.py
 ```
 
-`downloads.lock.json` pins archive URLs, sizes and SHA-256 hashes. The downloader checks the pinned hash before extraction and extracts only FFmpeg plus upstream documentation. It does not execute FFmpeg, build the plugin or create a package. Archives are cached under `artifacts/ffmpeg-downloads/`; generated runtime directories are ignored by source control. Each runtime directory includes provenance and archive inventory records.
+`downloads.lock.json` pins archive URLs, sizes and SHA-256 hashes. The downloader checks the pinned hash before extraction and extracts only FFmpeg plus upstream documentation. It does not execute FFmpeg, build the plugin or create a package. Archives are cached under `tools/.generated/downloads/ffmpeg/`; generated runtime directories are ignored by source control. Each runtime directory includes provenance and archive inventory records.
 
 The three Windows/Linux builds are pinned to [FFmpeg-Builds release autobuild-2026-11-15-12-40](https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/tag/autobuild-2026-11-15-12-40), FFmpeg `n9.0.2-57-gd838f9f9ae`. The macOS build is pinned to [ChanTrail release 20261113](https://github.com/ChanTrail/FFmpeg-Builds-Full/releases/tag/20261113), FFmpeg commit `88c46fce27e311c73772d9b83db4047dd83b1294`. The platforms therefore do not yet use identical FFmpeg revisions. FFmpeg-Builds rotates daily releases; retain the cached archives rather than assuming these URLs will remain available indefinitely.
 

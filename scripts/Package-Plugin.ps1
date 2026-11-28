@@ -1,13 +1,25 @@
 param([ValidateSet('win-x64','linux-x64')][string]$Runtime = 'win-x64', [switch]$NoRestore,
-    [ValidatePattern('^[a-z]+\.[0-9]+(?:\.[0-9]+)*$')][string]$ReleaseLabel = 'beta.0.1')
+    [ValidatePattern('^[a-z]+\.[0-9]+(?:\.[0-9]+)*$')][string]$ReleaseLabel = 'beta.0.1',
+    [string]$OutputDirectory = 'artifacts')
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path $PSScriptRoot -Parent
 Push-Location $projectRoot
 try {
+    $packageOutput = [IO.Path]::GetFullPath((Join-Path $projectRoot $OutputDirectory))
+    New-Item -ItemType Directory -Force $packageOutput | Out-Null
+    foreach ($tool in @('dotnet', 'python', 'docker', 'tar')) {
+        if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "Build prerequisite missing: $tool" }
+    }
+    if ((& docker info --format '{{.OSType}}') -ne 'linux' -or $LASTEXITCODE -ne 0) { throw 'Packaging requires a running Docker Linux engine.' }
+    python -c "import sys; assert sys.version_info >= (3,11), 'Python 3.11 or newer is required'"
+    if ($LASTEXITCODE -ne 0) { throw 'Python prerequisite check failed.' }
+    python (Join-Path $PSScriptRoot 'Fetch-DvdFfmpeg.py') --runtime $Runtime
+    if ($LASTEXITCODE -ne 0) { throw 'FFmpeg preparation failed.' }
+    & (Join-Path $PSScriptRoot 'Prepare-DvdNavigation.ps1') -SourcesOnly
     & (Join-Path $PSScriptRoot 'Prepare-CheckpointDecoder.ps1') -Runtime $Runtime
     if ($Runtime -eq 'linux-x64') {
         & (Join-Path $PSScriptRoot 'Prepare-SlangRuntime.ps1') -Runtime linux-x64
-        $linuxOutput = Join-Path $projectRoot ('artifacts/linux-build-' + [Guid]::NewGuid().ToString('N'))
+        $linuxOutput = Join-Path $packageOutput ('linux-build-' + [Guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Force $linuxOutput | Out-Null
         docker build -t starfin-dvd-linux-builder:1 scripts/linux
         if ($LASTEXITCODE -ne 0) { throw 'Linux build image failed.' }
@@ -15,7 +27,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Linux build or validation failed.' }
         docker run --rm --network none --entrypoint /bin/sh --mount "type=bind,source=$projectRoot,target=/repo,readonly" --mount "type=bind,source=$linuxOutput,target=/out" jellyfin/jellyfin@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771 /repo/scripts/linux/container-smoke.sh
         if ($LASTEXITCODE -ne 0) { throw 'Official Jellyfin container playback validation failed.' }
-        $zip = Join-Path $projectRoot "artifacts/Starfin.Dvd.Plugin-linux-x64.$ReleaseLabel.zip"
+        $zip = Join-Path $packageOutput "Starfin.Dvd.Plugin-linux-x64.$ReleaseLabel.zip"
         Copy-Item -LiteralPath (Join-Path $linuxOutput "Starfin.Dvd.Plugin-linux-x64.$ReleaseLabel.zip") -Destination $zip
         Get-Item $zip | Select-Object FullName, Length
         Get-FileHash $zip -Algorithm SHA256
@@ -33,20 +45,19 @@ try {
     if ($NoRestore) { $restoreArguments = @('--no-restore') }
     dotnet build src/Starfin.Dvd.Plugin -c Release @restoreArguments
     if ($LASTEXITCODE -ne 0) { throw 'Plugin build failed.' }
-    & (Join-Path $PSScriptRoot 'Prepare-DvdNavigation.ps1')
     & (Join-Path $PSScriptRoot 'Build-DvdCheckpoint.ps1')
     dotnet build src/Starfin.Dvd.NativeHost -c Release --configfile tools/Libdvdnav.Experiment/NuGet.Config @restoreArguments
     if ($LASTEXITCODE -ne 0) { throw 'Native helper build failed.' }
     # Fresh staging prevents old binaries or other platforms leaking into this package.
-    $packageRoot = Join-Path $projectRoot ("artifacts/plugin-package-$Runtime-" + [Guid]::NewGuid().ToString('N'))
+    $packageRoot = Join-Path $packageOutput ("plugin-package-$Runtime-" + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force $packageRoot | Out-Null
     $nativeRoot = Join-Path $packageRoot 'dvdnav'
     New-Item -ItemType Directory -Force $nativeRoot | Out-Null
     Copy-Item tools/process-guard/win-x64/dvd-process-guard.exe $nativeRoot
     Copy-Item tools/dvdnav/win-x64/* -Destination $nativeRoot -Recurse
-    Copy-Item artifacts/native-checkpoint/win-x64/libdvdnav-4.dll, artifacts/native-checkpoint/win-x64/checkpoint-build.json $nativeRoot
-    Copy-Item tools/process-guard/process-guard.c, scripts/Prepare-ProcessGuard.ps1 (Join-Path $nativeRoot 'sources')
-    Copy-Item tools/dvdnav/checkpoint.c, scripts/Build-DvdCheckpoint.ps1 (Join-Path $nativeRoot 'sources')
+    Copy-Item artifacts/build/native-checkpoint/win-x64/libdvdnav-4.dll, artifacts/build/native-checkpoint/win-x64/checkpoint-build.json $nativeRoot
+    python (Join-Path $PSScriptRoot 'Stage-NativeSources.py') $projectRoot (Join-Path $nativeRoot 'sources/native')
+    if ($LASTEXITCODE -ne 0) { throw 'Native build source staging failed.' }
     foreach ($name in @('Starfin.Dvd.NativeHost.exe','Starfin.Dvd.NativeHost.dll','Starfin.Dvd.NativeHost.deps.json','Starfin.Dvd.NativeHost.runtimeconfig.json')) {
         Copy-Item (Join-Path 'src/Starfin.Dvd.NativeHost/bin/Release/net10.0' $name) $nativeRoot
     }
@@ -85,7 +96,7 @@ try {
     }
     # Windows PowerShell's Set-Content -Encoding UTF8 adds a BOM, which Jellyfin rejects.
     [IO.File]::WriteAllText((Join-Path $packageRoot 'meta.json'), ($manifest | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
-    $zip = Join-Path $projectRoot "artifacts/Starfin.Dvd.Plugin-$Runtime.$ReleaseLabel.zip"
+    $zip = Join-Path $packageOutput "Starfin.Dvd.Plugin-$Runtime.$ReleaseLabel.zip"
     # Keep NOTICE.md and WINDOWS-PACKAGE.md in the project, not in distributed ZIPs.
     $files = (@('Starfin.Dvd.Plugin.dll', 'ffmpeg', 'dvdnav', 'LICENSE', 'meta.json', 'plugin-image.png') + $scannerAssemblies) | ForEach-Object { Join-Path $packageRoot $_ }
     Compress-Archive -LiteralPath $files -DestinationPath $zip -Force
@@ -93,7 +104,7 @@ try {
     Get-FileHash $zip -Algorithm SHA256
     # Only remove this run's staging directory after archive creation and hashing succeed.
     $stagingPath = (Resolve-Path -LiteralPath $packageRoot).ProviderPath
-    $artifactsPath = (Resolve-Path -LiteralPath (Join-Path $projectRoot 'artifacts')).ProviderPath
+    $artifactsPath = (Resolve-Path -LiteralPath $packageOutput).ProviderPath
     if ((Split-Path $stagingPath -Parent) -ne $artifactsPath -or
         (Split-Path $stagingPath -Leaf) -notmatch '^plugin-package-win-x64-[0-9a-f]{32}$') {
         throw "Refusing to clean unexpected staging directory: $stagingPath"
