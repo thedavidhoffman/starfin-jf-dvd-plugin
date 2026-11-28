@@ -66,4 +66,37 @@ sealed partial class DvdEngine
             engine.eventCount = 0; engine.eventWatch.Restart();
         }
     }
+
+    private static void PrepareMenuReader(nint reader, Point expected, int selected)
+    {
+        // Restored checkpoints need PCI/button caches; duplicated readers reopen
+        // their VOB and replay initialization, including forced default selection.
+        // Reapply the saved selection only after the exact starting NAV is ready,
+        // so later authored selection changes remain effective.
+        if (Native.dvdnav_set_readahead_flag(reader, 0) != 1)
+            throw new IOException("Menu checkpoint selection cannot be restored.");
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        byte[] block = new byte[2048];
+        int menuVts = 0, menuDomain = 0, menuCell = 0;
+        for (int count = 0; count < 1024 && watch.Elapsed < TimeSpan.FromSeconds(2); count++)
+        {
+            if (Native.dvdnav_get_next_block(reader, block, out int ev, out int length) != 1)
+                break;
+            if (ev == DvdNavigationEvent.DomainChanged) { menuVts = BitConverter.ToInt32(block, 8); menuDomain = BitConverter.ToInt32(block, 12); }
+            if (ev == DvdNavigationEvent.CellChanged) menuCell = BitConverter.ToInt32(block, 0);
+            if (ev is DvdNavigationEvent.Still or DvdNavigationEvent.Stop or DvdNavigationEvent.Wait) break;
+            if (ev != DvdNavigationEvent.NavPacket) continue;
+            nint pci = Native.dvdnav_get_current_nav_pci(reader);
+            uint sector = unchecked((uint)System.Runtime.InteropServices.Marshal.ReadInt32(pci));
+            var navigation = Starfin.Dvd.NavReader.ParseSector(block.AsSpan(0, length), sector);
+            if (menuVts != expected.Vts || menuDomain != expected.Domain || menuCell != expected.Cell ||
+                sector != expected.Sector || Native.dvdnav_current_title_program(reader, out _, out int pgc, out _) != 1 || pgc != expected.Pgc ||
+                navigation is null || expected.Navigation is null ||
+                Starfin.Dvd.NavReader.HighlightKey(navigation) != Starfin.Dvd.NavReader.HighlightKey(expected.Navigation) ||
+                Native.dvdnav_button_select(reader, pci, selected) != 1)
+                throw new IOException($"Menu checkpoint navigation mismatch: VTS/domain/cell/sector={menuVts}/{menuDomain}/{menuCell}/{sector}; expected={expected.Vts}/{expected.Domain}/{expected.Cell}/{expected.Sector}; selectedButton={selected}.");
+            return;
+        }
+        throw new IOException("Menu checkpoint navigation cannot be restored.");
+    }
 }

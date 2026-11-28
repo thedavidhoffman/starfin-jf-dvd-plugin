@@ -102,6 +102,26 @@ auto-action remains a single `button` activation. Normal highlighting stays loca
 and responsive while reports are in flight; older selection snapshots must not
 undo newer local input. A new menu instance restores the native selection.
 
+Lookahead initializes its duplicated reader through the exact starting NAV before
+restoring the current highlighted button. This prevents libdvdnav's VOB reopening
+from replacing the viewer's selection with the authored default; later authored
+selection changes remain effective. Filter restoration shares this preparation.
+Before a timed transition takes ownership of the advanced reader, the displayed
+VM refreshes both the live return-to-menu checkpoint and serialized bookmark.
+
+Menu filter choices may carry `menuInstance`, so background selection reports do
+not block the picker or invalidate its queued command through revision changes.
+Replacement menus still invalidate those choices.
+
+An optional native regression check runs against a read-only DVD ISO without an
+encoder: `Starfin.Dvd.Native.Checks --menu-selection-native <host-config.json>`.
+The config accepts `menuButtons` (an array of button numbers to reach a menu with
+a forced default and an alternative selection), plus the usual native host paths
+and `checkpointEnabled: true`. Full Circle uses `[2]`. It reproduces the raw
+duplicate's reset, checks preparation and checkpoint contents, and exercises
+timed handoff/menu return with a deterministic terminal still. It does not replace
+an on-device test of an authored timed transition.
+
 No presentation acknowledgment means no timed transition. There is no fabricated
 server-side presentation timeout; normal session expiry and shutdown release the
 parked VM. Deploy the coordinated Roku client with this backend for timed menus.

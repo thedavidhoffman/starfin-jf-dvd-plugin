@@ -166,6 +166,9 @@ sealed partial class DvdEngine
                 token.ThrowIfCancellationRequested();
                 if (state != "menu" || pendingMenu != scheduled) return;
                 if (worker != null) await worker.WaitAsync(TimeSpan.FromSeconds(5), token);
+                // Save the displayed VM, including the latest highlighted button,
+                // before replacing it with lookahead that has executed postcommands.
+                CaptureMenu(displayedMenu ?? throw new IOException("Displayed menu checkpoint is unavailable."));
                 pendingMenu = null; // Ownership transfers to the active VM.
                 menuInstance = null; menuContinuationState = null;
                 if (handle != owner) Native.dvdnav_free_dup(handle);
@@ -206,14 +209,15 @@ sealed partial class DvdEngine
         // menu. Measure authored NAV intervals, not extracted clip duration, so
         // opting into accessibility and waiting for the normal menu remain distinct.
         if (first.Domain is not (1 or 4 or 8)) return null;
+        Check(Native.dvdnav_get_current_highlight(handle, out int selected));
         using var probe = BeginProbe();
         if (probe is null) return null;
         var watch = Stopwatch.StartNew();
         double seconds = 0;
         var seen = new HashSet<uint> { first.Sector };
-        bool replayedFirst = false;
         try
         {
+            PrepareMenuReader(handle, first, selected);
             seconds = NavSeconds(first.NavStart, first.NavEnd);
             for (int i = 0; i < 65536 && watch.Elapsed < TimeSpan.FromSeconds(2); i++)
             {
@@ -238,9 +242,6 @@ sealed partial class DvdEngine
                 }
                 if (!seen.Add(next.Sector))
                 {
-                    // A duplicate can replay its starting NAV once on reopening.
-                    if (next.Sector == first.Sector && seen.Count == 1 && !replayedFirst)
-                    { replayedFirst = true; continue; }
                     return null; // Authored loop: keep the existing looping presentation.
                 }
                 seconds += NavSeconds(next.NavStart, next.NavEnd);

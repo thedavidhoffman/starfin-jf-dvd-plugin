@@ -52,7 +52,7 @@ sealed partial class DvdEngine
                         throw new IOException("Menu checkpoint cannot be restored.");
                     if (menuCheckpoint == 0 || Native.dvdnav_get_current_highlight(menuCheckpoint, out int selected) != 1)
                         throw new IOException("Menu checkpoint selection cannot be restored.");
-                    PrepareReplacementMenu(replacementMenu, expectedMenu, selected);
+                    PrepareMenuReader(replacementMenu, expectedMenu, selected);
                     if (Native.dvdnav_dup(out menuCopy, replacementMenu) != 1)
                         throw new IOException("Menu checkpoint cannot be restored.");
                 }
@@ -84,36 +84,5 @@ sealed partial class DvdEngine
             playback = Guid.Empty; paused = wasPaused; pauseAfterReady = wasPaused;
             Begin(preservePaused: true);
         }
-    }
-
-    private static void PrepareReplacementMenu(nint reader, Point expected, int selected)
-    {
-        // Checkpoints restore VM registers, not PCI/button caches. Read the saved
-        // NAV on this independent reader; never swap the running worker's handle.
-        if (Native.dvdnav_set_readahead_flag(reader, 0) != 1)
-            throw new IOException("Menu checkpoint selection cannot be restored.");
-        var watch = System.Diagnostics.Stopwatch.StartNew();
-        byte[] block = new byte[2048];
-        int menuVts = 0, menuDomain = 0, menuCell = 0;
-        for (int count = 0; count < 1024 && watch.Elapsed < TimeSpan.FromSeconds(2); count++)
-        {
-            if (Native.dvdnav_get_next_block(reader, block, out int ev, out int length) != 1)
-                break;
-            if (ev == DvdNavigationEvent.DomainChanged) { menuVts = BitConverter.ToInt32(block, 8); menuDomain = BitConverter.ToInt32(block, 12); }
-            if (ev == DvdNavigationEvent.CellChanged) menuCell = BitConverter.ToInt32(block, 0);
-            if (ev is DvdNavigationEvent.Still or DvdNavigationEvent.Stop or DvdNavigationEvent.Wait) break;
-            if (ev != DvdNavigationEvent.NavPacket) continue;
-            nint pci = Native.dvdnav_get_current_nav_pci(reader);
-            uint sector = unchecked((uint)Marshal.ReadInt32(pci));
-            var navigation = NavReader.ParseSector(block.AsSpan(0, length), sector);
-            if (menuVts != expected.Vts || menuDomain != expected.Domain || menuCell != expected.Cell ||
-                sector != expected.Sector || Native.dvdnav_current_title_program(reader, out _, out int pgc, out _) != 1 || pgc != expected.Pgc ||
-                navigation is null || expected.Navigation is null ||
-                NavReader.HighlightKey(navigation) != NavReader.HighlightKey(expected.Navigation) ||
-                Native.dvdnav_button_select(reader, pci, selected) != 1)
-                throw new IOException($"Menu checkpoint navigation mismatch: VTS/domain/cell/sector={menuVts}/{menuDomain}/{menuCell}/{sector}; expected={expected.Vts}/{expected.Domain}/{expected.Cell}/{expected.Sector}; selectedButton={selected}.");
-            return;
-        }
-        throw new IOException("Menu checkpoint navigation cannot be restored.");
     }
 }

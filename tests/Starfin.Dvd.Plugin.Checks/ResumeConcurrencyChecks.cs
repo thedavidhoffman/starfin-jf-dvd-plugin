@@ -46,6 +46,7 @@ static class ResumeConcurrencyChecks
             await MenuReportsPreserveNavigation();
             await MenuReportsRejectInvalidIdentity();
             await IdentifiedButtonSurvivesMenuStatusRevision();
+            await IdentifiedMenuFilterSurvivesSelectionRevision();
             Console.WriteLine($"Resume concurrency checks passed: {count}");
         }
 
@@ -78,6 +79,29 @@ static class ResumeConcurrencyChecks
                 f.Get<long>("Revision") == revision, "Selection reports do not navigate or invalidate current native work");
             await f.Send(command);
             Check(f.Get<long>("Revision") == revision, "Duplicate report is accepted without navigation");
+        }
+
+        private async Task IdentifiedMenuFilterSurvivesSelectionRevision()
+        {
+            using var f = MenuFixture();
+            await f.WaitForPeerReady();
+            var instance = Guid.NewGuid(); f.Set("MenuInstance", instance);
+            f.Set("Playback", null!); f.Set("CheckpointEligible", false); f.Set("SelectedFilter", "mono");
+            DvdSessionCommand Select(Guid? menu) => new() { RequestId = Guid.NewGuid(), Action = "setFilter",
+                FilterId = "none", MenuInstance = menu, Revision = -1 };
+            await Reject(f.Send(Select(Guid.NewGuid())), "stale-menu");
+            await Reject(f.Send(Select(null)), "stale-revision");
+            var mixed = Select(instance); mixed.PlaybackId = Guid.NewGuid();
+            await Reject(f.Send(mixed), "stale-menu");
+            var command = Select(instance);
+            var result = f.Send(command);
+            await f.ReadRequest();
+            f.Event(new { signal = "filterResult", requestId = command.RequestId, generation = 1,
+                accepted = true, filterId = "none", restart = false });
+            var snapshot = JsonSerializer.SerializeToElement(await result);
+            Check(snapshot.GetProperty("state").GetString() == "menu" && f.Get<string>("SelectedFilter") == "none",
+                "Menu filter choice survives a selection revision without starting playback");
+            Check(f.Get<long>("NativeGeneration") == 1, "Menu filter choice retains the current native generation");
         }
 
         private async Task MenuReportsRejectInvalidIdentity()

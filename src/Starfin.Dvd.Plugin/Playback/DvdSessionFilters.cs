@@ -39,7 +39,12 @@ public sealed partial class DvdSessionManager
                     throw Error(409, "request-id-conflict", "Command identity was reused.");
                 throw Error(409, "filter-change-pending", "Wait for the previous filter selection acknowledgment.");
             }
-            if (command.Revision != s.Revision) throw Error(409, "stale-revision", "Refresh session state before changing filters.");
+            if (command.MenuInstance is Guid menu)
+            {
+                if (s.State != "menu" || menu != s.MenuInstance || command.PlaybackId.HasValue)
+                    throw Error(409, "stale-menu", "Menu identity is no longer current.");
+            }
+            else if (command.Revision != s.Revision) throw Error(409, "stale-revision", "Refresh session state before changing filters.");
             if (command.PlaybackId.HasValue && command.PlaybackId != s.Playback) throw Error(409, "stale-playback", "Playback identity is no longer current.");
             bool restart = s.Playback.HasValue && s.CheckpointEligible && id != s.SelectedFilter;
             if (restart)

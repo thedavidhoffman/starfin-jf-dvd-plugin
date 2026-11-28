@@ -154,9 +154,12 @@ There is no per-button intent prediction and no change to the session schema.
 { "requestId": "<UUID>", "revision": 12, "action": "button", "button": 3 }
 ```
 
-`button` may supply the displayed `menuInstance` instead of relying on revision;
+`button` and menu-state `setFilter` may supply the displayed `menuInstance` instead of relying on revision;
 this permits activation across harmless selection/timing revisions, never across
 menu replacement. Without that identity, it still requires the current revision.
+An identified menu filter command must not include `playbackId` and is rejected
+if the session has left that menu. Playback filter commands retain their existing
+revision, playback identity, and position requirements.
 `menu`, `returnToLastMenu` and `stillComplete` require the current `revision`. A stale
 revision returns 409; refresh before a new action. `menu` requests the DVD Root
 Menu, with authored Title Menu as fallback if Root is unavailable. It interrupts
