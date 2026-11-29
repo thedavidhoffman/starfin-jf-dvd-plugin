@@ -53,21 +53,11 @@ try {
     New-Item -ItemType Directory -Force $packageRoot | Out-Null
     $nativeRoot = Join-Path $packageRoot 'dvdnav'
     New-Item -ItemType Directory -Force $nativeRoot | Out-Null
-    Copy-Item tools/process-guard/win-x64/dvd-process-guard.exe $nativeRoot
-    Copy-Item tools/dvdnav/win-x64/* -Destination $nativeRoot -Recurse
-    Copy-Item artifacts/build/native-checkpoint/win-x64/libdvdnav-4.dll, artifacts/build/native-checkpoint/win-x64/checkpoint-build.json $nativeRoot
-    python (Join-Path $PSScriptRoot 'Stage-NativeSources.py') $projectRoot (Join-Path $nativeRoot 'sources/native')
-    if ($LASTEXITCODE -ne 0) { throw 'Native build source staging failed.' }
-    foreach ($name in @('Starfin.Dvd.NativeHost.exe','Starfin.Dvd.NativeHost.dll','Starfin.Dvd.NativeHost.deps.json','Starfin.Dvd.NativeHost.runtimeconfig.json')) {
-        Copy-Item (Join-Path 'src/Starfin.Dvd.NativeHost/bin/Release/net10.0' $name) $nativeRoot
-    }
-    Copy-Item src/Starfin.Dvd.NativeHost/bin/Release/net10.0/slangfx (Join-Path $nativeRoot 'slangfx') -Recurse
-    Copy-Item tools/decoder/win-x64 (Join-Path $nativeRoot 'decoder') -Recurse
-    # Include corresponding helper sources with their original relative project layout.
-    $managed = Join-Path $nativeRoot 'sources/managed/src'
-    python (Join-Path $PSScriptRoot 'Stage-ManagedSources.py') $projectRoot $managed
-    if ($LASTEXITCODE -ne 0) { throw 'Managed source staging failed.' }
-    Copy-Item src/Starfin.Dvd.Plugin/LICENSE (Join-Path $nativeRoot 'sources/managed')
+    Copy-Item tools/dvdnav/win-x64/libdvdread-8.dll, tools/dvdnav/win-x64/libdvdcss-2.dll $nativeRoot
+    Copy-Item tools/dvdnav/win-x64/licenses (Join-Path $nativeRoot 'licenses') -Recurse
+    Copy-Item artifacts/build/native-checkpoint/win-x64/libdvdnav-4.dll $nativeRoot
+    python (Join-Path $PSScriptRoot 'Stage-PlaybackRuntime.py') $projectRoot 'src/Starfin.Dvd.NativeHost/bin/Release/net10.0' $nativeRoot $Runtime
+    if ($LASTEXITCODE -ne 0) { throw 'Playback runtime staging failed.' }
     Copy-Item -LiteralPath 'src/Starfin.Dvd.Plugin/bin/Release/net10.0/Starfin.Dvd.Plugin.dll' -Destination $packageRoot
     $scannerAssemblies = @('Starfin.Dvd.Core.dll', 'DiscUtils.Core.dll', 'DiscUtils.Iso9660.dll', 'DiscUtils.Streams.dll', 'DiscUtils.Udf.dll', 'LTRData.Extensions.dll')
     foreach ($assembly in $scannerAssemblies) {
@@ -100,6 +90,8 @@ try {
     # Keep NOTICE.md and WINDOWS-PACKAGE.md in the project, not in distributed ZIPs.
     $files = (@('Starfin.Dvd.Plugin.dll', 'ffmpeg', 'dvdnav', 'LICENSE', 'meta.json', 'plugin-image.png') + $scannerAssemblies) | ForEach-Object { Join-Path $packageRoot $_ }
     Compress-Archive -LiteralPath $files -DestinationPath $zip -Force
+    python (Join-Path $PSScriptRoot 'Check-Package.py') $zip $Runtime
+    if ($LASTEXITCODE -ne 0) { throw 'Package contents validation failed.' }
     Get-Item $zip | Select-Object FullName, Length
     Get-FileHash $zip -Algorithm SHA256
     # Only remove this run's staging directory after archive creation and hashing succeed.

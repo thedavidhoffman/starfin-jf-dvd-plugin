@@ -42,6 +42,12 @@ preserves an explicitly supplied `LIBVA_DRIVERS_PATH`. Unfiltered Linux playback
 
 ## Build and checks
 
+Follow the [distribution contents policy](README.md#build-and-package): ship
+runtime/operational files, licenses/notices, and debugging symbols only. The
+self-contained .NET runtime and its diagnostic tools remain included. Source
+archives, source copies, build logs/records, and this document stay outside the
+installed ZIP. Packaging checks contents and executable permissions automatically.
+
 With Docker Desktop running its Linux engine and the pinned dependency archives
 already acquired, run:
 

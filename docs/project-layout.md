@@ -19,8 +19,10 @@ NativeHost and its checks compile selected Core sources directly. When moving a
 shared file, update those project references. Native checks include NativeHost
 sources recursively, excluding its entry point and generated build directories.
 
-Both Windows and Linux packaging call `scripts/Stage-ManagedSources.py` to copy
-helper sources and shader assets with their relative directory structure intact.
-The script reads linked Core sources from the NativeHost project file rather than
-maintaining a second file list. It excludes `bin` and `obj`. Source folders do not
-change runtime resource paths or the installed package layout.
+Both Windows and Linux packaging call `scripts/Stage-PlaybackRuntime.py` to stage
+runtime dependencies and active shader assets from current inputs. Helper PDBs
+are retained; source copies, build records/logs, and developer documentation are
+excluded. Linux retains the self-contained runtime and diagnostic support.
+`scripts/Check-Package.py` validates the release ZIPs. Follow the
+[distribution contents policy](../README.md#build-and-package) for source access
+at the release/repository level, separate from installed runtime files.

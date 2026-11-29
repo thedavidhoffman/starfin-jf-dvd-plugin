@@ -306,6 +306,24 @@ created them.
 
 ## Build and package
 
+Distribution ZIPs contain only files needed to run/operate the plugin, applicable
+licenses/notices, and debugging symbols. Retain helper PDBs and runtime diagnostic
+support. Do not ship source trees, downloaded source archives, build logs, build
+records/provenance, developer documentation, or unused/empty directories.
+Stage dependencies explicitly and shader assets from current source inputs, not
+accumulated build-output trees. `scripts/Check-Package.py` validates both ZIPs.
+The reviewed inventories in `scripts/package-manifests/` list every permitted
+and required file, including shader assets and private runtime libraries. Update
+them deliberately when runtime dependencies change; do not regenerate them from
+an unchecked ZIP. Run `python -m unittest discover -s tests -p test_package_contents.py`
+when changing packaging rules.
+
+Source distribution belongs at the release/repository level: link each release
+to its exact source tag/commit and provide corresponding third-party source and
+patches there as required. Generated dependency downloads are not committed Git
+source; verify source availability before public release. Keep tracked source,
+patches, lock files, and build scripts in the repository, not the installed ZIP.
+
 Prerequisites: .NET 10 SDK, Python 3.11+, PowerShell, Windows `tar` with
 Zstandard support, and Docker Desktop running Linux containers. Internet access
 is needed for the first dependency restore and container/package downloads.

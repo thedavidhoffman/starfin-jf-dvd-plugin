@@ -3,7 +3,10 @@ set -eu
 export VK_DRIVER_FILES=/out/test-vulkan/lvp.json
 export LD_LIBRARY_PATH=/out/test-vulkan/lib
 /bin/sh /repo/scripts/linux/container-presets.sh
-diff -qr /out/package/dvdnav/slangfx /out/native-checks/slangfx
+# Ignore development-only documentation while comparing every shipped file.
+find /out/package/dvdnav/slangfx -type f -exec sh -ec '
+  for file do cmp "$file" "/out/native-checks/slangfx/${file#/out/package/dvdnav/slangfx/}"; done
+' sh {} +
 /out/native-checks/Starfin.Dvd.Native.Checks --filters /out/package/ffmpeg/ffmpeg "$(mktemp -d /out/container-slang-filters-XXXXXX)"
 cmp /out/wrapper-checks/Starfin.Dvd.Core.dll /out/package/Starfin.Dvd.Core.dll
 /out/wrapper-checks/Starfin.Dvd.Checks --native-extraction /out/package/dvdnav/Starfin.Dvd.NativeHost /out/smoke/test.iso /out/smoke/container-wrapper

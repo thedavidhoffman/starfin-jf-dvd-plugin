@@ -45,25 +45,19 @@ cc -O2 /repo/tools/process-guard/process-guard.c -o tools/process-guard/linux-x6
 dotnet build src/Starfin.Dvd.Plugin -c Release
 dotnet publish src/Starfin.Dvd.NativeHost -c Release -r linux-x64 --self-contained true -o /work/helper
 stage=/out/package
-mkdir -p "$stage/dvdnav/sources/managed/src" "$stage/ffmpeg"
-cp -r /work/helper/. "$stage/dvdnav/"
-cp -r /repo/tools/decoder/linux-x64/. "$stage/dvdnav/decoder/"
+mkdir -p "$stage/dvdnav" "$stage/ffmpeg"
+python3 /repo/scripts/Stage-PlaybackRuntime.py /work/repo /work/helper "$stage/dvdnav" linux-x64
 chmod 755 "$stage/dvdnav/decoder/ffmpeg" "$stage/dvdnav/decoder/dvd-media-bridge"
 for lib in libdvdnav.so.4 libdvdread.so.8 libdvdcss.so.2; do
     cp -L "/work/prefix/lib/$lib" "$stage/dvdnav/$lib"
     patchelf --set-rpath '$ORIGIN' "$stage/dvdnav/$lib"
 done
-cp /repo/tools/.generated/dependencies/dvdnav/sources/*.tar.gz /repo/tools/dvdnav/checkpoint.c /repo/tools/dvdnav/sources.lock.json /repo/scripts/linux/build.sh "$stage/dvdnav/sources/"
-cp /repo/tools/process-guard/process-guard.c "$stage/dvdnav/sources/"
-python3 /repo/scripts/Stage-ManagedSources.py /repo "$stage/dvdnav/sources/managed/src/"
-cp /repo/src/Starfin.Dvd.Plugin/LICENSE "$stage/dvdnav/sources/managed/"
 mkdir -p "$stage/dvdnav/licenses"
 for component in libdvdcss-1.6.0 libdvdread-7.1.1 libdvdnav-7.0.0; do cp "/work/native/$component/COPYING" "$stage/dvdnav/licenses/$component.txt"; done
 for assembly in Starfin.Dvd.Plugin Starfin.Dvd.Core DiscUtils.Core DiscUtils.Iso9660 DiscUtils.Streams DiscUtils.Udf LTRData.Extensions; do
     cp "src/Starfin.Dvd.Plugin/bin/Release/net10.0/$assembly.dll" "$stage/"
 done
 cp /repo/tools/ffmpeg/linux-x64/ffmpeg "$stage/ffmpeg/ffmpeg.bin"
-cp /repo/tools/ffmpeg/linux-x64/provenance.json "$stage/ffmpeg/"
 # The upstream executable loads X11 libraries while initializing QSV, even
 # headlessly. The official Jellyfin image omits these; keep them private.
 mkdir -p "$stage/ffmpeg/lib" "$stage/ffmpeg/licenses"
