@@ -82,6 +82,15 @@ static class ProviderEnrichmentChecks
         check(result.Complete && calls.SequenceEqual(new[] { "Series" }) && result.Details!.AirDays.Single() == "Thursday", "Series enrichment is title-only");
         var artwork = await lookup.ArtworkAsync(candidate, default);
         check(artwork.Complete && artwork.Images.Count == 2 && artwork.Images.Single(i => i.Type == "Logo").Url.EndsWith("logo-fr.png"), "One image per type uses configured language; excludes chapter images");
+        imageProvider.Images = [new() { Type = ImageType.Primary, Url = "https://example/poster-en.jpg", Language = "en", Width = 1000, Height = 1500 },
+            new() { Type = ImageType.Primary, Url = "https://example/poster-ja.jpg", Language = "ja" },
+            new() { Type = ImageType.Primary, Url = "https://example/poster-ja.jpg", Language = "ja" },
+            new() { Type = ImageType.Logo, Url = "https://example/logo.png" }];
+        var posters = await lookup.PostersAsync(candidate, default);
+        check(posters.Images[0].Width == 1000 && posters.Images[0].Height == 1500 && posters.Images[1].Width is null,
+            "Poster dimensions preserve provider values and leave unknown dimensions absent");
+        check(posters.Complete && posters.Images.Count == 2 && posters.Images.All(i => i.Type == "Poster"),
+            "Poster picker includes alternate languages, deduplicates URLs and excludes other artwork");
         imageProvider.Fail = true;
         artwork = await lookup.ArtworkAsync(candidate, default);
         check(!artwork.Complete && artwork.Message is not null, "Artwork provider failure is not mistaken for no images");

@@ -214,6 +214,7 @@ sealed partial class DvdEngine
         if (probe is null) return null;
         var watch = Stopwatch.StartNew();
         double seconds = 0;
+        double stillSeconds = 0;
         var seen = new HashSet<uint> { first.Sector };
         try
         {
@@ -228,6 +229,7 @@ sealed partial class DvdEngine
                     int still = BitConverter.ToInt32(next.Data);
                     if (still == 255) return null; // Mandatory choice/indefinite still.
                     seconds += still;
+                    stillSeconds += still;
                     Check(Native.dvdnav_still_skip(handle));
                 }
                 if (next.Event == DvdNavigationEvent.Wait) Check(Native.dvdnav_wait_skip(handle));
@@ -236,6 +238,14 @@ sealed partial class DvdEngine
                     next.Pgc == first.Pgc && next.Cell == first.Cell;
                 if (!sameCell)
                 {
+                    // The client plays the extracted cell from its beginning,
+                    // even when buttons first appear near its end. Anchor its
+                    // deadline to that full cell, not just the remaining NAVs.
+                    int assetVts = first.Domain is 1 or 4 ? 0 : first.Vts;
+                    var presented = menuPresentationCells.Where(c => c.Vts == assetVts &&
+                        first.Sector >= c.First && first.Sector <= c.Last).ToArray();
+                    if (presented.Length == 1)
+                        seconds = Math.Max(seconds, presented[0].Seconds + stillSeconds);
                     if (!double.IsFinite(seconds) || seconds <= 0 || seconds > 600) return null;
                     if (RepeatsInteractiveMenu(first, next, watch)) return null;
                     return new(probe.Detach(), next, TimeSpan.FromSeconds(seconds), menuPresentation.Startup);

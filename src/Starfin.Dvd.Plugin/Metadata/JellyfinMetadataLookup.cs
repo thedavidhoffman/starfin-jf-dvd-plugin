@@ -12,6 +12,7 @@ public interface IMetadataLookup
 {
     Task<MetadataSearch> SearchAsync(string name, int? year, CancellationToken token);
     Task<MetadataDetailsResult> DetailsAsync(MetadataCandidate identity, CancellationToken token);
+    Task<MetadataArtworkResult> PostersAsync(MetadataCandidate identity, CancellationToken token);
     Task<MetadataArtworkResult> ArtworkAsync(MetadataCandidate identity, CancellationToken token);
 }
 

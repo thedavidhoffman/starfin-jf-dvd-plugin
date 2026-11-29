@@ -106,12 +106,15 @@ public sealed partial class DvdSessionManager : IDisposable
             if (startMode == "startOver") this.bookmarks.Clear(userId, Guid.Parse(discId));
             string configuration = Path.Combine(session.Directory, "host.json");
             var scanned = session.Disc.Manifest.GetProperty("disc");
-            // Only authored command evidence is needed; do not send menu assets
-            // or metadata to the helper. Missing evidence preserves countdowns.
+            // Send command evidence and compact cell timing for the menu clips.
+            // The presentation clock starts at the beginning of the extracted cell.
             object? menuTiming = scanned.TryGetProperty("videoManagerMenus", out var vmg) &&
                 scanned.TryGetProperty("titleSets", out var sets) ? new
                 {
                     videoManagerMenus = vmg,
+                    menuAssets = scanned.GetProperty("menuAssets").EnumerateArray().Select(a => new {
+                        titleSet = a.GetProperty("titleSet"), firstSector = a.GetProperty("firstSector"),
+                        lastSector = a.GetProperty("lastSector"), seconds = a.GetProperty("seconds") }).ToArray(),
                     titleSets = sets.EnumerateArray().Select(s => new { number = s.GetProperty("number"), menus = s.GetProperty("menus") }).ToArray()
                 } : null;
             File.WriteAllText(configuration, JsonSerializer.Serialize(new { iso = session.Disc.SourcePath, ffmpeg = session.Ffmpeg,

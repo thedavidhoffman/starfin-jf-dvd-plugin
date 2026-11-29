@@ -42,7 +42,7 @@ public sealed class TitleDetails
 public sealed record TitlePerson(string Name, string Type, string? Role, int? SortOrder, Dictionary<string, string> ProviderIds);
 public sealed record TitleLink(string Name, string Url);
 public sealed record MetadataDetailsResult(MetadataCandidate? Identity, TitleDetails? Details, bool Complete, string? Message);
-public sealed record MetadataArtworkCandidate(string Type, string Url, string? ProviderName);
+public sealed record MetadataArtworkCandidate(string Type, string Url, string? ProviderName, int? Width = null, int? Height = null);
 public sealed record MetadataArtworkResult(IReadOnlyList<MetadataArtworkCandidate> Images, bool Complete, string? Message);
 public sealed record TitleArtworkFile(string File, string Mime, string SourceUrl);
 public static class TitleArtworkTypes

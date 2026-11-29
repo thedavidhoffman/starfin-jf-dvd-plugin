@@ -5,9 +5,21 @@ sealed partial class DvdEngine
 {
     private readonly Dictionary<(int Domain, int Vts, int Pgc), Pgc?> menuTiming = [];
 
+    private readonly List<(int Vts, uint First, uint Last, double Seconds)> menuPresentationCells = [];
+
     private void ReadMenuTiming(JsonElement config)
     {
         if (!config.TryGetProperty("menuTiming", out var evidence) || evidence.ValueKind != JsonValueKind.Object) return;
+        if (evidence.TryGetProperty("menuAssets", out var assets))
+        {
+            foreach (var asset in assets.EnumerateArray())
+            {
+                double seconds = asset.GetProperty("seconds").GetDouble();
+                if (double.IsFinite(seconds) && seconds > 0 && seconds <= 600)
+                    menuPresentationCells.Add((asset.GetProperty("titleSet").GetInt32(),
+                        asset.GetProperty("firstSector").GetUInt32(), asset.GetProperty("lastSector").GetUInt32(), seconds));
+            }
+        }
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
         void Add(int domain, int vts, JsonElement menus)
         {

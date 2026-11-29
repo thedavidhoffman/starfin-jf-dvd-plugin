@@ -9,7 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Starfin.Dvd.Plugin.Import;
 
 // One title lifecycle is intentional: identify, publish artwork, enrich, reidentify, then hide the library.
-sealed class MetadataScenarios(WebApplication app, HttpClient client, string root, Lookup lookup, Images images, PosterProcessor processor)
+sealed partial class MetadataScenarios(WebApplication app, HttpClient client, string root, Lookup lookup, Images images, PosterProcessor processor)
 {
     private int count;
     private readonly LibraryStore store = app.Services.GetRequiredService<LibraryStore>();
@@ -45,6 +45,7 @@ sealed class MetadataScenarios(WebApplication app, HttpClient client, string roo
         await FailedEnrichmentRetriesWithoutDiscardingUsableData();
         await MissingArtworkRetriesOnlyDownloads();
         await RichMetadataAndArtworkHaveAuthenticatedEndpoints();
+        await PosterChoicesPreserveTitleAndManualSelection();
         await ReidentificationClearsObsoleteDetailsAndArtwork();
         await DisabledLibrariesHideMetadataAndArtwork();
         Console.WriteLine($"Passed {count} metadata checks. Isolated data: {root}");

@@ -183,6 +183,7 @@ public sealed partial class MetadataService(LibraryStore libraries, MetadataStor
         value.Details = null; value.DetailsVersion = value.ArtworkDiscoveryVersion = value.ArtworkVersion = 0;
         value.DetailsMessage = value.ArtworkMessage = null; value.DetailsFetchedUtc = value.ArtworkFetchedUtc = null;
         value.ArtworkSources = []; value.ArtworkFiles = [];
+        value.PosterSelectedManually = false;
         value.PosterFile = null; value.PosterMimeType = null; value.PosterSourceUrl = candidate.ImageUrl;
         token.ThrowIfCancellationRequested();
         metadata.Save(value);

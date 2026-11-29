@@ -85,7 +85,10 @@ public sealed partial class JellyfinMetadataLookup
         AirTime = Text((item as Series)?.AirTime), CollectionName = Text((item as Movie)?.TmdbCollectionName), ResultLanguage = Text(language)
     };
 
-    public async Task<MetadataArtworkResult> ArtworkAsync(MetadataCandidate identity, CancellationToken token)
+    public Task<MetadataArtworkResult> ArtworkAsync(MetadataCandidate identity, CancellationToken token) => ImagesAsync(identity, false, token);
+    public Task<MetadataArtworkResult> PostersAsync(MetadataCandidate identity, CancellationToken token) => ImagesAsync(identity, true, token);
+
+    private async Task<MetadataArtworkResult> ImagesAsync(MetadataCandidate identity, bool postersOnly, CancellationToken token)
     {
         if (identity.Type is not ("Movie" or "Series")) return new([], false, "Unsupported title type.");
         if (identity.ProviderIds.Count == 0) return new([], false, "Title has no provider identifier; use Identify again.");
@@ -104,12 +107,13 @@ public sealed partial class JellyfinMetadataLookup
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(budget.Token); timeout.CancelAfter(TimeSpan.FromSeconds(30));
                 var candidates = await provider.GetImages(item, timeout.Token).WaitAsync(timeout.Token).ConfigureAwait(false);
                 string preferred = configuration.Configuration.PreferredMetadataLanguage;
-                foreach (var image in candidates.Where(i => string.IsNullOrWhiteSpace(i.Language) || i.Language.Equals(preferred, StringComparison.OrdinalIgnoreCase) || i.Language.Equals("en", StringComparison.OrdinalIgnoreCase))
+                foreach (var image in candidates.Where(i => (!postersOnly || i.Type == ImageType.Primary)).Where(i => postersOnly || string.IsNullOrWhiteSpace(i.Language) || i.Language.Equals(preferred, StringComparison.OrdinalIgnoreCase) || i.Language.Equals("en", StringComparison.OrdinalIgnoreCase))
                     .OrderBy(i => string.Equals(i.Language, preferred, StringComparison.OrdinalIgnoreCase) ? 0 : string.IsNullOrWhiteSpace(i.Language) ? 1 : 2))
                 {
                     string? type = image.Type == ImageType.Primary ? "Poster" : TitleArtworkTypes.Canonical(image.Type.ToString());
                     if (type is not null && Uri.TryCreate(image.Url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
-                        images.TryAdd(type, new(type, image.Url, provider.Name));
+                        images.TryAdd(postersOnly ? image.Url : type, new(type, image.Url, provider.Name,
+                            image.Width > 0 ? image.Width : null, image.Height > 0 ? image.Height : null));
                 }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }

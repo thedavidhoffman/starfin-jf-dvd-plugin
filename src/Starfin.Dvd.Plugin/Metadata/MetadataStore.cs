@@ -25,6 +25,7 @@ public sealed class DvdMetadata
     public string? PosterFile { get; set; }
     public string? PosterMimeType { get; set; }
     public string? PosterSourceUrl { get; set; }
+    public bool PosterSelectedManually { get; set; }
     public DateTimeOffset? AttemptedUtc { get; set; }
     public int MatchingVersion { get; set; }
     public TitleDetails? Details { get; set; }

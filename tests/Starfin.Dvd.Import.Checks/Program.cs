@@ -67,6 +67,7 @@ public sealed class EmptyMetadataLookup : IMetadataLookup
 {
     public Task<MetadataSearch> SearchAsync(string name, int? year, CancellationToken token) => Task.FromResult(new MetadataSearch([], []));
     public Task<MetadataDetailsResult> DetailsAsync(MetadataCandidate identity, CancellationToken token) => Task.FromResult(new MetadataDetailsResult(null, null, false, "Not matched"));
+    public Task<MetadataArtworkResult> PostersAsync(MetadataCandidate identity, CancellationToken token) => ArtworkAsync(identity, token);
     public Task<MetadataArtworkResult> ArtworkAsync(MetadataCandidate identity, CancellationToken token) => Task.FromResult(new MetadataArtworkResult([], true, null));
 }
 public class Auth(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)

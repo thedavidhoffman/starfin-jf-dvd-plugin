@@ -78,6 +78,7 @@ sealed partial class DvdEngine
         var watch = System.Diagnostics.Stopwatch.StartNew();
         byte[] block = new byte[2048];
         int menuVts = 0, menuDomain = 0, menuCell = 0;
+        uint? previousSector = null;
         for (int count = 0; count < 1024 && watch.Elapsed < TimeSpan.FromSeconds(2); count++)
         {
             if (Native.dvdnav_get_next_block(reader, block, out int ev, out int length) != 1)
@@ -88,6 +89,17 @@ sealed partial class DvdEngine
             if (ev != DvdNavigationEvent.NavPacket) continue;
             nint pci = Native.dvdnav_get_current_nav_pci(reader);
             uint sector = unchecked((uint)System.Runtime.InteropServices.Marshal.ReadInt32(pci));
+            // A checkpoint can reopen at the preceding VOBU (Willy Wonka's
+            // interactive NAV is 2584, but its duplicate starts at 2480).
+            // Walk forward only within the saved cell/PGC; never follow a loop
+            // or cross a navigation boundary while restoring the selection.
+            bool sameCell = menuVts == expected.Vts && menuDomain == expected.Domain && menuCell == expected.Cell &&
+                Native.dvdnav_current_title_program(reader, out _, out int currentPgc, out _) == 1 && currentPgc == expected.Pgc;
+            if (sameCell && sector < expected.Sector && (previousSector == null || sector > previousSector))
+            {
+                previousSector = sector;
+                continue;
+            }
             var navigation = Starfin.Dvd.NavReader.ParseSector(block.AsSpan(0, length), sector);
             if (menuVts != expected.Vts || menuDomain != expected.Domain || menuCell != expected.Cell ||
                 sector != expected.Sector || Native.dvdnav_current_title_program(reader, out _, out int pgc, out _) != 1 || pgc != expected.Pgc ||

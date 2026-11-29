@@ -2,6 +2,14 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Text.Json;
 
+if (args.Length == 2 && args[0] == "--menu-lead-in-native")
+{
+    using var config = JsonDocument.Parse(File.ReadAllText(args[1]));
+    using var engine = new DvdEngine(config.RootElement);
+    await engine.CheckMenuLeadInNative();
+    return;
+}
+
 if (args.Length == 2 && args[0] == "--menu-selection-native")
 {
     using var config = JsonDocument.Parse(File.ReadAllText(args[1]));

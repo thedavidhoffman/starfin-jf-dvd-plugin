@@ -32,6 +32,8 @@
         #StarfinDvdConfigPage .sf-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(155px,1fr)); gap:18px; }
         #StarfinDvdConfigPage .sf-card { display:block; width:100%; padding:0; overflow:hidden; text-align:left; color:inherit; font:inherit; background:#8881; border:2px solid transparent; border-radius:9px; cursor:pointer; }
         #StarfinDvdConfigPage button:focus-visible, #StarfinDvdConfigPage summary:focus-visible { outline:2px solid #00a4dc; outline-offset:3px; }
+        #StarfinDvdConfigPage .raised:not(.button-submit):focus { background:var(--jf-palette-Button-inheritContainedBg,#424242); }
+        #StarfinDvdConfigPage .raised:not(.button-submit):focus:hover { background:var(--jf-palette-Button-inheritContainedHoverBg,#616161); }
         #StarfinDvdConfigPage .sf-art { display:flex; align-items:center; justify-content:center; position:relative; aspect-ratio:2/3; background:linear-gradient(145deg,#35404b,#20252b); overflow:hidden; }
         #StarfinDvdConfigPage .sf-art img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
         #StarfinDvdConfigPage .sf-placeholder { text-align:center; color:#ccd5dc; padding:16px; overflow-wrap:anywhere; }
@@ -45,8 +47,12 @@
         #StarfinDvdConfigPage .sf-detail-heading .sf-art { width:135px; flex-shrink:0; border-radius:5px; }
         #StarfinDvdConfigPage .sf-detail-heading h2 { overflow-wrap:anywhere; margin:0; }
         #StarfinDvdConfigPage .sf-detail-heading > div:last-child { min-width:0; }
+        #StarfinDvdConfigPage .sf-poster-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(140px,1fr)); gap:16px; }
+        #StarfinDvdConfigPage .sf-poster-choice img { display:block; width:100%; aspect-ratio:2/3; object-fit:contain; background:#ffffff08; }
+        #StarfinDvdConfigPage .sf-poster-choice p { margin-top:6px; }
+        #StarfinDvdConfigPage .sf-poster-choice button { margin:0; width:100%; box-sizing:border-box; text-align:center; justify-content:center; }
+        #StarfinDvdConfigPage .sf-poster-pages { grid-column:1/-1; display:flex; justify-content:space-between; align-items:center; gap:8px; }
         #StarfinDvdConfigPage .sf-disc { padding:12px; border:1px solid #ffffff20; border-radius:6px; margin:8px 0; }
-        #StarfinDvdConfigPage .sf-disc summary { cursor:pointer; }
         #StarfinDvdConfigPage .sf-disc p { overflow-wrap:anywhere; font-size:.88em; }
         #StarfinDvdConfigPage .sf-empty { text-align:center; padding:65px 24px; }
         #StarfinDvdConfigPage .sf-empty-symbol { font-size:3em; opacity:.4; }
@@ -105,14 +111,14 @@
         #StarfinDvdConfigPage #librarySelect:focus-visible { outline:2px solid #00a4dc; outline-offset:3px; }
         #StarfinDvdConfigPage #libraryCounts { display:block; margin-top:10px; }
         #StarfinDvdConfigPage .sf-gallery { min-width:0; }
-        #StarfinDvdConfigPage #libraryManage { background:transparent; border:1px solid #ffffff50; border-radius:6px; }
         #StarfinDvdConfigPage #titleDialog { width:620px; max-width:calc(100vw - 32px); max-height:calc(100dvh - 32px); padding:0; box-sizing:border-box; overflow:hidden; border-radius:10px; }
         #StarfinDvdConfigPage #titleDialog[open] { display:flex; flex-direction:column; }
         #StarfinDvdConfigPage .sf-title-header { display:flex; justify-content:flex-end; padding:8px 12px 0; flex-shrink:0; }
         #StarfinDvdConfigPage #libraryInspector { padding:8px 28px 28px; overflow-y:auto; overscroll-behavior:contain; min-height:0; }
         #StarfinDvdConfigPage #libraryInspector h3 { border-top:1px solid #ffffff30; padding-top:24px; margin:24px 0 16px; }
-        #StarfinDvdConfigPage .sf-title-identify { display:block; background:transparent; border:1px solid #00a4dc; border-radius:6px; margin-top:18px; }
-        #StarfinDvdConfigPage .sf-disc summary { overflow-wrap:anywhere; }
+        #StarfinDvdConfigPage .sf-title-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:18px; }
+        #StarfinDvdConfigPage .sf-title-identify { margin:0; }
+        #StarfinDvdConfigPage .sf-disc-heading { overflow-wrap:anywhere; }
         @media(max-width:600px) {
             #StarfinDvdConfigPage #titleDialog { width:calc(100vw - 16px); max-width:calc(100vw - 16px); height:calc(100dvh - 16px); max-height:calc(100dvh - 16px); }
             #StarfinDvdConfigPage #libraryInspector { padding:8px 16px 24px; }
@@ -275,7 +281,7 @@
                     </button>
                 </div>
                 <p id="metadataDisc"></p>
-                <p>This selection applies to all discs and sides sharing this title's metadata.</p>
+                <p id="metadataSharedNotice">This selection applies to all discs and sides sharing this title's metadata.</p>
                 <form id="metadataSearchForm">
                     <div class="inputContainer"><label class="inputLabel" for="metadataName">Movie or series name</label><input is="emby-input" id="metadataName" required maxlength="250" /></div>
                     <div class="inputContainer"><label class="inputLabel" for="metadataYear">Year (optional)</label><input is="emby-input" id="metadataYear" type="number" min="1800" max="2200" /></div>
@@ -690,14 +696,20 @@
             heading.append(poster(group), info); panel.appendChild(heading);
             var identify = button('Identify title', function () { openIdentify(lib.id, group.discs[0]); });
             identify.classList.add('sf-title-identify'); identify.dataset.focusKey = 'identify-title';
-            info.appendChild(identify);
+            var titleActions = node('div', 'sf-title-actions');
+            titleActions.appendChild(identify); info.appendChild(titleActions);
+            if (group.matched) {
+                var choosePoster = button('Choose poster', function () { identifyController.posters(lib.id, group.discs[0]); });
+                choosePoster.classList.add('sf-title-identify'); choosePoster.dataset.focusKey = 'choose-poster';
+                titleActions.appendChild(choosePoster);
+            }
             if (group.info && group.info.message) panel.appendChild(node('p', 'sf-muted', group.info.message));
             panel.appendChild(node('h3', '', 'Discs & sides'));
             group.discs.forEach(function (disc) {
-                var detail = node('details', 'sf-disc'), summary = node('summary', '', discLabel(disc) + ' · ' + (disc.state || 'pending'));
+                var filename = (disc.relativePath || disc.name).split(/[\\/]/).pop();
+                var detail = node('div', 'sf-disc'), heading = node('div', 'sf-disc-heading', filename + ' · ' + (disc.state || 'pending'));
                 detail.dataset.discId = disc.id;
-                summary.dataset.focusKey = 'disc-' + disc.id;
-                detail.append(summary, node('p', 'sf-muted', disc.relativePath));
+                detail.appendChild(heading);
                 if (disc.error) detail.appendChild(node('p', 'sf-warning', disc.error));
                 panel.appendChild(detail);
             });
@@ -717,7 +729,6 @@
         function renderWorkspace() {
             var focusKey = document.activeElement && document.activeElement.dataset.focusKey;
             var detailScroll = el('libraryInspector').scrollTop;
-            var openDiscs = Array.from(el('libraryInspector').querySelectorAll('details[open]')).map(function (detail) { return detail.dataset.discId; });
             var libraries = catalogState.libraries.filter(function (lib) { return lib.enabled; });
             var lib = libraries.find(function (item) { return item.id === selectedLibrary; }) || libraries[0];
             selectedLibrary = lib ? lib.id : null;
@@ -750,7 +761,6 @@
             text('libraryNoTitlesHeading', groups.length ? 'No matching titles' : running() ? 'Scanning your library' : lib.lastScanUtc ? 'No DVDs found' : 'Ready to scan');
             text('libraryNoTitlesMessage', groups.length ? 'Try another search or clear the identification filter.' : running() ? 'Titles will appear here as they are processed.' : lib.lastScanUtc ? 'Add DVD ISO files to this folder, then scan again.' : 'Select Scan library to discover your DVDs and prepare their menus.');
             renderInspector(lib, selected);
-            el('libraryInspector').querySelectorAll('details').forEach(function (detail) { detail.open = openDiscs.indexOf(detail.dataset.discId) >= 0; });
             el('libraryInspector').scrollTop = detailScroll;
             observePosters(); controls();
             if (focusKey && !el('metadataDialog').open) Array.from((el('titleDialog').open ? el('titleDialog') : el('libraryWorkspace')).querySelectorAll('[data-focus-key]')).some(function (item) { if (item.dataset.focusKey !== focusKey) return false; item.focus({ preventScroll: true }); return true; });
@@ -878,19 +888,24 @@
             }
         }
         function createIdentifyController() {
-            var metadataTicket = 0, metadataRoute = null, posterUrls = [], metadataSaving = false;
+            var metadataTicket = 0, metadataRoute = null, posterUrls = [], metadataSaving = false, posterMode = false;
+            var posterRequests = new AbortController();
         function clearPosters() {
+            posterRequests.abort(); posterRequests = new AbortController();
             posterUrls.forEach(function (url) { URL.revokeObjectURL(url); }); posterUrls = [];
         }
         function closeIdentify() {
             if (metadataSaving) return;
             metadataTicket++; metadataRoute = null; clearPosters(); el('metadataDialog').close();
             if (active && el('titleDialog').open) {
-                var identify = el('libraryInspector').querySelector('[data-focus-key="identify-title"]');
+                var identify = el('libraryInspector').querySelector('[data-focus-key="' + (posterMode ? 'choose-poster' : 'identify-title') + '"]');
                 if (identify) identify.focus({ preventScroll: true });
             }
         }
         async function openIdentify(libraryId, disc) {
+            el('metadataSharedNotice').hidden = false;
+            posterMode = false; text('metadataHeading', 'Identify title');
+            el('metadataSearchForm').hidden = false; el('metadataResults').classList.remove('sf-poster-grid');
             var ticket = ++metadataTicket, life = epoch;
             clearPosters(); metadataSaving = false;
             metadataRoute = 'Libraries/' + libraryId + '/Discs/' + disc.id + '/Metadata';
@@ -906,12 +921,85 @@
                 el('metadataSearch').disabled = false; el('metadataName').focus();
             } catch (error) { if (ticket === metadataTicket && life === epoch) text('metadataMessage', errorMessage(error)); }
         }
-        async function loadPoster(image, path, ticket) {
+        async function openPosters(libraryId, disc) {
+            el('metadataSharedNotice').hidden = true;
+            var ticket = ++metadataTicket, life = epoch;
+            clearPosters(); metadataSaving = false; posterMode = true;
+            metadataRoute = 'Libraries/' + libraryId + '/Discs/' + disc.id + '/Metadata';
+            var route = metadataRoute;
+            text('metadataHeading', 'Choose poster'); text('metadataDisc', disc.name);
+            text('metadataMessage', 'Loading available posters...');
+            el('metadataSearchForm').hidden = true; el('metadataClose').disabled = false;
+            el('metadataResults').replaceChildren(); el('metadataResults').classList.add('sf-poster-grid');
+            el('metadataDialog').showModal();
             try {
-                var response = await fetch(ApiClient.getUrl(path), { headers: { Authorization: 'MediaBrowser Token="' + ApiClient.accessToken() + '"' } });
+                var result = await api('POST', route + '/Posters');
+                if (!active || life !== epoch || ticket !== metadataTicket) return;
+                var page = 0, pageSize = 12;
+                function renderChoices() {
+                    clearPosters(); el('metadataResults').replaceChildren();
+                    text('metadataMessage', result.message || (result.results.length ? '' : 'No posters available. Close and try again later.'));
+                    result.results.slice(page * pageSize, (page + 1) * pageSize).forEach(function (choice) {
+                        var card = node('div', 'sf-poster-choice'), image = document.createElement('img');
+                        image.alt = 'Poster option for ' + disc.name;
+                        card.appendChild(image);
+                        var dimensions = node('p', 'sf-muted');
+                        dimensions.hidden = true; card.appendChild(dimensions);
+                        if (choice.width > 0 && choice.height > 0) {
+                            dimensions.textContent = choice.width + ' \u00d7 ' + choice.height;
+                            dimensions.hidden = false;
+                        } else {
+                            image.onload = function () {
+                                if (!active || life !== epoch || ticket !== metadataTicket || !image.isConnected) return;
+                                if (image.naturalWidth > 0 && image.naturalHeight > 0) {
+                                    dimensions.textContent = image.naturalWidth + ' \u00d7 ' + image.naturalHeight;
+                                    dimensions.hidden = false;
+                                }
+                            };
+                        }
+                        loadPoster(image, choice.previewPath, ticket);
+                        card.appendChild(button(choice.current ? 'Use current poster' : 'Use this poster', async function () {
+                            if (metadataSaving || ticket !== metadataTicket) return;
+                            metadataSaving = true; el('metadataClose').disabled = true;
+                            el('metadataResults').querySelectorAll('button').forEach(function (b) { b.disabled = true; });
+                            text('metadataMessage', 'Saving poster...');
+                            try {
+                                await api('POST', route + '/Posters/Apply', { candidateId: choice.candidateId });
+                                if (!active || life !== epoch || ticket !== metadataTicket) return;
+                                await refreshCatalog(false);
+                                if (!active || life !== epoch || ticket !== metadataTicket) return;
+                                metadataSaving = false; closeIdentify();
+                            } catch (error) { if (life === epoch && ticket === metadataTicket) text('metadataMessage', errorMessage(error)); }
+                            finally {
+                                if (life === epoch && ticket === metadataTicket) {
+                                    metadataSaving = false; el('metadataClose').disabled = false;
+                                    el('metadataResults').querySelectorAll('.sf-poster-choice button').forEach(function (b) { b.disabled = false; });
+                                    var pages = el('metadataResults').querySelectorAll('.sf-poster-pages button');
+                                    if (pages.length) { pages[0].disabled = page === 0; pages[1].disabled = (page + 1) * pageSize >= result.results.length; }
+                                }
+                            }
+                        }));
+                        el('metadataResults').appendChild(card);
+                    });
+                    if (result.results.length > pageSize) {
+                        var nav = node('div', 'sf-poster-pages');
+                        var previous = button('Previous', function () { if (page > 0) { page--; renderChoices(); } }); previous.disabled = page === 0;
+                        var next = button('Next', function () { if ((page + 1) * pageSize < result.results.length) { page++; renderChoices(); } }); next.disabled = (page + 1) * pageSize >= result.results.length;
+                        previous.classList.add('button-submit'); next.classList.add('button-submit');
+                        nav.append(previous, node('span', '', 'Page ' + (page + 1) + ' of ' + Math.ceil(result.results.length / pageSize)), next);
+                        el('metadataResults').appendChild(nav);
+                    }
+                }
+                renderChoices();
+            } catch (error) { if (life === epoch && ticket === metadataTicket) text('metadataMessage', errorMessage(error)); }
+        }
+        async function loadPoster(image, path, ticket) {
+            var signal = posterRequests.signal;
+            try {
+                var response = await fetch(ApiClient.getUrl(path), { signal: signal, headers: { Authorization: 'MediaBrowser Token="' + ApiClient.accessToken() + '"' } });
                 if (!response.ok) return;
                 var blob = await response.blob();
-                if (!active || ticket !== metadataTicket) return;
+                if (signal.aborted || !active || ticket !== metadataTicket || !image.isConnected) return;
                 var url = URL.createObjectURL(blob); posterUrls.push(url); image.src = url;
             } catch (_) { /* Metadata can still be selected without a poster preview. */ }
         }
@@ -957,7 +1045,7 @@
             } catch (error) { if (life === epoch && ticket === metadataTicket) text('metadataMessage', errorMessage(error)); }
             finally { if (life === epoch && ticket === metadataTicket) el('metadataSearch').disabled = false; }
         });
-            return { open: openIdentify, dispose: function () { metadataSaving = false; closeIdentify(); } };
+            return { open: openIdentify, posters: openPosters, dispose: function () { metadataSaving = false; closeIdentify(); } };
         }
         var identifyController = createIdentifyController();
         function openIdentify(libraryId, disc) { return identifyController.open(libraryId, disc); }

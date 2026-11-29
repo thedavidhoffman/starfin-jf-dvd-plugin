@@ -60,6 +60,7 @@ sealed class Lookup : IMetadataLookup
     public Task<MetadataSearch> SearchAsync(string name, int? year, CancellationToken token) { token.ThrowIfCancellationRequested(); Calls++; return Task.FromResult(Result); }
     public Task<MetadataDetailsResult> DetailsAsync(MetadataCandidate identity, CancellationToken token)
     { token.ThrowIfCancellationRequested(); DetailsCalls++; return Task.FromResult(DetailsFail ? new MetadataDetailsResult(null, null, false, "Details failed") : new(identity, JsonSerializer.Deserialize<TitleDetails>(JsonSerializer.Serialize(Detail))!, true, null)); }
+    public Task<MetadataArtworkResult> PostersAsync(MetadataCandidate identity, CancellationToken token) => ArtworkAsync(identity, token);
     public Task<MetadataArtworkResult> ArtworkAsync(MetadataCandidate identity, CancellationToken token)
     { token.ThrowIfCancellationRequested(); ArtworkCalls++; return Task.FromResult(new MetadataArtworkResult(Artwork, !ArtworkFail, ArtworkFail ? "Artwork failed" : null)); }
 }

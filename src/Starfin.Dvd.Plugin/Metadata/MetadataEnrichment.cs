@@ -46,7 +46,7 @@ public sealed partial class MetadataService
                 var result = await lookup.ArtworkAsync(Identity(value), token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
                 foreach (var image in result.Images)
-                    if (TitleArtworkTypes.Canonical(image.Type) is string type)
+                    if (TitleArtworkTypes.Canonical(image.Type) is string type && !(type == "Poster" && value.PosterSelectedManually))
                         value.ArtworkSources[type] = image with { Type = type };
                 value.ArtworkMessage = result.Message;
                 if (result.Complete) value.ArtworkDiscoveryVersion = EnrichmentVersion;
