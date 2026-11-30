@@ -2544,7 +2544,7 @@ components:
       type: "object"
       properties:
         schemaVersion:
-          const: "starfin-dvd-library/1"
+          const: 1
         id:
           type: "string"
           format: "uuid"

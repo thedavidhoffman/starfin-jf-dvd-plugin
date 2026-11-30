@@ -39,7 +39,7 @@ public sealed class LibraryController(ScannedDiscProvider provider, DvdPlaybackS
             .ToDictionary(id => id, id => metadata.Summary(id));
         return new JsonResult(new
         {
-            schemaVersion = "starfin-dvd-library/1", id = library.Id, name = library.Name, artworkPath = artwork.Get(library.Id).ImagePath,
+            schemaVersion = 1, id = library.Id, name = library.Name, artworkPath = artwork.Get(library.Id).ImagePath,
             titles = titles.Select(d => new { Disc = d, Metadata = d.MetadataId is Guid id ? summaries.GetValueOrDefault(id) : null, Definition = provider.Find(d.Id.ToString("D")) }).Select(entry => new
             {
                 id = entry.Disc.Id, name = entry.Disc.Name, year = entry.Metadata?.Year ?? entry.Disc.Year, posterPath = entry.Metadata?.PosterPath,
