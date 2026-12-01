@@ -10,6 +10,19 @@ public sealed partial class DvdSessionManager
     // cannot change session state after the lock is released.
     private static class SessionResponses
     {
+        public static JsonObject RevisionState(Session s)
+        {
+            // Compare the actual response contract, including detached menu JSON,
+            // rather than event payloads or freshly allocated object references.
+            var result = JsonSerializer.SerializeToNode(Build(s))!.AsObject();
+            result.Remove("revision");
+            result.Remove("serverTimeUtc");
+            // Menu identity also governs command validity before an evaluation
+            // is available to expose it through menuContinuation.
+            result["menuInstance"] = s.MenuInstance;
+            return result;
+        }
+
         public static JsonObject BuildMenu(JsonElement manifest, JsonElement menu)
         {
             int vts = menu.GetProperty("Vts").GetInt32(); uint sector = menu.GetProperty("Sector").GetUInt32();

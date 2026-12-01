@@ -283,6 +283,7 @@ public sealed partial class DvdSessionManager : IDisposable
             if (value.TryGetProperty("menuContinuationEvaluated", out var evaluated) && evaluated.GetBoolean() &&
                 (s.State != "menu" || !value.TryGetProperty("menuInstance", out var evaluatedInstance) ||
                  evaluatedInstance.GetGuid() != s.MenuInstance)) return;
+            var previous = SessionResponses.RevisionState(s);
             ApplyNativeState(s, state.GetString()!, value);
             if (s.State != "starting" && s.NavigationCompletion is { } navigation && navigation.Generation == s.NativeGeneration)
                 navigation.Completion.TrySetResult();
@@ -302,6 +303,13 @@ public sealed partial class DvdSessionManager : IDisposable
             else
                 log.Write("INFO", $"DVD session {s.Id}: {s.State}", disc: Guid.Parse(s.Disc.DiscId), name: s.Disc.Name);
             if (s.State is "failed" or "stopped") ReleaseResources(s);
+            // Even an equivalent event must acknowledge navigation and perform
+            // lifecycle work above. Only an observable change publishes a revision.
+            if (!System.Text.Json.Nodes.JsonNode.DeepEquals(previous, SessionResponses.RevisionState(s)))
+            {
+                s.Revision++;
+                s.Changed = DateTimeOffset.UtcNow;
+            }
         }
     }
     private async Task DrainErrors(Session s)

@@ -47,6 +47,14 @@ the authenticated token, not just the user. Tokens are never included in URLs.
 
 ## Session lifecycle
 
+Accepted native state events advance the session revision only when the resulting
+client-visible state or menu command identity changes. Equivalent events preserve
+the revision and transition timestamp, but still acknowledge pending navigation.
+Changes to menu selection acknowledgments, timer deadlines, playback identity,
+pause state or errors remain revision-worthy even when the state name is unchanged.
+A newer revision alone is not a reason to restart menu media; retain it when its
+media sources are unchanged. `serverTimeUtc` sampling does not advance revisions.
+
 1. POST `Starfin/Dvd/Discs/{discId}/Sessions` with `{ "requestId": "<new UUID>" }`.
    This UUID is also the session ID. A retry with the same UUID returns that session.
 2. Follow `statusPath`; poll while starting, preparing media or changing menus.

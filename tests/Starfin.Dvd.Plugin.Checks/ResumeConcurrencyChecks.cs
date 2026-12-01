@@ -33,6 +33,10 @@ static class ResumeConcurrencyChecks
             await StartupAcknowledgmentReleasesOnlyCurrentPlayback();
             await DiagnosticsRespectLiveToggleAndProtectSecrets();
             NativeFailureDetailsSurviveCleanup();
+            EquivalentNativeStateRetainsRevisionAndAcknowledgesNavigation();
+            EquivalentNativeMenusRetainRevisionUntilSelectionChanges();
+            MenuTimingAndIdentityPublishRevisions();
+            StillDeadlinePublishesRevision();
             await DuplicateStopWaitsForFinalCheckpoint();
             await StaleReportCannotStartCheckpoint();
             await LateCheckpointCannotOverwriteReplacement();
@@ -57,6 +61,100 @@ static class ResumeConcurrencyChecks
             f.Set("State", "menu");
             f.Set("Menu", System.Text.Json.Nodes.JsonNode.Parse("{\"buttons\":[{\"id\":1}]}")!.AsObject());
             return f;
+        }
+
+        private void EquivalentNativeStateRetainsRevisionAndAcknowledgesNavigation()
+        {
+            using var f = new Fixture(manager, store, disc, paths, user);
+            var state = new { state = "playing", generation = 1, playbackId = f.Playback, paused = false, hasMenuCheckpoint = true };
+            f.Event(state);
+            long revision = f.Get<long>("Revision");
+            var changed = f.Get<DateTimeOffset>("Changed");
+            var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            f.Set("NavigationCompletion", (1L, completion));
+            f.Event(state);
+            Check(f.Get<long>("Revision") == revision && f.Get<DateTimeOffset>("Changed") == changed,
+                "Equivalent native playback retains revision and transition timestamp");
+            Check(completion.Task.IsCompletedSuccessfully, "Equivalent state still acknowledges pending navigation");
+            f.Event(new { state = "playing", generation = 1, playbackId = f.Playback, paused = true, hasMenuCheckpoint = true });
+            Check(f.Get<long>("Revision") == revision + 1, "Pause changes publish a revision even with the same state name");
+            f.Event(new { state = "playing", generation = 0, playbackId = Guid.NewGuid() });
+            Check(f.Get<long>("Revision") == revision + 1, "Stale native generations cannot publish revisions");
+            f.Event(new { state = "playing", generation = 1, playbackId = Guid.NewGuid(), paused = true, hasMenuCheckpoint = true });
+            Check(f.Get<long>("Revision") == revision + 2, "New playback identity publishes a revision");
+        }
+
+        private void EquivalentNativeMenusRetainRevisionUntilSelectionChanges()
+        {
+            var manifest = JsonSerializer.Deserialize<JsonElement>("""
+                {"disc":{"menuAssets":[{"id":"menu-1","titleSet":0,"firstSector":10,"lastSector":20,"image":"menu.jpg"}],
+                "videoManagerMenuVideo":{"width":720,"height":480,"aspectRatio":"4:3"}}}
+                """);
+            var menuDisc = new DvdDisc(disc.DiscId, disc.Name, disc.SourcePath, disc.SourceModifiedUtc,
+                disc.SourceCurrent, disc.Generation, manifest, disc.OpenAsset);
+            using var f = new Fixture(manager, store, menuDisc, paths, user);
+            var instance = Guid.NewGuid();
+            object State(int selectedButton) => new { state = "menu", generation = 1, menuInstance = instance,
+                paused = false, hasMenuCheckpoint = true,
+                menuContinuation = new { menuInstance = instance, state = "waitingForInput", selectionSequence = 0 },
+                menu = new { Vts = 0, ReportedVts = 0, Domain = 1, Pgc = 1, Cell = 1, Sector = 10, selectedButton,
+                    navigation = new { Buttons = new[] {
+                        new { Group = 1, Number = 1, X = 10, Y = 20, Width = 100, Height = 40, Up = 1, Down = 2, Left = 1, Right = 2, AutoAction = false },
+                        new { Group = 1, Number = 2, X = 120, Y = 20, Width = 100, Height = 40, Up = 1, Down = 2, Left = 1, Right = 2, AutoAction = false }
+                    } } } };
+
+            f.Event(State(1));
+            long revision = f.Get<long>("Revision");
+            var changed = f.Get<DateTimeOffset>("Changed");
+            var firstMenu = f.Get<System.Text.Json.Nodes.JsonObject>("Menu");
+            Check(firstMenu["selectedButton"]!.GetValue<int>() == 1 && firstMenu["buttons"]!.AsArray().Count == 2,
+                "Native menu event projects its selected button and both selectable buttons");
+            // Reconstruct through the real event boundary, after previous state is captured.
+            f.Event(State(1));
+            Check(!ReferenceEquals(firstMenu, f.Get<object>("Menu")), "Equivalent native event rebuilds the menu projection");
+            Check(f.Get<long>("Revision") == revision && f.Get<DateTimeOffset>("Changed") == changed,
+                "Equivalent reconstructed menu retains revision and transition timestamp");
+
+            f.Event(State(2));
+            Check(f.Get<System.Text.Json.Nodes.JsonObject>("Menu")["selectedButton"]!.GetValue<int>() == 2,
+                "Changed native selection reaches the projected menu");
+            Check(f.Get<long>("Revision") == revision + 1, "Changing only selectedButton publishes exactly one revision");
+            changed = f.Get<DateTimeOffset>("Changed");
+            f.Event(State(2));
+            Check(f.Get<long>("Revision") == revision + 1 && f.Get<DateTimeOffset>("Changed") == changed,
+                "Repeated selected menu retains revision and transition timestamp");
+        }
+
+        private void MenuTimingAndIdentityPublishRevisions()
+        {
+            using var f = MenuFixture();
+            var instance = Guid.NewGuid(); var timer = Guid.NewGuid();
+            var deadline = DateTimeOffset.UtcNow.AddSeconds(30);
+            object State(Guid menu, DateTimeOffset expires, long sequence) => new { state = "menu", generation = 1, menuInstance = menu,
+                automaticContinuation = new { timerId = timer, expiresUtc = expires },
+                menuContinuation = new { menuInstance = menu, state = "scheduled", selectionSequence = sequence } };
+            f.Event(State(instance, deadline, 0));
+            long revision = f.Get<long>("Revision");
+            f.Event(State(instance, deadline, 0));
+            Check(f.Get<long>("Revision") == revision, "Equivalent menu timing retains revision");
+            f.Event(State(instance, deadline.AddSeconds(1), 0));
+            Check(f.Get<long>("Revision") == ++revision, "A changed timer deadline publishes a revision");
+            f.Event(State(instance, deadline.AddSeconds(1), 1));
+            Check(f.Get<long>("Revision") == ++revision, "Selection acknowledgment publishes a revision");
+            f.Event(State(Guid.NewGuid(), deadline.AddSeconds(1), 0));
+            Check(f.Get<long>("Revision") == ++revision, "New authored menu identity publishes despite identical artwork");
+        }
+
+        private void StillDeadlinePublishesRevision()
+        {
+            using var f = new Fixture(manager, store, disc, paths, user);
+            var deadline = DateTimeOffset.UtcNow.AddSeconds(10);
+            f.Event(new { state = "still", generation = 1, seconds = 10, expiresUtc = deadline });
+            long revision = f.Get<long>("Revision");
+            f.Event(new { state = "still", generation = 1, seconds = 10, expiresUtc = deadline });
+            Check(f.Get<long>("Revision") == revision, "Duplicate still event retains revision");
+            f.Event(new { state = "still", generation = 1, seconds = 10, expiresUtc = deadline.AddSeconds(1) });
+            Check(f.Get<long>("Revision") == revision + 1, "Changed still deadline publishes a revision");
         }
 
         private static DvdSessionCommand Button(Fixture f) => new()

@@ -63,8 +63,6 @@ public sealed partial class DvdSessionManager
     private void ApplyNativeState(Session s, string state, JsonElement value)
     {
         s.State = state;
-        s.Revision++;
-        s.Changed = DateTimeOffset.UtcNow;
         ApplyNativePlayback(s, value);
         s.HasMenuCheckpoint = value.TryGetProperty("hasMenuCheckpoint", out var checkpoint) && checkpoint.GetBoolean();
         if (value.TryGetProperty("paused", out var paused)) s.Paused = paused.GetBoolean();
