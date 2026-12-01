@@ -4,7 +4,6 @@ import json
 import os
 import re
 import subprocess
-import xml.etree.ElementTree as ET
 from pathlib import Path
 import zipfile
 
@@ -12,12 +11,7 @@ root = Path('/repo')
 stage = Path('/out/package')
 lib = ctypes.CDLL(str(stage / 'dvdnav/libdvdnav.so.4'))
 assert lib.starfin_checkpoint_version() == 1
-manifest = dict(category='General', changelog='DVD playback with selectable filters and bounded process diagnostics.',
-    description='DVD ISO support for Starfin clients.', guid='ac620b96-557e-44ee-874f-59d66172a67b',
-    name='Starfin DVD', overview='DVD ISO support for compatible Starfin clients', owner='Starfin',
-    targetAbi='12.0.0.0', version=ET.parse(root / 'src/Starfin.Dvd.Plugin/Starfin.Dvd.Plugin.csproj').findtext('.//Version') + '.0', imagePath='plugin-image.png',
-    assemblies=sorted(p.name for p in stage.glob('*.dll')))
-(stage / 'meta.json').write_text(json.dumps(manifest, indent=2) + '\n')
+subprocess.run(['python3', str(root / 'scripts/Write-PackageMetadata.py'), str(stage)], check=True)
 build = dict(checkpointAbi=1, libdvdnav='7.0.0', runtime='linux-x64',
     extensionSha256=hashlib.sha256((root / 'tools/dvdnav/checkpoint.c').read_bytes()).hexdigest(),
     executableSha256=hashlib.sha256((stage / 'dvdnav/libdvdnav.so.4').read_bytes()).hexdigest())

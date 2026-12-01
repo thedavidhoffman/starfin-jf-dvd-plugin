@@ -295,8 +295,7 @@ flowchart TD
 
 The [OpenAPI specification](docs/openapi.yaml) documents the endpoints, request and
 response schemas, parameters, media types, caching headers and error responses.
-It describes the current contract, including duration-only playback information
-packaged in version 0.1.42.
+Its document version is independent of the plugin version reported by `/Info`.
 
 All routes are relative to the Jellyfin server URL, including its configured base
 path (for example, `/jellyfin`). Send `Authorization: MediaBrowser ...` on every

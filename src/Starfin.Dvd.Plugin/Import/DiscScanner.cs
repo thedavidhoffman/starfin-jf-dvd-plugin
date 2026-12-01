@@ -61,9 +61,7 @@ internal sealed class DiscScanner(LibraryStore store, ImportPaths paths, Operati
                 using var inspector = new DiscInspector(file);
                 manifest = inspector.Inspect(cancellationToken: token, progress: Progress);
                 Progress("Reading menu video through native DVD reader");
-                string helper = Path.Combine(Path.GetDirectoryName(typeof(LibraryScanner).Assembly.Location)!, "dvdnav",
-                    OperatingSystem.IsWindows() ? "Starfin.Dvd.NativeHost.exe" : "Starfin.Dvd.NativeHost");
-                await using var extraction = new NativeMenuExtraction(helper, file, scratch);
+                await using var extraction = new NativeMenuExtraction(DvdNativeHost.ExecutablePath, file, scratch);
                 var encoding = await DvdEncodingPolicy.Shared.SelectAsync(ffmpeg, encodingSettings?.Snapshot() ?? new(), false, token, log: Progress).ConfigureAwait(false);
                 int failures = await MenuAssetProcessor.ExportAsync(inspector, manifest, staging, scratch, ffmpeg, Progress, token,
                     extraction.ExtractAsync, encoding: encoding).ConfigureAwait(false);

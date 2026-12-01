@@ -38,7 +38,10 @@ static class ResumeConcurrencyChecks
             MenuTimingAndIdentityPublishRevisions();
             StillDeadlinePublishesRevision();
             await DuplicateStopWaitsForFinalCheckpoint();
+            await RetirementReleasesRegistrationAndRejectsStartRetry();
             await StaleReportCannotStartCheckpoint();
+            await StaleNavigationCannotSaveCheckpoint();
+            await NavigationRevisionChangesWhileCheckpointIsPending();
             await LateCheckpointCannotOverwriteReplacement();
             await ContinuationRetainsLastValidResume();
             await FilterReplacementPreservesStateAndTimeoutBudget();
@@ -370,7 +373,9 @@ static class ResumeConcurrencyChecks
                     && detail.RootElement.GetProperty("errorCode").GetString() == "native-start-failed"
                     && detail.RootElement.GetProperty("stderrTail").GetString() == "DVD reader diagnostic\nsecond line",
                     "Native error message, code and available stderr survive cleanup in the operation log");
-                Check(capture.Messages.Single().Contains("native-start-failed"), "Jellyfin also receives native failure details");
+                Check(capture.Messages.Single().Contains("native-start-failed") &&
+                    capture.Levels.Single() == Microsoft.Extensions.Logging.LogLevel.Error,
+                    "Jellyfin receives native failure details at error severity");
             }
             finally { logField.SetValue(manager, previousLog); }
         }
@@ -470,6 +475,28 @@ static class ResumeConcurrencyChecks
             }
         }
 
+        private async Task RetirementReleasesRegistrationAndRejectsStartRetry()
+        {
+            using var f = new Fixture(manager, store, disc, paths, user);
+            var registryLock = typeof(DvdSessionManager).GetField("gate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(manager)!;
+            var sessionLock = f.Get<object>("Sync");
+            Task stop;
+            lock (registryLock)
+            {
+                stop = Task.Run(() => manager.Stop("resume-check", disc.DiscId, f.Id));
+                Check(SpinWait.SpinUntil(() =>
+                {
+                    if (!Monitor.TryEnter(sessionLock)) return true;
+                    Monitor.Exit(sessionLock);
+                    return stop.IsCompleted;
+                }, TimeSpan.FromSeconds(5)), "Stop reaches the retirement boundary");
+                Check(!stop.IsCompleted && !f.Get<bool>("ResourcesReleased"),
+                    "Stop cannot unpublish or release a session while a start reservation owns the registry lock");
+            }
+            await stop.WaitAsync(TimeSpan.FromSeconds(5));
+            await Reject(Task.Run(() => manager.Start("resume-check", disc.DiscId, f.Id, user)), "session-expired");
+        }
+
         private async Task StaleReportCannotStartCheckpoint()
         {
             using (var f = new Fixture(manager, store, disc, paths, user))
@@ -478,12 +505,37 @@ static class ResumeConcurrencyChecks
                 f.Set("Playback", Guid.NewGuid());
                 // Exercise the second lock directly: validation happened for the old
                 // stream, then a native event replaced it before saving could begin.
-                var save = (Task)typeof(DvdSessionManager).GetMethod("SaveBookmark", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(manager, [f.Session, stale])!;
+                var save = (Task)typeof(DvdSessionManager).GetMethod("SaveBookmarkAndExecute", BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(manager, [f.Session, "resume-check", disc.DiscId, f.Id, stale])!;
                 await Reject(save, "stale-playback");
                 Check(f.Get<Dictionary<Guid, TaskCompletionSource<JsonElement?>>>("CheckpointRequests").Count == 0,
                     "Stale report never requests a checkpoint for replacement playback");
             }
+        }
+
+        private async Task StaleNavigationCannotSaveCheckpoint()
+        {
+            using var f = new Fixture(manager, store, disc, paths, user);
+            var command = f.Request("menu", 20);
+            command.Revision = f.Get<long>("Revision") - 1;
+            var rejected = f.Send(command);
+            Check(rejected.IsCompleted, "Stale revision is rejected before requesting the helper checkpoint");
+            await Reject(rejected, "stale-revision");
+            Check(f.Get<double>("LastSavedPosition") == -15, "Rejected navigation leaves progress unchanged");
+        }
+
+        private async Task NavigationRevisionChangesWhileCheckpointIsPending()
+        {
+            using var f = new Fixture(manager, store, disc, paths, user);
+            var command = f.Request("returnToLastMenu", 20);
+            command.Revision = f.Get<long>("Revision");
+            var pending = f.Send(command);
+            Check((await f.ReadRequest()).GetProperty("action").GetString() == "checkpoint",
+                "Current navigation requests the final checkpoint");
+            f.Event(new { signal = "filterApplied", generation = 1, playbackId = f.Playback, filterId = "none", positionSeconds = 0 });
+            f.Reply(command, checkpoint);
+            await Reject(pending, "stale-revision");
+            Check(f.Get<double>("LastSavedPosition") == -15, "A revision change during the checkpoint wait prevents the write");
         }
 
         private async Task LateCheckpointCannotOverwriteReplacement()
@@ -696,10 +748,15 @@ static class ResumeConcurrencyChecks
     private sealed class DiagnosticLogger : Microsoft.Extensions.Logging.ILogger<OperationLog>
     {
         public List<string> Messages { get; } = [];
+        public List<Microsoft.Extensions.Logging.LogLevel> Levels { get; } = [];
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel level) => true;
         public void Log<TState>(Microsoft.Extensions.Logging.LogLevel level, Microsoft.Extensions.Logging.EventId id,
-            TState state, Exception? exception, Func<TState, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
+            TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            Messages.Add(formatter(state, exception));
+            Levels.Add(level);
+        }
     }
 
     private sealed class Fixture : IDisposable

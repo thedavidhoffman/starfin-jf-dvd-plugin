@@ -1,9 +1,34 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Starfin.Dvd.Plugin.Playback;
 
 public sealed partial class DvdSessionManager
 {
+    // Only fields that a native state event or its terminal cleanup can change.
+    // Transitions replace menu and timeline values rather than mutating them.
+    private readonly record struct NativeRevisionState(
+        string State, string? Error, string? ErrorCode, bool Paused, bool HasMenuCheckpoint,
+        string? AppliedFilter, double? FilterPosition, FilterChangeResult? FilterChange,
+        string BookmarkStatus, Guid? Playback, double? Duration, TitleIdentity? Identity,
+        TitleTimeline? Timeline, Guid? MenuInstance, JsonObject? Menu,
+        AutomaticContinuationView? AutomaticContinuation, MenuContinuationView? MenuContinuation,
+        int? StillSeconds, DateTimeOffset? StillUntil)
+    {
+        internal bool Equivalent(NativeRevisionState other) =>
+            (this with { Menu = other.Menu }) == other && JsonNode.DeepEquals(Menu, other.Menu);
+    }
+
+    private static NativeRevisionState CaptureNativeRevisionState(Session s)
+    {
+        bool menu = s.State == "menu", still = s.State == "still", playback = s.Playback.HasValue;
+        return new(s.State, s.Error, s.ErrorCode, s.Paused, s.HasMenuCheckpoint,
+            s.AppliedFilter, s.FilterPosition, s.LastFilterChange, s.BookmarkStatus, s.Playback,
+            playback ? s.DurationSeconds : null, playback ? s.TitleIdentity : null, playback ? s.TitleTimeline : null,
+            s.MenuInstance, menu ? s.Menu : null, menu ? s.AutomaticContinuation : null, menu ? s.MenuContinuation : null,
+            still ? s.StillSeconds : null, still ? s.StillUntil : null);
+    }
+
     // All transitions run under Session.Sync. The caller owns command dispatch,
     // stale-event checks, acknowledgments and resource cleanup; these helpers
     // only update presentation state, without taking locks or sending events.

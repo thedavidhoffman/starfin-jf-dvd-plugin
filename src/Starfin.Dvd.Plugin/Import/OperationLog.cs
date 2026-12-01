@@ -45,7 +45,13 @@ public sealed class OperationLog(ImportPaths paths, ILogger<OperationLog> logger
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         { logger.LogError(e, "Unable to write Starfin DVD operation log"); }
-        logger.LogInformation("DVD {Level}: {Message} (library {Library}, disc {Disc}, {Name})", level, message, library, disc, name);
+        var severity = level switch
+        {
+            "ERROR" => LogLevel.Error,
+            "WARN" => LogLevel.Warning,
+            _ => LogLevel.Information
+        };
+        logger.Log(severity, "DVD {Level}: {Message} (library {Library}, disc {Disc}, {Name})", level, message, library, disc, name);
     }
 
     public LogPage Read(string? before, int count = 200)

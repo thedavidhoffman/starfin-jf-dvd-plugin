@@ -70,22 +70,12 @@ try {
     Copy-Item -LiteralPath $bundledExe -Destination $ffmpegRoot
     $upstreamDirectory = [IO.Path]::GetFileNameWithoutExtension($provenance.archive)
     Copy-Item -LiteralPath (Join-Path $bundledRoot "upstream/$upstreamDirectory/LICENSE.txt") -Destination $ffmpegRoot
-    $manifest = [ordered]@{
-        category = 'General'; changelog = 'Selectable video filters with descriptions, cached Vulkan capability discovery, and filter-change acknowledgment status. Every title filter change uses checkpoint-based stream replacement, preserving pause and DVD state. Replace the complete dvdnav folder, including slangfx.'
-        description = 'Play DVD ISO images through the Starfin Roku client for Jellyfin, with interactive original DVD menus, chapter navigation, audio selection, and access to bonus features. Starfin DVD handles DVD processing and streaming on your Jellyfin server.'
-        guid = 'ac620b96-557e-44ee-874f-59d66172a67b'
-        name = 'Starfin DVD'; overview = 'DVD ISO support for compatible Starfin clients'
-        owner = 'Starfin'; targetAbi = '12.0.0.0'; version = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $packageRoot 'Starfin.Dvd.Plugin.dll')).Version.ToString()
-        imagePath = 'plugin-image.png'
-        # Jellyfin recursively loads every DLL unless this list is supplied.
-        # Native libraries and the isolated helper must only load in its process.
-        assemblies = @('Starfin.Dvd.Plugin.dll') + $scannerAssemblies
-    }
-    foreach ($assembly in $manifest.assemblies) {
+    foreach ($assembly in (@('Starfin.Dvd.Plugin.dll') + $scannerAssemblies)) {
         $null = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $packageRoot $assembly))
     }
-    # Windows PowerShell's Set-Content -Encoding UTF8 adds a BOM, which Jellyfin rejects.
-    [IO.File]::WriteAllText((Join-Path $packageRoot 'meta.json'), ($manifest | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+    $version = [Reflection.AssemblyName]::GetAssemblyName((Join-Path $packageRoot 'Starfin.Dvd.Plugin.dll')).Version.ToString()
+    python (Join-Path $PSScriptRoot 'Write-PackageMetadata.py') $packageRoot --assembly-version $version
+    if ($LASTEXITCODE -ne 0) { throw 'Plugin package metadata could not be written.' }
     $zip = Join-Path $packageOutput "Starfin.Dvd.Plugin-$Runtime.$ReleaseLabel.zip"
     # Keep NOTICE.md and WINDOWS-PACKAGE.md in the project, not in distributed ZIPs.
     $files = (@('Starfin.Dvd.Plugin.dll', 'ffmpeg', 'dvdnav', 'LICENSE', 'meta.json', 'plugin-image.png') + $scannerAssemblies) | ForEach-Object { Join-Path $packageRoot $_ }

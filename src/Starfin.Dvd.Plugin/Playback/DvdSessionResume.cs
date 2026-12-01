@@ -41,6 +41,7 @@ public sealed partial class DvdSessionManager
                 Diagnostic(s, command, "position-report", "duplicate");
                 return Snapshot(s);
             }
+            if (command.Action != "setFilter") ValidateCoreCommand(s, command);
             save = command.Action is "started" or "progress" || command.PositionSeconds.HasValue && command.Action is ("pause" or "menu" or "returnToLastMenu" or "stop");
             if (save)
             {
@@ -70,56 +71,63 @@ public sealed partial class DvdSessionManager
             }
         }
         if (command.Action == "setFilter") return await SetFilterAsync(s, command);
-        if (save) await SaveBookmark(s, command);
+        if (save) return await SaveBookmarkAndExecute(s, owner, discId, id, command);
         if (command.Action == "button") return await ActivateButtonAsync(s, owner, discId, id, command);
         return Command(owner, discId, id, command);
     }
 
-    private async Task SaveBookmark(Session s, DvdSessionCommand command)
+    private async Task<object> SaveBookmarkAndExecute(Session s, string owner, string discId, Guid id, DvdSessionCommand command)
     {
         TaskCompletionSource<JsonElement?> completion;
-        Guid playback;
         double position = command.PositionSeconds ?? 0;
         lock (s.Sync)
         {
-            // Native events can replace playback between validation and this lock.
-            // Never reinterpret an old report against the replacement stream.
-            if (command.PlaybackId != s.Playback) throw Error(409, "stale-playback", "Playback identity is no longer current.");
-            if (s.UserId == Guid.Empty || !s.BookmarkStarted || !s.CheckpointEligible || s.Playback is not Guid current)
-            { Diagnostic(s, command, "checkpoint", "skipped-not-eligible"); return; }
-            if (position < s.LastReportedPosition) { Diagnostic(s, command, "checkpoint", "skipped-out-of-order"); return; }
+            ValidateCheckpointCommand(s, command);
+            if (s.UserId == Guid.Empty || !s.BookmarkStarted || !s.CheckpointEligible)
+            { Diagnostic(s, command, "checkpoint", "skipped-not-eligible"); return Command(owner, discId, id, command); }
+            if (position < s.LastReportedPosition) { Diagnostic(s, command, "checkpoint", "skipped-out-of-order"); return Command(owner, discId, id, command); }
             if (command.Action == "progress" && position - s.LastSavedPosition < 15)
-            { Diagnostic(s, command, "checkpoint", "skipped-save-interval"); return; }
-            if (s.CheckpointRequests.Count >= 2) { s.BookmarkStatus = "unavailable"; Diagnostic(s, command, "checkpoint", "skipped-request-limit"); return; }
-            playback = current;
+            { Diagnostic(s, command, "checkpoint", "skipped-save-interval"); return Command(owner, discId, id, command); }
+            if (s.CheckpointRequests.Count >= 2) { s.BookmarkStatus = "unavailable"; Diagnostic(s, command, "checkpoint", "skipped-request-limit"); return Command(owner, discId, id, command); }
             completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            if (!s.CheckpointRequests.TryAdd(command.RequestId, completion)) { Diagnostic(s, command, "checkpoint", "skipped-duplicate-request"); return; }
+            if (!s.CheckpointRequests.TryAdd(command.RequestId, completion)) { Diagnostic(s, command, "checkpoint", "skipped-duplicate-request"); return Command(owner, discId, id, command); }
             Diagnostic(s, command, "checkpoint", "requested");
-            Send(s, new { action = "checkpoint", requestId = command.RequestId, playbackId = playback, positionSeconds = position });
+            Send(s, new { action = "checkpoint", requestId = command.RequestId, playbackId = command.PlaybackId, positionSeconds = position });
         }
         try
         {
-            var checkpoint = await completion.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            JsonElement? checkpoint = null;
+            bool timedOut = false;
+            try { checkpoint = await completion.Task.WaitAsync(TimeSpan.FromSeconds(5)); }
+            catch (TimeoutException) { timedOut = true; }
+
             lock (s.Sync)
             {
-                if (s.ResourcesReleased || s.Playback != playback || !provider.IsAvailable(s.DiscId) || position < s.LastReportedPosition)
-                { Diagnostic(s, command, "checkpoint", "skipped-obsolete-result"); return; }
+                // Validate and dispatch under the same lock as the bookmark write.
+                // Native events may have advanced the revision while we waited.
+                ValidateCheckpointCommand(s, command);
+                if (!provider.IsAvailable(s.DiscId) || position < s.LastReportedPosition)
+                {
+                    Diagnostic(s, command, "checkpoint", "skipped-obsolete-result");
+                    return Command(owner, discId, id, command);
+                }
                 bool saved = false;
                 if (checkpoint is JsonElement value)
-                    TryBookmark(s, () => saved = bookmarks.Save(s.UserId, s.Disc, s.Id, playback, value, s.DurationSeconds.HasValue));
+                    TryBookmark(s, () => saved = bookmarks.Save(s.UserId, s.Disc, s.Id, command.PlaybackId!.Value, value, s.DurationSeconds.HasValue));
                 s.BookmarkStatus = saved ? "saved" : "unavailable";
-                Diagnostic(s, command, "checkpoint", saved ? "saved" : "unavailable", saved ? checkpoint : null);
+                Diagnostic(s, command, "checkpoint", saved ? "saved" : timedOut ? "timed-out" : "unavailable", saved ? checkpoint : null);
                 if (saved) s.LastReportedPosition = s.LastSavedPosition = position;
-                // Saving user data must not invalidate the menu command whose
-                // final position we are saving. DVD state revisions stay separate.
+                return Command(owner, discId, id, command);
             }
         }
-        catch (TimeoutException)
-        {
-            lock (s.Sync) if (s.Playback == playback && !s.ResourcesReleased) s.BookmarkStatus = "unavailable";
-            Diagnostic(s, command, "checkpoint", "timed-out");
-        }
         finally { lock (s.Sync) s.CheckpointRequests.Remove(command.RequestId); }
+    }
+
+    private static void ValidateCheckpointCommand(Session s, DvdSessionCommand command)
+    {
+        ValidateCoreCommand(s, command);
+        if (command.PlaybackId is null || command.PlaybackId != s.Playback)
+            throw Error(409, "stale-playback", "Playback identity is no longer current.");
     }
 
     private void TryBookmark(Session s, Action action)

@@ -107,6 +107,27 @@ sealed partial class DvdEngine
         await CheckMenuTimerOwnership();
         await CheckPresentationGatedMenuTimer();
         await CheckObsoleteMenuReports();
+        await CheckFailedMenuInterruptAdoptsGeneration();
+    }
+
+    private static async Task CheckFailedMenuInterruptAdoptsGeneration()
+    {
+        var engine = (DvdEngine)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(DvdEngine));
+        using var gate = new SemaphoreSlim(1);
+        typeof(DvdEngine).GetField("commandGate", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .SetValue(engine, gate);
+        engine.generation = 7;
+        engine.worker = Task.FromException(new IOException("Simulated worker cancellation failure"));
+        try
+        {
+            await engine.Command(JsonSerializer.SerializeToElement(new { action = "returnToLastMenu", generation = 8 }));
+        }
+        catch (IOException)
+        {
+            NativeChecks.Expect(engine.generation == 8, "Interrupt failure belongs to the incoming generation");
+            return;
+        }
+        throw new Exception("Failed worker cancellation did not propagate");
     }
 
     private static async Task CheckPresentationGatedMenuTimer()

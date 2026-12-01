@@ -2,8 +2,8 @@
 openapi: "3.1.0"
 info:
   title: "Starfin DVD API"
-  version: "0.1.42"
-  description: "Current contract. Package 0.1.41 introduced /Info and tag URLs; package 0.1.42 adds playback.durationSeconds. Solution builds and isolated HTTP/lifecycle checks pass; real DVD and device verification remain pending. All requests require Jellyfin authentication. Configuration operations require elevated access. No /Version or v aliases. Protocol behavior is documented in transport-controls.md and native-sessions.md. This specification is maintained documentation, not a generated server validation layer. Optional response properties may be omitted; clients must tolerate additional fields. ASP.NET may return application/problem+json ValidationProblem for malformed requests independently of controller-specific error envelopes."
+  version: "1.0.0"
+  description: "Current API description. This document version is independent of the plugin version returned by /Info and used in package metadata. All requests require Jellyfin authentication. Configuration operations require elevated access. No /Version or v aliases. Protocol behavior is documented in transport-controls.md and native-sessions.md. This specification is maintained documentation, not a generated server validation layer. Optional response properties may be omitted; clients must tolerate additional fields. ASP.NET may return application/problem+json ValidationProblem for malformed requests independently of controller-specific error envelopes."
 servers:
   -
     url: "{serverBaseUrl}"
@@ -2269,7 +2269,7 @@ components:
         - "version"
         - "homeImageTag"
       example:
-        version: "0.1.41"
+        version: "0.1.0"
         homeImageTag: "default-<sha256>"
     Metadata:
       type: "object"
@@ -3193,7 +3193,7 @@ components:
               format: "double"
             -
               type: "null"
-          description: "Packaged in 0.1.42. Positive finite DVD-declared full title runtime, or null for unknown/ambiguous timing. Not elapsed/remaining time. Chapter starts retain full runtime; no progress bar or seeking."
+          description: "Positive finite DVD-declared full title runtime, or null for unknown/ambiguous timing. Not elapsed/remaining time. Chapter starts retain full runtime; no progress bar or seeking."
       required:
         - "playbackId"
         - "playlistPath"

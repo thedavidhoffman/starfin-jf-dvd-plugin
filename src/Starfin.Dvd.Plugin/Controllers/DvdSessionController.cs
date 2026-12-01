@@ -22,12 +22,10 @@ public sealed class DvdSessionController(DvdSessionManager sessions) : Controlle
     [HttpGet("{sessionId:guid}")] public IActionResult Status(Guid discId, Guid sessionId) => Execute(owner => new JsonResult(sessions.Status(owner, discId.ToString("D"), sessionId)));
     [HttpPost("{sessionId:guid}/Commands")] public async Task<IActionResult> Command(Guid discId, Guid sessionId, [FromBody] DvdSessionCommand command)
     {
-        Response.Headers.CacheControl = "no-store";
-        var token = User.FindFirst("Jellyfin-Token")?.Value;
-        if (string.IsNullOrEmpty(token)) return Unauthorized();
-        try { return new JsonResult(await sessions.CommandAsync(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token))), discId.ToString("D"), sessionId, command)); }
-        catch (PlaybackException e)
-        { if (e.StatusCode == 503) Response.Headers.RetryAfter = "2"; return StatusCode(e.StatusCode, new { error = e.Code, message = e.Message }); }
+        var owner = SessionOwner();
+        if (owner is null) return Unauthorized();
+        try { return new JsonResult(await sessions.CommandAsync(owner, discId.ToString("D"), sessionId, command)); }
+        catch (PlaybackException e) { return PlaybackError(e); }
     }
     [HttpPost("{sessionId:guid}/Heartbeat")] public IActionResult Heartbeat(Guid discId, Guid sessionId) => Execute(owner => { sessions.Heartbeat(owner, discId.ToString("D"), sessionId); return NoContent(); });
     [HttpDelete("{sessionId:guid}")] public IActionResult Stop(Guid discId, Guid sessionId) => Execute(owner => { sessions.Stop(owner, discId.ToString("D"), sessionId); return NoContent(); });
@@ -51,11 +49,22 @@ public sealed class DvdSessionController(DvdSessionManager sessions) : Controlle
     }
     private IActionResult Execute(Func<string, IActionResult> action)
     {
+        var owner = SessionOwner();
+        if (owner is null) return Unauthorized();
+        try { return action(owner); }
+        catch (PlaybackException e) { return PlaybackError(e); }
+    }
+
+    private string? SessionOwner()
+    {
         Response.Headers.CacheControl = "no-store";
         var token = User.FindFirst("Jellyfin-Token")?.Value;
-        if (string.IsNullOrEmpty(token)) return Unauthorized();
-        try { return action(Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)))); }
-        catch (PlaybackException e)
-        { if (e.StatusCode == 503) Response.Headers.RetryAfter = "2"; return StatusCode(e.StatusCode, new { error = e.Code, message = e.Message }); }
+        return string.IsNullOrEmpty(token) ? null : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
+    }
+
+    private IActionResult PlaybackError(PlaybackException error)
+    {
+        if (error.StatusCode == 503) Response.Headers.RetryAfter = "2";
+        return StatusCode(error.StatusCode, new { error = error.Code, message = error.Message });
     }
 }

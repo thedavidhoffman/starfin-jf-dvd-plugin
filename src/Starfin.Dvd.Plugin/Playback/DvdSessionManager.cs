@@ -39,8 +39,7 @@ public sealed partial class DvdSessionManager : IDisposable
     private readonly Timer timer;
     private readonly CancellationTokenRegistration stopping;
     private volatile bool disposed;
-    public string HelperPath { get; } = Path.Combine(Path.GetDirectoryName(typeof(DvdSessionManager).Assembly.Location)!, "dvdnav",
-        OperatingSystem.IsWindows() ? "Starfin.Dvd.NativeHost.exe" : "Starfin.Dvd.NativeHost");
+    public string HelperPath => DvdNativeHost.ExecutablePath;
     public bool Available => (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
         && System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.X64
         && File.Exists(HelperPath);
@@ -70,7 +69,7 @@ public sealed partial class DvdSessionManager : IDisposable
         {
             if (disposed) throw Error(503, "server-stopping", "Server is stopping.");
             // Terminal snapshots are short-lived and cannot grow without bound.
-            foreach (var ended in sessions.Values.Where(x => x.ResourcesReleased).OrderByDescending(x => x.TerminalSince).Skip(16)) Retire(ended);
+            foreach (var ended in sessions.Values.Where(x => x.ResourcesReleased).OrderByDescending(x => x.TerminalSince).Skip(16)) RemoveRegistration(ended);
             if (retired.ContainsKey(requestId)) throw Error(410, "session-expired", "Use a new requestId to open a DVD.");
             created = !sessions.TryGetValue(requestId, out session!);
             if (created)
@@ -157,24 +156,7 @@ public sealed partial class DvdSessionManager : IDisposable
             string fingerprint = JsonSerializer.Serialize(command);
             if (s.Commands.TryGetValue(command.RequestId, out var prior))
             { if (prior != fingerprint) throw Error(409, "request-id-conflict", "Command identity was reused."); return Snapshot(s); }
-            if (command.Action is not ("menuState" or "button" or "menu" or "returnToLastMenu" or "stillComplete" or "started" or "progress" or "pause" or "resume" or "complete" or "playbackFailed" or "stop"))
-                throw Error(400, "unsupported-command", "Unsupported core DVD session command.");
-            bool playbackEvent = command.Action is "started" or "progress" or "pause" or "resume" or "complete" or "playbackFailed" || command.Action == "stop" && command.PlaybackId.HasValue;
-            // Revisions protect decisions about the displayed menu; playback IDs
-            // protect delayed player callbacks across navigation. A harmless state
-            // revision must not invalidate callbacks for the same active video.
-            if (playbackEvent && (command.PlaybackId == null || command.PlaybackId != s.Playback)) throw Error(409, "stale-playback", "Playback identity is no longer current.");
-            bool menuReport = command.Action == "menuState";
-            bool identifiedButton = command.Action == "button" && command.MenuInstance.HasValue;
-            if (identifiedButton && (s.State != "menu" || command.MenuInstance != s.MenuInstance))
-                throw Error(409, "stale-menu", "Menu identity is no longer current.");
-            if (!playbackEvent && !menuReport && !identifiedButton && command.Action != "stop" && command.Revision != s.Revision) throw Error(409, "stale-revision", "Refresh session state before acting.");
-            if ((command.Action is "pause" or "resume") && s.State is not ("playing" or "awaitingCompletion"))
-                throw Error(409, "playback-not-ready", "Pause/resume requires playable media.");
-            if ((command.Action is "menu" or "returnToLastMenu") && s.State is not ("menu" or "playing" or "awaitingCompletion" or "still"))
-                throw Error(409, "navigation-not-ready", "Wait for the current transition before requesting the DVD menu.");
-            if (s.FilterRequest is not null && command.Action is ("button" or "menu" or "returnToLastMenu" or "stillComplete" or "complete" or "pause" or "resume"))
-                throw Error(409, "filter-change-pending", "Wait for the filter selection acknowledgment before navigating.");
+            ValidateCoreCommand(s, command);
             string? native = null;
             switch (command.Action)
             {
@@ -235,6 +217,29 @@ public sealed partial class DvdSessionManager : IDisposable
             return Snapshot(s);
         }
     }
+    private static void ValidateCoreCommand(Session s, DvdSessionCommand command)
+    {
+        if (s.ResourcesReleased) throw Error(410, "session-ended", "Open a new DVD session.");
+        if (command.Action is not ("menuState" or "button" or "menu" or "returnToLastMenu" or "stillComplete" or "started" or "progress" or "pause" or "resume" or "complete" or "playbackFailed" or "stop"))
+            throw Error(400, "unsupported-command", "Unsupported core DVD session command.");
+        bool playbackEvent = command.Action is "started" or "progress" or "pause" or "resume" or "complete" or "playbackFailed" || command.Action == "stop" && command.PlaybackId.HasValue;
+        // Revisions protect decisions about the displayed menu; playback IDs
+        // protect delayed player callbacks across navigation. A harmless state
+        // revision must not invalidate callbacks for the same active video.
+        if (playbackEvent && (command.PlaybackId == null || command.PlaybackId != s.Playback)) throw Error(409, "stale-playback", "Playback identity is no longer current.");
+        bool menuReport = command.Action == "menuState";
+        bool identifiedButton = command.Action == "button" && command.MenuInstance.HasValue;
+        if (identifiedButton && (s.State != "menu" || command.MenuInstance != s.MenuInstance))
+            throw Error(409, "stale-menu", "Menu identity is no longer current.");
+        if (!playbackEvent && !menuReport && !identifiedButton && command.Action != "stop" && command.Revision != s.Revision) throw Error(409, "stale-revision", "Refresh session state before acting.");
+        if ((command.Action is "pause" or "resume") && s.State is not ("playing" or "awaitingCompletion"))
+            throw Error(409, "playback-not-ready", "Pause/resume requires playable media.");
+        if ((command.Action is "menu" or "returnToLastMenu") && s.State is not ("menu" or "playing" or "awaitingCompletion" or "still"))
+            throw Error(409, "navigation-not-ready", "Wait for the current transition before requesting the DVD menu.");
+        if (s.FilterRequest is not null && command.Action is ("button" or "menu" or "returnToLastMenu" or "stillComplete" or "complete" or "pause" or "resume"))
+            throw Error(409, "filter-change-pending", "Wait for the filter selection acknowledgment before navigating.");
+    }
+
     private void Send(Session s, object command)
     {
         try
@@ -283,7 +288,7 @@ public sealed partial class DvdSessionManager : IDisposable
             if (value.TryGetProperty("menuContinuationEvaluated", out var evaluated) && evaluated.GetBoolean() &&
                 (s.State != "menu" || !value.TryGetProperty("menuInstance", out var evaluatedInstance) ||
                  evaluatedInstance.GetGuid() != s.MenuInstance)) return;
-            var previous = SessionResponses.RevisionState(s);
+            var previous = CaptureNativeRevisionState(s);
             ApplyNativeState(s, state.GetString()!, value);
             if (s.State != "starting" && s.NavigationCompletion is { } navigation && navigation.Generation == s.NativeGeneration)
                 navigation.Completion.TrySetResult();
@@ -305,7 +310,7 @@ public sealed partial class DvdSessionManager : IDisposable
             if (s.State is "failed" or "stopped") ReleaseResources(s);
             // Even an equivalent event must acknowledge navigation and perform
             // lifecycle work above. Only an observable change publishes a revision.
-            if (!System.Text.Json.Nodes.JsonNode.DeepEquals(previous, SessionResponses.RevisionState(s)))
+            if (!previous.Equivalent(CaptureNativeRevisionState(s)))
             {
                 s.Revision++;
                 s.Changed = DateTimeOffset.UtcNow;
@@ -431,7 +436,12 @@ public sealed partial class DvdSessionManager : IDisposable
 
     private void Sweep()
     {
-        foreach (var id in retired.Where(x => x.Value < DateTimeOffset.UtcNow.AddHours(-1)).Select(x => x.Key)) retired.TryRemove(id, out _);
+        lock (gate)
+        {
+            var cutoff = DateTimeOffset.UtcNow.AddHours(-1);
+            foreach (var entry in retired)
+                if (entry.Value < cutoff) retired.TryRemove(entry.Key, out _);
+        }
         foreach (var s in sessions.Values)
         {
             Guid? playback;
@@ -451,10 +461,22 @@ public sealed partial class DvdSessionManager : IDisposable
     }
     private void Retire(Session s)
     {
-        sessions.TryRemove(s.Id, out _);
-        retired[s.Id] = DateTimeOffset.UtcNow;
-        if (retired.Count > 4096) retired.TryRemove(retired.Keys.First(), out _);
+        lock (gate) RemoveRegistration(s);
         ReleaseResources(s);
+    }
+
+    // The registry lock covers both reservation and retirement. Callers holding
+    // it never wait for an existing session's Sync lock.
+    private void RemoveRegistration(Session s)
+    {
+        if (!sessions.TryGetValue(s.Id, out var current) || !ReferenceEquals(s, current)) return;
+        retired[s.Id] = DateTimeOffset.UtcNow;
+        sessions.TryRemove(s.Id, out _);
+        if (retired.Count > 4096)
+        {
+            var oldest = retired.ToArray().MinBy(entry => entry.Value);
+            retired.TryRemove(oldest.Key, out _);
+        }
     }
     private void ReleaseResources(Session s)
     {

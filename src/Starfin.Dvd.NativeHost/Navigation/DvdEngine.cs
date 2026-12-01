@@ -151,8 +151,14 @@ sealed partial class DvdEngine : IDisposable
             }
             if (action is "menu" or "returnToLastMenu" or "stop")
             {
-                await CancelWorker();
-                cancelledTimer = CancelMenuTimer();
+                // Retiring work still emits under the old generation. A failed
+                // interrupt must be reported under the incoming command's generation.
+                try { await CancelWorker(); }
+                finally
+                {
+                    SetGeneration(command);
+                    cancelledTimer = CancelMenuTimer();
+                }
             }
             else if (action == "button" && state == "menu")
             {
@@ -180,10 +186,6 @@ sealed partial class DvdEngine : IDisposable
         }
         if (action is "menu" or "returnToLastMenu" or "stop")
         {
-            // Old worker output retains its old generation until it has stopped.
-            // Even cancellation failure belongs to the new command and must surface.
-            try { await CancelWorker(); }
-            finally { SetGeneration(command); }
             pending = null; playback = Guid.Empty; paused = false; stillDeadline = null;
             skipMenuTransition = false;
             if (action == "stop") { state = "stopped"; Emit(new { state }); return; }

@@ -68,7 +68,9 @@ public sealed class LibraryController(ScannedDiscProvider provider, DvdPlaybackS
         var disc = provider.Find(discId.ToString("D"));
         if (disc is null) return NotFound();
         var manifest = JsonNode.Parse(disc.Manifest.GetRawText())!;
-        var record = provider.Catalog().Libraries.Where(l => l.Enabled).SelectMany(l => l.Discs).First(d => d.Id == discId);
+        var record = provider.Catalog().Libraries.Where(l => l.Enabled).SelectMany(l => l.Discs)
+            .FirstOrDefault(d => d.Id == discId && ScannedDiscProvider.IsVisible(d));
+        if (record is null) return NotFound();
         manifest["metadataId"] = record.MetadataId?.ToString("D");
         manifest["metadata"] = System.Text.Json.JsonSerializer.SerializeToNode(metadata.View(record.MetadataId), LibraryStore.Json);
         manifest["discNumber"] = record.DiscNumber;
