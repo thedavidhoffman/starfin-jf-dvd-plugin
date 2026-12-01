@@ -32,6 +32,7 @@ static class ResumeConcurrencyChecks
             await ProgressReportsReachPacingIndependentlyOfBookmarks();
             await StartupAcknowledgmentReleasesOnlyCurrentPlayback();
             await DiagnosticsRespectLiveToggleAndProtectSecrets();
+            NativeFailureDetailsSurviveCleanup();
             await DuplicateStopWaitsForFinalCheckpoint();
             await StaleReportCannotStartCheckpoint();
             await LateCheckpointCannotOverwriteReplacement();
@@ -247,6 +248,33 @@ static class ResumeConcurrencyChecks
                 Check((await f.ReadRequest(true)).GetProperty("playbackId").GetGuid() == f.Playback, "Duplicate and stale starts do not forward extra acknowledgments");
                 Check(Playlist() == SessionPlaylistChecks.Playlist(5, false) && f.Get<bool>("Paused"), "Paused replacement releases startup without unpausing");
             }
+        }
+
+        private void NativeFailureDetailsSurviveCleanup()
+        {
+            var logField = typeof(DvdSessionManager).GetField("log", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            var previousLog = logField.GetValue(manager);
+            var capture = new DiagnosticLogger();
+            var failureLog = new OperationLog(paths, capture, () => false);
+            logField.SetValue(manager, failureLog);
+            try
+            {
+                using var f = new Fixture(manager, store, disc, paths, user);
+                f.Set("LastDiagnostic", "DVD reader diagnostic\nsecond line");
+                f.Event(new { state = "failed", generation = 0, error = "Stale failure" });
+                Check(capture.Messages.Count == 0, "Stale native failures are not logged");
+                f.Event(new { state = "failed", generation = 1, error = "Unable to open DVD menu", errorCode = "native-start-failed" });
+                Check(f.Get<bool>("ResourcesReleased"), "Native failure still releases session resources");
+                string line = failureLog.Read(null).Lines.Single(x => x.Contains($"DVD session {f.Id}: failed;"));
+                Check(line.Contains(" | ERROR | ") && line.Contains(disc.DiscId), "Native failure persists severity and disc context with diagnostics disabled");
+                using var detail = JsonDocument.Parse(line[(line.IndexOf("failed; ", StringComparison.Ordinal) + 8)..]);
+                Check(detail.RootElement.GetProperty("error").GetString() == "Unable to open DVD menu"
+                    && detail.RootElement.GetProperty("errorCode").GetString() == "native-start-failed"
+                    && detail.RootElement.GetProperty("stderrTail").GetString() == "DVD reader diagnostic\nsecond line",
+                    "Native error message, code and available stderr survive cleanup in the operation log");
+                Check(capture.Messages.Single().Contains("native-start-failed"), "Jellyfin also receives native failure details");
+            }
+            finally { logField.SetValue(manager, previousLog); }
         }
 
         private async Task DiagnosticsRespectLiveToggleAndProtectSecrets()

@@ -373,7 +373,7 @@ sealed partial class DvdEngine : IDisposable
             if (point.Event != DvdNavigationEvent.NavPacket) continue;
             if (point.Domain != 2 && point.Navigation is not null)
             {
-                if (point.Navigation.ForcedActivate != 0) throw new IOException("Automatically activated menu buttons require timing support not included in core sessions.");
+                ValidateMenuActivation(point.Navigation);
                 ShowMenu(point, token: token);
                 return;
             }
@@ -382,6 +382,16 @@ sealed partial class DvdEngine : IDisposable
     }
 
     private bool InMenuDomain() => Native.dvdnav_is_domain_vmgm(handle) != 0 || Native.dvdnav_is_domain_vtsm(handle) != 0;
+
+    internal static void ValidateMenuActivation(NavigationSnapshot navigation)
+    {
+        // Forced activation is due at HLI_E_PTM, not when the NAV is read.
+        // 0xffffffff leaves the highlight open-ended (including indefinite
+        // still menus). Keep those menus interactive; finite deadlines still
+        // require presentation-timed activation support.
+        if (navigation.ForcedActivate != 0 && navigation.EndPts90k != uint.MaxValue)
+            throw new IOException("Automatically activated menu buttons require timing support not included in core sessions.");
+    }
 
     private Point SkipMenuTransition(Point first, CancellationToken token)
     {

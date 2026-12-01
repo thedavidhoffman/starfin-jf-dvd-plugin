@@ -291,8 +291,17 @@ public sealed partial class DvdSessionManager : IDisposable
                 TryBookmark(s, () => bookmarks.Clear(s.UserId, Guid.Parse(s.DiscId), s.Id));
                 s.NaturalCompletion = false;
             }
+            // Persist helper failures before cleanup removes the session workspace.
+            // These are operational errors, even when verbose diagnostics are disabled.
+            if (s.State == "failed")
+                log.Write("ERROR", $"DVD session {s.Id}: failed; " + JsonSerializer.Serialize(new
+                {
+                    error = s.Error, errorCode = s.ErrorCode, generation = s.NativeGeneration,
+                    stderrTail = s.LastDiagnostic
+                }), disc: Guid.Parse(s.Disc.DiscId), name: s.Disc.Name);
+            else
+                log.Write("INFO", $"DVD session {s.Id}: {s.State}", disc: Guid.Parse(s.Disc.DiscId), name: s.Disc.Name);
             if (s.State is "failed" or "stopped") ReleaseResources(s);
-            log.Write("INFO", $"DVD session {s.Id}: {s.State}", disc: Guid.Parse(s.Disc.DiscId), name: s.Disc.Name);
         }
     }
     private async Task DrainErrors(Session s)

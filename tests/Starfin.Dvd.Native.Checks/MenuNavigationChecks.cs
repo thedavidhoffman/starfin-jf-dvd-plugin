@@ -3,6 +3,23 @@ using System.Text.Json;
 
 sealed partial class DvdEngine
 {
+    internal static void CheckMenuActivation()
+    {
+        var nav = new Starfin.Dvd.NavigationSnapshot(0, 1, 9731, uint.MaxValue, 1, "1000", 0, 1, 63, [], []);
+        ValidateMenuActivation(nav);
+        NativeChecks.Expect(true, "Open-ended Blade Runner highlight remains interactive despite forced activation 63");
+        ValidateMenuActivation(nav with { ForcedActivate = 1 });
+        ValidateMenuActivation(nav with { ForcedActivate = 0, EndPts90k = 90000 });
+        foreach (int button in new[] { 1, 63 })
+        foreach (uint deadline in new uint[] { 0, 90000, uint.MaxValue - 1 })
+        {
+            bool rejected = false;
+            try { ValidateMenuActivation(nav with { ForcedActivate = button, EndPts90k = deadline }); }
+            catch (IOException) { rejected = true; }
+            NativeChecks.Expect(rejected, $"Forced activation {button} with deadline {deadline} retains timing protection");
+        }
+    }
+
     internal static void CheckMenuLoopCommands()
     {
         Starfin.Dvd.Pgc Chain(string[] cells, string[] post) => new()

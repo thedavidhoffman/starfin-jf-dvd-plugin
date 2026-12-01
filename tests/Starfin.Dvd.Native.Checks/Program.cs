@@ -128,6 +128,7 @@ DvdEngine.CheckMenuCoordinates();
 DvdEngine.CheckMenuTiming();
 DvdEngine.CheckTitleContinuation();
 DvdEngine.CheckMenuLoopIdentity();
+DvdEngine.CheckMenuActivation();
 DvdEngine.CheckMenuLoopCommands();
 await DvdEngine.CheckMenuLifetime();
 if (args.Length == 4 && args[0] is "--filter-menu" or "--filter-menu-output")
