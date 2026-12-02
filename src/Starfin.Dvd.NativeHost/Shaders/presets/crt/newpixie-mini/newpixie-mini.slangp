@@ -2,5 +2,6 @@ shaders = 1
 shader0 = newpixie-mini.slang
 filter_linear0 = true
 
-parameters = "brightness"
+parameters = "brightness;vignette"
 brightness = 1.45
+vignette = 0.0

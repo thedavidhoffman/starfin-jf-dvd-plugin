@@ -146,15 +146,14 @@ updates are scoped to generation and playback ID and change the session revision
 No timestamps are extrapolated from encoder read-ahead. Full duration remains the
 existing single-PGC declared runtime; timeline eligibility is deliberately stricter.
 
-Cell-command eligibility recognizes referenced NOPs and unconditional `LinkTailPGC`
-exits when the post-command list contains only NOPs/immediate GPRM assignments followed
-by an unconditional JumpSS/CallSS into a menu domain, or an unconditional JumpVTS_TT
-to a uniquely identified different title with a different single PGC in the same
-title set. Native playback already separates those title boundaries; the destination
-gets its own identity, duration, playback ID, and independently measured mapping.
-Menu exits include saving a return location before entering a menu. Conditional
-links, self/ambiguous title targets, other title/first-play jumps, internal loops,
-malformed references, and unsupported post-command operations remain unavailable.
+Cell-command eligibility recognizes referenced NOPs and unconditional `LinkTailPGC`.
+The post-command proof follows forward `Goto` branches and checks both outcomes of
+each comparison. Every reachable path must finish naturally or take a proven exit.
+Proven exits include JumpSS/CallSS into a menu and JumpVTS_TT to a uniquely identified
+different title with its own PGC in the same title set. The destination gets its
+own identity, duration, playback ID, and measured mapping.
+Self or ambiguous title targets, backward branches, first-play jumps, malformed
+references, and other unsupported reachable operations leave timing unavailable.
 
 Small, explicitly identified AAC output DTS repairs (at most 1024 samples in the
 48 kHz output clock) do not by themselves invalidate video timing. This covers the

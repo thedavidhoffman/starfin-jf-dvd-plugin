@@ -10,6 +10,6 @@ Compatibility changes for slangfx v0.1.0-build.14:
   positions. Upstream's 1.-Position.y offsets half the image off-screen.
 - Apply linear filtering to pass 0; upstream names nonexistent pass 1.
 
-One pass, no external textures or temporal accumulation. Default curvature
-and vignette parameters retain the upstream values. The catalog does not
-expose tuning controls.
+One pass, no external textures or temporal accumulation. The shipped preset
+keeps upstream curvature and disables vignette darkening while retaining the
+original center gain. The catalog does not expose tuning controls.

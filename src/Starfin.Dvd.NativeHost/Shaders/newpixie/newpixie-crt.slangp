@@ -27,5 +27,6 @@ frametexture = shaders/newpixie/crtframe.png
 frametexture_linear = true
 frametexture_wrap_mode = clamp_to_border
 
-parameters = "brightness"
+parameters = "brightness;vignette"
 brightness = 1.45
+vignette = 0.0

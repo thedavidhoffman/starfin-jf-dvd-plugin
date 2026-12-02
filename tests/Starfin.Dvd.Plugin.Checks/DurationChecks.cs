@@ -26,6 +26,7 @@ static class DurationChecks
         await NonlinearTitlesRejectTimelineMappings(fixture);
         await EmbeddedDiscFixturesValidateAuthoredNavigation(fixture);
         await TerminalTitleExitUsesIndependentTimelines(fixture);
+        await ForwardPostCommandBranchesPermitMeasuredTiming(fixture);
         await TitleChangesAndMenusUpdateIdentity(fixture);
         await PlaybackStatesRetainFullRuntime(fixture);
         await UnknownCoordinatesLeaveDurationUnavailable(fixture);
@@ -307,6 +308,40 @@ static class DurationChecks
             if (duplicate) titles.Add(titles[1]!.DeepClone()); else titles[1]!["pgcs"] = new JsonArray(3);
             fixture.SetManifest(bad.ToJsonString()); fixture.ApplyNativeState("preparingPlayback", Guid.NewGuid());
             fixture.Assert((await fixture.ReadTimeline()).GetProperty("reasonCode").GetString() == "nonlinear-title", "Ambiguous or same-PGC target rejected");
+        }
+    }
+
+    private static async Task ForwardPostCommandBranchesPermitMeasuredTiming(SessionFixture fixture)
+    {
+        var manifest = TitleExitManifest();
+        var chain = manifest["disc"]!["titleSets"]![0]!["programChains"]![0]!;
+        // Jungle Book title 15 uses two forward comparisons and exits to
+        // either a different title or a video-manager menu after LinkTailPGC.
+        var post = new JsonArray("00A1000800630013", "7100000F00630000", "6100000C00810000", "6100000D00820000",
+            "0000000000000000", "7100000000010000", "3023000000020C00", "7100000000020000",
+            "0000000000000000", "7100000000030000", "0000000000000000", "0000000000000000",
+            "0000000000000000", "00D1000E00010011", "7100000F00630000", "3008000401C00000",
+            "7100000E012C0000", "3008000F01C00000", "7100000E00640000", "3008001501C00000");
+        chain["postCommands"] = post;
+        fixture.SetManifest(manifest.ToJsonString());
+        var playback = Guid.NewGuid();
+        fixture.ApplyNativeState("preparingPlayback", playback);
+        fixture.ApplyNativeEvent(new { signal = "titleTimeline", generation = 1, playbackId = playback,
+            ranges = new[] { new { outputStartSeconds = 0, outputEndSeconds = 1, titleStartSeconds = 0, titleEndSeconds = 1 } } });
+        await fixture.AssertDuration(27, "Safe post-command branches retain authored runtime up to the tail cell");
+        fixture.Assert((await fixture.ReadTimeline()).GetProperty("status").GetString() == "available",
+            "Measured ranges can publish for the verified authored title");
+
+        foreach (var (index, invalid) in new[] { (13, "00D1000E00010001"), (0, "00A1000800630015"),
+            (6, "3023000000010C00"), (19, "0000000000000000") })
+        {
+            var original = post[index]!.GetValue<string>();
+            post[index] = invalid;
+            fixture.SetManifest(manifest.ToJsonString());
+            fixture.ApplyNativeState("preparingPlayback", Guid.NewGuid());
+            fixture.Assert((await fixture.ReadTimeline()).GetProperty("reasonCode").GetString() == "nonlinear-title",
+                "A reachable loop, invalid target, re-entry or missing exit rejects timing: " + invalid);
+            post[index] = original;
         }
     }
 

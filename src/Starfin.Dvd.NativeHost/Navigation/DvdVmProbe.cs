@@ -67,7 +67,7 @@ sealed partial class DvdEngine
         }
     }
 
-    private static void PrepareMenuReader(nint reader, Point expected, int selected)
+    private static void PrepareMenuReader(nint reader, Point expected, int selected, bool allowUnidentifiedVideoManagerMenu = false)
     {
         // Restored checkpoints need PCI/button caches; duplicated readers reopen
         // their VOB and replay initialization, including forced default selection.
@@ -93,16 +93,20 @@ sealed partial class DvdEngine
             // interactive NAV is 2584, but its duplicate starts at 2480).
             // Walk forward only within the saved cell/PGC; never follow a loop
             // or cross a navigation boundary while restoring the selection.
-            bool sameCell = menuVts == expected.Vts && menuDomain == expected.Domain && menuCell == expected.Cell &&
-                Native.dvdnav_current_title_program(reader, out _, out int currentPgc, out _) == 1 && currentPgc == expected.Pgc;
-            if (sameCell && sector < expected.Sector && (previousSector == null || sector > previousSector))
+            bool sameCell = menuVts == expected.Vts && menuDomain == expected.Domain && menuCell == expected.Cell;
+            bool hasPgc = Native.dvdnav_current_title_program(reader, out _, out int pgc, out _) == 1;
+            bool samePgc = hasPgc && expected.Pgc > 0 && pgc == expected.Pgc;
+            if (sameCell && samePgc && sector < expected.Sector && (previousSector == null || sector > previousSector))
             {
                 previousSector = sector;
                 continue;
             }
             var navigation = Starfin.Dvd.NavReader.ParseSector(block.AsSpan(0, length), sector);
-            if (menuVts != expected.Vts || menuDomain != expected.Domain || menuCell != expected.Cell ||
-                sector != expected.Sector || Native.dvdnav_current_title_program(reader, out _, out int pgc, out _) != 1 || pgc != expected.Pgc ||
+            // Before a VTS is open, the video-manager menu has no PGC identity
+            // through this API. Accept only the exact NAV, never a forward search.
+            bool exactUnidentifiedVmg = allowUnidentifiedVideoManagerMenu &&
+                !hasPgc && expected.Pgc == 0 && expected.Domain == 4 && expected.Vts == -1;
+            if (!sameCell || sector != expected.Sector || !(samePgc || exactUnidentifiedVmg) ||
                 navigation is null || expected.Navigation is null ||
                 Starfin.Dvd.NavReader.HighlightKey(navigation) != Starfin.Dvd.NavReader.HighlightKey(expected.Navigation) ||
                 Native.dvdnav_button_select(reader, pci, selected) != 1)

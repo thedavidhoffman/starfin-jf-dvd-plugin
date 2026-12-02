@@ -54,6 +54,65 @@ public static class DvdTimelineCommands
             distinctTitle?.Invoke(destination) == true;
     }
 
+    private static bool Register(ulong value) => value <= 15 || value is >= 0x80 and <= 0x97;
+
+    private static bool ForwardGoto(ulong command, int index, int count, out int target)
+    {
+        target = (int)Bits(command, 7, 8) - 1; // DVD command lines are one-based.
+        if (target <= index || target >= count || Bits(command, 51, 4) != 1) return false;
+        ulong allowed = Mask(51, 4) | Mask(7, 8);
+        if (Bits(command, 54, 3) != 0)
+        {
+            bool immediate = Bits(command, 55, 1) != 0;
+            if (!Register(Bits(command, 39, 8)) || !immediate && !Register(Bits(command, 23, 8))) return false;
+            allowed |= Mask(55, 4) | Mask(39, 8) | (immediate ? Mask(31, 16) : Mask(23, 8));
+        }
+        return (command & ~allowed) == 0;
+    }
+
+    private static (string Detail, bool Supported) AnalyzePostCommands(
+        IReadOnlyList<string> post, bool naturalCompletion, Func<int, bool>? distinctTitle)
+    {
+        // All admitted branches advance. Work backward so each reachable path
+        // must prove a safe exit before it can establish title duration.
+        var outcomes = new (string Detail, bool Supported)[post.Count + 1];
+        outcomes[post.Count] = naturalCompletion ? ("natural-completion", true) : ("missing-terminal-exit", false);
+        for (int i = post.Count - 1; i >= 0; i--)
+        {
+            var rejected = ($"unsupported-post-command:{i + 1}", false);
+            outcomes[i] = rejected;
+            if (!Parse(post[i], out ulong command)) continue;
+            var next = outcomes[i + 1];
+            bool conditional = Bits(command, 54, 3) != 0;
+            if (ForwardGoto(command, i, post.Count, out int target))
+            {
+                outcomes[i] = conditional ? RequireBoth(next, outcomes[target]) : outcomes[target];
+            }
+            else if (command == 0 || Assignment(command))
+            {
+                outcomes[i] = next;
+            }
+            else
+            {
+                ulong jump = conditional ? command & ~(Mask(54, 3) | Mask(15, 16)) : command;
+                if (conditional && (!Register(Bits(command, 15, 8)) || !Register(Bits(command, 7, 8)))) continue;
+                bool titleExit = TitleExit(jump, distinctTitle);
+                if (!titleExit && !MenuExit(jump)) continue;
+                var exit = (titleExit ? "terminal-title-exit" : "terminal-menu-exit", true);
+                outcomes[i] = conditional ? RequireBoth(next, exit) : exit;
+            }
+        }
+        return outcomes[0];
+    }
+
+    private static (string Detail, bool Supported) RequireBoth(
+        (string Detail, bool Supported) first, (string Detail, bool Supported) second)
+    {
+        if (!first.Supported) return first;
+        if (!second.Supported) return second;
+        return first.Detail == second.Detail ? first : ("terminal-post-branches", true);
+    }
+
     public static Analysis Analyze(Pgc chain, Func<int, bool>? distinctTitle = null)
     {
         var actions = new Dictionary<int, CellAction>();
@@ -68,22 +127,7 @@ public static class DvdTimelineCommands
             if (!actions.TryAdd(cell.Number, command == 0 ? CellAction.Continue : CellAction.Tail)) return Reject("duplicate-cell-number");
             needsExit |= command != 0;
         }
-        var post = chain.PostCommands ?? [];
-        bool naturalCompletion = !needsExit && chain.Next == 0;
-        for (int i = 0; i < post.Count; i++)
-        {
-            if (!Parse(post[i], out ulong command)) return Reject($"unsupported-post-command:{i + 1}");
-            bool terminal = i == post.Count - 1;
-            bool titleExit = TitleExit(command, distinctTitle);
-            if (terminal && (MenuExit(command) || titleExit))
-                return new(actions, titleExit ? "terminal-title-exit" : "terminal-menu-exit", true);
-            bool harmless = command == 0 || Assignment(command);
-            ulong unconditional = command & ~(Mask(54, 3) | Mask(15, 16));
-            bool conditionalExit = Bits(command, 54, 3) is >= 1 and <= 7 &&
-                (TitleExit(unconditional, distinctTitle) || MenuExit(unconditional));
-            if (terminal ? !naturalCompletion || !harmless && !conditionalExit : !harmless && !conditionalExit)
-                return Reject($"unsupported-post-command:{i + 1}");
-        }
-        return naturalCompletion ? new(actions, "natural-completion", true) : Reject("missing-terminal-exit");
+        var post = AnalyzePostCommands(chain.PostCommands ?? [], !needsExit && chain.Next == 0, distinctTitle);
+        return post.Supported ? new(actions, post.Detail, true) : Reject(post.Detail);
     }
 }

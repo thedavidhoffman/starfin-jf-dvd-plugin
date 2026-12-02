@@ -72,7 +72,10 @@ DVDNAV_API int starfin_checkpoint_restore(dvdnav_t*d,const uint8_t*b,int length)
  for(int i=0;i<5;i++){uint32_t v=get(b,&n);if(v>65535)return 0;s.rsm_regs[i]=v;}
  if(s.domain!=DVD_DOMAIN_VTSTitle && s.domain!=DVD_DOMAIN_VTSMenu && s.domain!=DVD_DOMAIN_VMGM)return 0;
  int sets=d->vm->vmgi->vmgi_mat->vmg_nr_of_title_sets;
- if(s.vtsN<0 || s.vtsN>sets || (s.domain!=DVD_DOMAIN_VMGM && s.vtsN==0) || s.cell_restart<0)return 0;
+ // Before a title set is opened, video-manager navigation retains VTS -1.
+ // Preserve it so the restored reader reports the original menu coordinates.
+ int min_vts=s.domain==DVD_DOMAIN_VMGM ? -1 : 1;
+ if(s.vtsN<min_vts || s.vtsN>sets || s.cell_restart<0)return 0;
  if(s.rsm_cellN){
   if(s.rsm_vtsN<1 || s.rsm_vtsN>sets || s.rsm_pgcN<1)return 0;
   ifo_handle_t*f=ifoOpen(d->vm->dvd,s.rsm_vtsN);if(!f)return 0;
