@@ -1,4 +1,7 @@
 using Starfin.Dvd.Plugin.Artwork;
+using Starfin.Dvd.Plugin.Import;
+using Starfin.Dvd.Plugin.Library;
+using Starfin.Dvd.Plugin.Metadata;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -8,10 +11,10 @@ using Starfin.Dvd.Plugin;
 static class LibraryChecks
 {
     public static Task Run(HttpClient client, IServiceProvider services, bool populated, bool live, bool startupOnly = false) =>
-        new Scenarios(client, services, live, startupOnly).Run();
+        new Scenarios(client, services, populated, live, startupOnly).Run();
 
     // Live navigation deliberately follows authored first-play before requesting a menu.
-    private sealed class Scenarios(HttpClient client, IServiceProvider services, bool live, bool startupOnly)
+    private sealed class Scenarios(HttpClient client, IServiceProvider services, bool populated, bool live, bool startupOnly)
     {
         private int count;
         private bool checkedRescan;
@@ -24,9 +27,93 @@ static class LibraryChecks
             {
                 await DiscoveryRequiresAuthentication();
                 await CatalogProjectsAuthenticatedDiscContracts();
+                if (!populated)
+                {
+                    await LibraryListingsUseTheSameAlphabeticalOrder();
+                    await LibraryTitlesSortByNameThenPremiereDate();
+                }
                 Console.WriteLine($"Passed {count} native-library client checks.");
             }
             finally { User(null); }
+        }
+
+        private async Task LibraryListingsUseTheSameAlphabeticalOrder()
+        {
+            var store = services.GetRequiredService<LibraryStore>();
+            var paths = services.GetRequiredService<ImportPaths>();
+            var catalogPath = Path.Combine(paths.Root, "libraries.json");
+            var first = Guid.Parse("00000000-0000-0000-0000-000000000001");
+            var second = Guid.Parse("00000000-0000-0000-0000-000000000002");
+            var last = Guid.NewGuid();
+            var disabled = Guid.NewGuid();
+            Guid[] expected = [first, second, last];
+            Guid[] fixtures = [first, second, last, disabled];
+            store.Update(c => c.Libraries.AddRange([
+                new() { Id = last, Name = "Zoo" },
+                new() { Id = second, Name = "alpha" },
+                new() { Id = disabled, Name = "aardvark", Enabled = false },
+                new() { Id = first, Name = "Alpha" }
+            ]));
+            try
+            {
+                var before = File.ReadAllBytes(catalogPath);
+                User("library-check");
+                using var clientCatalog = JsonDocument.Parse(await client.GetStringAsync(prefix + "Libraries"));
+                var clientIds = clientCatalog.RootElement.GetProperty("libraries").EnumerateArray()
+                    .Where(l => fixtures.Contains(l.GetProperty("id").GetGuid())).Select(l => l.GetProperty("id").GetGuid());
+                Check(clientIds.SequenceEqual(expected), "Client catalog sorts enabled libraries by name then ID");
+
+                User("admin");
+                using var configuration = JsonDocument.Parse(await client.GetStringAsync(prefix + "Configuration/Libraries"));
+                var configLibraries = configuration.RootElement.GetProperty("catalog").GetProperty("libraries").EnumerateArray()
+                    .Where(l => fixtures.Contains(l.GetProperty("id").GetGuid())).ToArray();
+                Check(configLibraries.Select(l => l.GetProperty("id").GetGuid()).SequenceEqual([disabled, ..expected]),
+                    "Configuration catalog uses the same sort and retains disabled records");
+                Check(File.ReadAllBytes(catalogPath).SequenceEqual(before), "Listing libraries does not rewrite the persisted catalog");
+            }
+            finally { store.Update(c => c.Libraries.RemoveAll(l => fixtures.Contains(l.Id))); }
+        }
+
+        private async Task LibraryTitlesSortByNameThenPremiereDate()
+        {
+            var store = services.GetRequiredService<LibraryStore>();
+            var metadata = services.GetRequiredService<MetadataStore>();
+            var paths = services.GetRequiredService<ImportPaths>();
+            var libraryId = Guid.NewGuid();
+            DvdMetadata[] releases =
+            [
+                new() { Id = Guid.NewGuid(), Name = "The Story" },
+                new() { Id = Guid.NewGuid(), Name = "The Story", Details = new() { PremiereDate = new DateTime(2000, 11, 1) } },
+                new() { Id = Guid.NewGuid(), Name = "the story", Details = new() { PremiereDate = new DateTime(2000, 1, 5) } }
+            ];
+            DiscRecord Disc(string name, Guid? metadataId = null) => new()
+            {
+                Id = Guid.NewGuid(), Name = name, MetadataId = metadataId, ManifestPath = "unloaded-fixture.json"
+            };
+            var unknown = Disc("Edition A", releases[0].Id);
+            var newer = Disc("Edition B", releases[1].Id);
+            var older = Disc("Edition C", releases[2].Id);
+            var first = Disc("A Different Story");
+            try
+            {
+                foreach (var release in releases) metadata.Save(release);
+                store.Update(c => c.Libraries.Add(new()
+                {
+                    Id = libraryId, Name = "Title order fixture", Discs = [unknown, newer, older, first]
+                }));
+                User("library-check");
+                using var listing = JsonDocument.Parse(await client.GetStringAsync(prefix + $"Libraries/{libraryId:D}"));
+                var ordered = listing.RootElement.GetProperty("titles").EnumerateArray().Select(title => title.GetProperty("id").GetGuid());
+                Check(ordered.SequenceEqual([first.Id, older.Id, newer.Id, unknown.Id]),
+                    "Library detail sorts by display title, then full premiere date with unknown dates last");
+            }
+            finally
+            {
+                store.Update(c => c.Libraries.RemoveAll(library => library.Id == libraryId));
+                foreach (var release in releases)
+                    if (Directory.Exists(metadata.DirectoryFor(release.Id)))
+                        ImportPaths.DeleteOwnedDirectory(metadata.DirectoryFor(release.Id), paths.Root);
+            }
         }
 
         private async Task DiscoveryRequiresAuthentication()

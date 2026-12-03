@@ -58,6 +58,28 @@ async function checkFolderSave(page) {
     console.log('PASS: Saving a folder clears an observed cancellation in the same library');
 }
 
+async function checkLibraryDropdown(page) {
+    await refreshScanStatus(page, 'idle');
+    const dropdown = page.locator('#librarySelect');
+    await expect(dropdown.locator('option')).toHaveText(['DVD ISO', 'Other DVDs', 'TV']);
+    await expect(dropdown).toHaveValue('library-one');
+
+    await dropdown.selectOption('library-two');
+    await page.evaluate(() => {
+        document.querySelector('#StarfinDvdConfigPage').dispatchEvent(new Event('pageshow'));
+    });
+    await expect(page.locator('#libraryScan')).toBeEnabled();
+    await expect(dropdown).toHaveValue('library-two');
+
+    await page.locator('#libraryManage').click();
+    await page.getByRole('button', { name: 'Remove library Other DVDs' }).click();
+    await page.locator('#librarySave').click();
+    await expect(page.locator('#libraryFoldersDialog')).toBeHidden();
+    await expect(dropdown.locator('option')).toHaveText(['DVD ISO', 'TV']);
+    await expect(dropdown).toHaveValue('library-one');
+    console.log('PASS: Library dropdown retains selection across refresh and falls back to the first alphabetical library');
+}
+
 async function main() {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const browser = await chromium.launch({ channel: 'msedge', headless: true });
@@ -66,9 +88,10 @@ async function main() {
         await page.addInitScript(() => {
             // Seed the server fixture before the preview dispatches the Jellyfin pageshow event.
             window.addEventListener('DOMContentLoaded', () => {
-                fixture.catalog.libraries.push({
-                    id: 'library-two', name: 'Other DVDs', path: 'X:\\Other DVDs', enabled: true, discs: []
-                });
+                fixture.catalog.libraries.push(
+                    { id: 'library-two', name: 'Other DVDs', path: 'X:\\Other DVDs', enabled: true, discs: [] },
+                    { id: 'library-three', name: 'TV', path: 'X:\\TV', enabled: true, discs: [] }
+                );
                 const state = sessionStorage.getItem('scanState');
                 if (state !== 'running' && state !== 'completed') return;
                 const running = state === 'running';
@@ -82,6 +105,7 @@ async function main() {
         await checkRefreshAndCompletion(page);
         await checkLibrarySwitch(page);
         await checkFolderSave(page);
+        await checkLibraryDropdown(page);
     } finally {
         await browser.close();
     }

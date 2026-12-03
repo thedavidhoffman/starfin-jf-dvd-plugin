@@ -11,6 +11,9 @@ public sealed class LibraryCatalog
     public List<LibraryRecord> Libraries { get; set; } = [];
     public List<LibraryDeletion> PendingDeletions { get; set; } = [];
     public Dictionary<Guid, DateTimeOffset> RetiredMetadata { get; set; } = [];
+    internal IOrderedEnumerable<LibraryRecord> LibrariesByName() =>
+        Libraries.OrderBy(library => library.Name, StringComparer.InvariantCultureIgnoreCase).ThenBy(library => library.Id);
+
     internal LibraryCatalog Copy() => new() { SchemaVersion = SchemaVersion, Libraries = Libraries.Select(l => l.Copy()).ToList(),
         PendingDeletions = PendingDeletions.Select(d => d with { DiscIds = [..d.DiscIds], MetadataIds = [..d.MetadataIds] }).ToList(),
         RetiredMetadata = new(RetiredMetadata) };

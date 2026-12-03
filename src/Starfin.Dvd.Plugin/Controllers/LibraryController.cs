@@ -19,7 +19,7 @@ public sealed class LibraryController(ScannedDiscProvider provider, DvdPlaybackS
     {
         schemaVersion = "starfin-dvd-library-catalog/1",
         artworkPath = artwork.Get(null).ImagePath,
-        libraries = provider.Catalog().Libraries.Where(l => l.Enabled).Select(l => new
+        libraries = provider.Catalog().LibrariesByName().Where(l => l.Enabled).Select(l => new
         {
             id = l.Id, name = l.Name, artworkPath = artwork.Get(l.Id).ImagePath,
             libraryPath = $"Starfin/Dvd/Libraries/{l.Id:D}",
@@ -50,7 +50,11 @@ public sealed class LibraryController(ScannedDiscProvider provider, DvdPlaybackS
                 navigationStatus = entry.Definition?.Manifest.GetProperty("navigationStatus").GetString() ?? "unavailable", state = entry.Disc.State,
                 playbackAvailable = sessions?.Available == true && playback.IsAvailable(entry.Definition),
                 userData = new { resume = System.Text.Json.JsonSerializer.SerializeToElement(bookmarks?.Summary(user, entry.Definition), LibraryStore.Json) }
-            }).ToArray()
+            })
+            .OrderBy(entry => entry.metadata?.Name ?? entry.name, StringComparer.InvariantCultureIgnoreCase)
+            .ThenBy(entry => entry.premiereDate is null)
+            .ThenBy(entry => entry.premiereDate)
+            .ToArray()
         }, LibraryStore.Json);
     }
 

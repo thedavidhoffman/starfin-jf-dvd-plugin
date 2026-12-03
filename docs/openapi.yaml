@@ -234,6 +234,7 @@ paths:
       tags:
         - "Libraries"
       summary: "List enabled DVD libraries"
+      description: "Libraries are sorted by display name in ascending order, ignoring case, with library ID as the tie-breaker."
       responses:
         "200":
           description: "Success"
@@ -257,6 +258,7 @@ paths:
       tags:
         - "Libraries"
       summary: "Read visible disc entries in a library"
+      description: "Entries are sorted by metadata title, falling back to disc name, in ascending order and ignoring case. For equal titles, earlier premiere dates come first and unknown dates come last."
       responses:
         "200":
           description: "Success"
@@ -1463,6 +1465,7 @@ paths:
       tags:
         - "Administration"
       summary: "Read configured folders and metadata"
+      description: "The catalog includes enabled and disabled libraries sorted by display name in ascending order, ignoring case, with library ID as the tie-breaker."
       responses:
         "200":
           description: "Success"

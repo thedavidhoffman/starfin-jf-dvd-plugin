@@ -16,7 +16,9 @@ Fetch `/Starfin/Dvd/Libraries` when the user opens DVDs. Each enabled library
 supplies its name, ID, artwork path and detail path. A configured server folder is
 one library; nested folders do not create library navigation levels.
 
-The library detail response's `titles` array contains disc entries. Group entries
+The library detail response's `titles` array sorts disc entries by metadata title
+or disc name, ignoring case. For equal titles, earlier premiere dates come first
+and entries with an unknown premiere date come last. Group entries
 with the same non-null `metadataId` into one title card, preserving each disc's ID,
 `discNumber`, `sideNumber` and `manifestPath`. Treat entries without a metadata ID
 as separate discs. The catalog's `titleCount` counts visible discs, not grouped cards.
