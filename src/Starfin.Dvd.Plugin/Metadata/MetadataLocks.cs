@@ -1,6 +1,6 @@
 namespace Starfin.Dvd.Plugin.Metadata;
 
-/// <summary>Serializes one title's matching while allowing unrelated titles to proceed.</summary>
+/// <summary>Serializes metadata operations for each library.</summary>
 internal sealed class MetadataLocks
 {
     private readonly object gate = new();

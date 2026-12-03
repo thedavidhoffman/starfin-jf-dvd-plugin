@@ -552,8 +552,8 @@ sealed partial class DvdEngine : IDisposable
             nextTimelinePublication = Environment.TickCount64 + 1000;
             var ranges = checkpointMap.Timeline();
             var diagnostic = checkpointMap.Diagnostics();
-            var status = ranges.Length > 0 ? "available" : "unavailable";
-            var reason = diagnostic.Failure ?? (ranges.Length == 0 ? "origin-pending" : null);
+            var reason = diagnostic.Failure is not null ? "measurement-failed" : ranges.Length == 0 ? "origin-pending" : null;
+            var status = reason is null ? "available" : "unavailable";
             var diagnosticKey = (diagnostic.Attempt, status, reason);
             if (lastTimelineDiagnostic != diagnosticKey)
             {
@@ -563,11 +563,10 @@ sealed partial class DvdEngine : IDisposable
                     playbackId = playback, status, reason, rangeCount = ranges.Length, diagnostic
                 }));
             }
-            string timing = JsonSerializer.Serialize(ranges);
+            string timing = JsonSerializer.Serialize(new { ranges, reasonCode = reason });
             if (timing == lastTiming) return;
             lastTiming = timing;
-            Emit(new { signal = "titleTimeline", playbackId = playback, ranges,
-                reasonCode = ranges.Length == 0 ? "origin-pending" : null });
+            Emit(new { signal = "titleTimeline", playbackId = playback, ranges, reasonCode = reason });
         }
         void CheckPlayback()
         {

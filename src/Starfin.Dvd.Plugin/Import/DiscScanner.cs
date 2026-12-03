@@ -7,16 +7,18 @@ internal sealed class DiscScanner(LibraryStore store, ImportPaths paths, Operati
     DvdEncodingSettings? encodingSettings, Action<Func<ScanStatus, ScanStatus>> status)
 {
     private readonly ScanGenerations generations = new(store, paths, log);
-    public async Task ProcessAsync(LibraryRecord library, string file, string ffmpeg, CancellationToken token)
+    public async Task<DiscRecord> ProcessAsync(LibraryRecord library, IsoScanSource input, string ffmpeg, CancellationToken token)
     {
-        string relative = Path.GetRelativePath(library.Path, file);
+        string file = input.FullPath;
+        string relative = input.RelativePath;
         var disc = store.Read().Libraries.Single(x => x.Id == library.Id).Discs
-            .FirstOrDefault(x => string.Equals(x.RelativePath, relative, ImportPaths.PathComparison))
+            .FirstOrDefault(x => string.Equals(ImportPaths.NormalizeRelativePath(x.RelativePath), relative, ImportPaths.PathComparison))
             ?? new DiscRecord { Id = Guid.NewGuid(), RelativePath = relative, Name = Path.GetFileNameWithoutExtension(file) };
         status(s => s with { DiscId = disc.Id, DiscName = disc.Name, Stage = "Scanning disc" });
         log.Write("INFO", "Scanning disc " + relative, library.Id, disc.Id, disc.Name, library.Name);
         void Persist() => store.Update(c =>
         {
+            disc.RelativePath = relative;
             var discs = c.Libraries.Single(x => x.Id == library.Id).Discs;
             int index = discs.FindIndex(x => x.Id == disc.Id);
             if (index >= 0 && discs[index].MetadataId is not null)
@@ -39,7 +41,7 @@ internal sealed class DiscScanner(LibraryStore store, ImportPaths paths, Operati
                 status(s => s with { Processed = s.Processed + 1, Skipped = s.Skipped + 1 });
                 log.Write("INFO", "Disc unchanged; skipping", library.Id, disc.Id, disc.Name, library.Name);
                 generations.Cleanup(disc);
-                return;
+                return disc;
             }
             disc.State = "scanning"; disc.Error = null; Persist();
             void Progress(string message)
@@ -100,6 +102,8 @@ internal sealed class DiscScanner(LibraryStore store, ImportPaths paths, Operati
             status(s => s with { Processed = s.Processed + 1, Failed = s.Failed + 1 });
             log.Write("ERROR", "Disc scan failed: " + e.Message, library.Id, disc.Id, disc.Name, library.Name);
         }
+
+        return disc;
 
         void MarkFailure(string state, string message)
         {

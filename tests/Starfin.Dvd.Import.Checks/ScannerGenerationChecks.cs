@@ -21,6 +21,7 @@ static class ScannerGenerationChecks
         FailedPublicationRemainsOwnedUntilCommit(paths, generations, sourcePath, Check);
         await ChangedSourceAndCancellationCannotPublish(paths, generations, store, sourcePath, Check);
         await CorruptCachedGenerationAttemptsRebuild(root, paths, store, log, sourcePath, Check);
+        await ExistingPathWithAlternateSeparatorsIsReused(root, paths, store, log, Check);
         Console.WriteLine($"Passed {checks} scanner generation checks.");
     }
 
@@ -54,6 +55,12 @@ static class ScannerGenerationChecks
         Reject(wrong.ToJsonString(), "Unregistered menu reference rejected");
         File.WriteAllText(test, valid.ToJsonString());
         Check(ImportedDiscManifest.Read(test, true).Assets.Count == 0, "Valid disc without menu assets remains usable");
+        Check(!valid.AsObject().ContainsKey("navigationStatus") && !valid.AsObject().ContainsKey("playbackAvailable"),
+            "New import manifests omit derived playback fields");
+        valid["navigationStatus"] = "reviewed";
+        valid["playbackAvailable"] = true;
+        File.WriteAllText(test, valid.ToJsonString());
+        Check(ImportedDiscManifest.Read(test, true).SchemaVersion == "starfin-dvd-import/1", "Legacy import manifests with playback fields remain readable");
     }
 
     private static void FailedPublicationRemainsOwnedUntilCommit(ImportPaths paths, ScanGenerations generations, string sourcePath, Action<bool, string> Check)
@@ -110,8 +117,36 @@ static class ScannerGenerationChecks
         var definition = new LibraryRecord { Id = library, Name = "Fixture", Path = root, Discs = [record] };
         store.Update(c => c.Libraries.Add(definition));
         ScanStatus status = ScanStatus.Idle;
-        await new DiscScanner(store, paths, log, null, change => status = change(status)).ProcessAsync(definition, sourcePath, "unused", default);
+        await new DiscScanner(store, paths, log, null, change => status = change(status))
+            .ProcessAsync(definition, IsoScanSource.FromPath(root, sourcePath), "unused", default);
         Check(status.Skipped == 0 && status.Failed == 1, "Invalid cached generation triggers a real rebuild attempt");
         Check(store.FindDisc(discId)!.Value.Disc.ManifestPath == old && File.Exists(store.ResolveDataFile(old)), "Failed rebuild retains previous generation");
+    }
+
+    private static async Task ExistingPathWithAlternateSeparatorsIsReused(string root, ImportPaths paths, LibraryStore store,
+        OperationLog log, Action<bool, string> Check)
+    {
+        string physical = Path.Combine(root, "Movie", "Film.iso");
+        Directory.CreateDirectory(Path.GetDirectoryName(physical)!);
+        File.WriteAllText(physical, "not a DVD");
+        var library = new LibraryRecord { Id = Guid.NewGuid(), Path = root };
+        var existing = new DiscRecord
+        {
+            Id = Guid.NewGuid(), RelativePath = "Movie/Film.iso", Name = "Film", State = "ready",
+            SourceBytes = new FileInfo(physical).Length, SourceModifiedUtc = File.GetLastWriteTimeUtc(physical),
+            ProcessingProfile = MenuAssetProcessor.Profile, NavigationProfile = NativeNavigationProfile.Profile
+        };
+        existing.ManifestPath = $"discs/{existing.Id:N}/{Guid.NewGuid():N}/manifest.json";
+        LibraryStore.AtomicJson(store.ResolveDataFile(existing.ManifestPath), Manifest());
+        library.Discs.Add(existing);
+        store.Update(catalog => catalog.Libraries.Add(library));
+
+        var source = IsoScanSource.FromPath(root, physical);
+        var inventory = new IsoScanInventory([source], []);
+        Check(!inventory.IsConfirmedMissing(existing.RelativePath), "Discovery and import recognize the same stored path");
+        var result = await new DiscScanner(store, paths, log, null, _ => { }).ProcessAsync(library, source, "unused", default);
+        var record = store.Read().Libraries.Single(item => item.Id == library.Id).Discs.Single();
+        Check(result.Id == existing.Id && record.Id == existing.Id && record.RelativePath == source.RelativePath && record.State == "ready",
+            "Import reuses the saved record and canonicalizes its relative path");
     }
 }

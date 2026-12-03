@@ -1,9 +1,7 @@
 using Starfin.Dvd.Plugin.Import;
 using Starfin.Dvd.Plugin.Library;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 
 namespace Starfin.Dvd.Plugin.Metadata;
 
@@ -178,44 +176,5 @@ public sealed class MetadataStore(ImportPaths paths)
         return File.Exists(path) ? path : null;
     }
 
-    public static (Guid Id, string Name, int? Year, int? DiscNumber, int? SideNumber) Identity(Guid libraryId, DiscRecord disc)
-    {
-        string relative = disc.RelativePath.Replace('\\', '/');
-        string[] parts = relative.Split('/');
-        string file = parts[^1];
-        string stem = Path.GetFileNameWithoutExtension(file);
-        const string markerPattern = @"(?<![\p{L}\p{N}])(?<kind>dis[ck]|side)[\s._-]*0*(?<number>\d+)(?![\p{L}\p{N}])";
-        int? number = null, side = null;
-        void ReadMarkers(string text)
-        {
-            foreach (Match marker in Regex.Matches(text, markerPattern, RegexOptions.IgnoreCase))
-                if (int.TryParse(marker.Groups["number"].Value, out int n) && n > 0)
-                {
-                    if (marker.Groups["kind"].Value.Equals("side", StringComparison.OrdinalIgnoreCase)) side ??= n;
-                    else number ??= n;
-                }
-        }
-        ReadMarkers(stem);
-        int titleIndex = parts.Length - 2;
-        // Walk only explicitly numbered organizational folders. Never climb past
-        // the nearest title folder into a collection such as Disney or Doctor Who.
-        while (titleIndex >= 0)
-        {
-            string folder = parts[titleIndex];
-            string remaining = Regex.Replace(folder, markerPattern, "", RegexOptions.IgnoreCase);
-            if (remaining == folder || remaining.Trim(' ', '.', '_', '-', '(', ')').Length != 0) break;
-            ReadMarkers(folder);
-            titleIndex--;
-        }
-        bool grouped = (number is not null || side is not null) && titleIndex >= 0;
-        string parent = grouped ? string.Join("/", parts.Take(titleIndex + 1)) : "";
-        string label = grouped ? parts[titleIndex] : stem;
-        var year = Regex.Match(label, @"\((\d{4})\)\s*$");
-        int? parsedYear = year.Success && int.TryParse(year.Groups[1].Value, out int y) && y is >= 1800 and <= 2200 ? y : null;
-        string name = (parsedYear is null ? label : label[..year.Index]).Replace('_', ' ').Trim();
-        string key = grouped ? "folder:" + (OperatingSystem.IsWindows() ? parent.ToUpperInvariant() : parent) : "disc:" + disc.Id.ToString("N");
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(libraryId.ToString("N") + "/" + key));
-        return (new Guid(hash.AsSpan(0, 16)), name, parsedYear, number, side);
-    }
     public static string Normalize(string value) => string.Concat(value.Normalize(NormalizationForm.FormKC).Where(char.IsLetterOrDigit)).ToUpperInvariant();
 }

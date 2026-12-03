@@ -7,6 +7,7 @@ static class AuthoredTimelineChecks
     internal static void Run()
     {
         NaturalCompletionAndEarlyExitAreDistinct();
+        RegisterOnlyPostCommandsPreserveCompletion();
         using var stream = typeof(AuthoredTimelineChecks).Assembly.GetManifestResourceStream("Starfin.Dvd.Plugin.Checks.Fixtures.time-warrior-timing.json")!;
         using var reader = new StreamReader(stream);
         string fixture = reader.ReadToEnd();
@@ -51,6 +52,19 @@ static class AuthoredTimelineChecks
                 early ? "Early LinkTail still needs an explicit exit" : "Natural completion cannot silently follow a next PGC");
         }
         Console.WriteLine("PASS 6 natural completion and early-exit scenarios");
+    }
+
+    private static void RegisterOnlyPostCommandsPreserveCompletion()
+    {
+        foreach (int operation in new[] { 1, 3, 4, 5, 6, 7, 9, 10, 11 })
+        {
+            var chain = new Pgc { Number = 1, ProgramStartCells = [1], Cells = [new(1, 10, 0, 100, 1, 1, 0, 0, 0, 0)],
+                PostCommands = [$"7{operation:X}00000100FF0000", $"6{operation:X}00000200810000"] };
+            var result = AuthoredTitleTimeline.Analyze(chain, 1);
+            Expect(result.Timeline?.DurationSeconds == 10 && result.Reason == "natural-completion",
+                $"Register-only post operation {operation:X} accepts immediate and register operands");
+        }
+        Console.WriteLine("PASS register-only post commands preserve natural completion");
     }
 
     private static void Expect(bool condition, string message) { if (!condition) throw new Exception(message); }

@@ -38,7 +38,7 @@ static class MatchingSelectionChecks
             libraries.Update(c => c.Libraries.Single(l => l.Id == library).Discs.Add(disc));
             lookup.Result = new(candidates, errors ?? []);
             await service.EnsureAsync(library, disc.Id, default);
-            return (disc, metadata.Read(MetadataStore.Identity(library, disc).Id)!);
+            return (disc, metadata.Read(DvdTitleGrouping.Identity(library, disc).Id)!);
         }
 
         private async Task EquivalentProvidersPreferTmdbWithoutMergingUnprovenIds()

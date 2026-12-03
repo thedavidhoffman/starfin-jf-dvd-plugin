@@ -22,11 +22,13 @@ static class DurationChecks
         await FullRuntimeIsAvailableBeforePlayback(fixture);
         await TimelineTracksVerifiedOriginsAndReplacementStreams(fixture);
         await MeasuredRangesRespectPlaybackIdentity(fixture);
+        await MeasuredTimelineRecoversWithoutLosingRuntime(fixture);
         await TimelineUpdatesPreserveCommandRevision(fixture);
         await NonlinearTitlesRejectTimelineMappings(fixture);
         await EmbeddedDiscFixturesValidateAuthoredNavigation(fixture);
         await TerminalTitleExitUsesIndependentTimelines(fixture);
         await ForwardPostCommandBranchesPermitMeasuredTiming(fixture);
+        await PostCommandRegisterMasksPermitMeasuredTiming(fixture);
         await TitleChangesAndMenusUpdateIdentity(fixture);
         await PlaybackStatesRetainFullRuntime(fixture);
         await UnknownCoordinatesLeaveDurationUnavailable(fixture);
@@ -96,6 +98,36 @@ static class DurationChecks
         fixture.ApplyNativeState("preparingPlayback", Guid.NewGuid());
         fixture.ApplyNativeEvent(new { signal = "titleTimeline", generation = 1, playbackId = playback, ranges });
         fixture.Assert((await fixture.ReadTimeline()).GetProperty("mapping").ValueKind == JsonValueKind.Null, "Replacement never inherits prior output ranges");
+    }
+
+    private static async Task MeasuredTimelineRecoversWithoutLosingRuntime(SessionFixture fixture)
+    {
+        fixture.SetManifest(LinearManifest);
+        var playback = Guid.NewGuid();
+        fixture.ApplyNativeState("preparingPlayback", playback);
+        fixture.ApplyNativeState("playing", playback);
+        long revision = (await fixture.ReadSnapshot()).GetProperty("revision").GetInt64();
+        var ranges = new[] { new { outputStartSeconds = 0, outputEndSeconds = 2, titleStartSeconds = 100, titleEndSeconds = 102 } };
+        fixture.ApplyNativeEvent(new { signal = "titleTimeline", generation = 1, playbackId = playback, ranges });
+        foreach (var (payload, nativeReason, expected) in new (object, string?, string)[]
+        {
+            (Array.Empty<object>(), "measurement-failed", "measurement-failed"),
+            (new { unexpected = true }, null, "invalid-ranges"),
+            (new[] { new { outputEndSeconds = 2 } }, null, "invalid-ranges"),
+            (new[] { ranges[0], ranges[0] }, null, "invalid-ranges"),
+            (Array.Empty<object>(), null, "origin-pending")
+        })
+        {
+            fixture.ApplyNativeEvent(new { signal = "titleTimeline", generation = 1, playbackId = playback, ranges = payload, reasonCode = nativeReason });
+            var unavailable = await fixture.ReadTimeline();
+            fixture.Assert(unavailable.GetProperty("reasonCode").GetString() == expected && unavailable.GetProperty("mapping").ValueKind == JsonValueKind.Null,
+                "Unavailable measurement drops the previous map and reports " + expected);
+            await fixture.AssertDuration(6120, "Verified runtime survives " + expected);
+            fixture.ApplyNativeEvent(new { signal = "titleTimeline", generation = 1, playbackId = playback, ranges });
+            fixture.Assert((await fixture.ReadTimeline()).GetProperty("status").GetString() == "available", "Later ranges recover from " + expected);
+        }
+        fixture.Assert((await fixture.ReadSnapshot()).GetProperty("revision").GetInt64() == revision,
+            "Measurement failure and recovery leave the command revision alone");
     }
 
     private static async Task TimelineUpdatesPreserveCommandRevision(SessionFixture fixture)
@@ -206,13 +238,13 @@ static class DurationChecks
 
     private static async Task UnsupportedRegisterAssignmentsRejectTiming(SessionFixture fixture, string manifestJson, int titleNumber, int titleSetNumber)
     {
-        foreach (string assignment in new[] { "7110000C00090000", "7200000C00090000", "7101000C0009000D" })
+        foreach (string assignment in new[] { "7110000C00090000", "7200000C00090000", "7800000C00090000", "7101000C0009000D", "6900000C00FF0000" })
         {
             var bad = JsonNode.Parse(manifestJson)!;
             bad["disc"]!["titleSets"]![0]!["programChains"]![0]!["postCommands"]![0] = assignment;
             fixture.SetManifest(bad.ToJsonString());
             fixture.ApplyNativeState("preparingPlayback", fixture.Playback, title: titleNumber, titleSet: titleSetNumber, pgc: 1);
-            fixture.Assert((await fixture.ReadTimeline()).GetProperty("reasonCode").GetString() == "nonlinear-title", "Conditional/indirect/arithmetic/linked assignments remain unsupported");
+            fixture.Assert((await fixture.ReadTimeline()).GetProperty("reasonCode").GetString() == "nonlinear-title", "Unsafe or malformed register operation is rejected: " + assignment);
         }
     }
 
@@ -341,6 +373,35 @@ static class DurationChecks
             fixture.ApplyNativeState("preparingPlayback", Guid.NewGuid());
             fixture.Assert((await fixture.ReadTimeline()).GetProperty("reasonCode").GetString() == "nonlinear-title",
                 "A reachable loop, invalid target, re-entry or missing exit rejects timing: " + invalid);
+            post[index] = original;
+        }
+    }
+
+    private static async Task PostCommandRegisterMasksPermitMeasuredTiming(SessionFixture fixture)
+    {
+        var manifest = TitleExitManifest();
+        var chain = manifest["disc"]!["titleSets"]![0]!["programChains"]![0]!;
+        // 20,000 Leagues Under the Sea title 1 masks two registers before calling a VMGM menu.
+        var post = new JsonArray("6100000100810000", "7900000100010000", "6100000200820000",
+            "7900000200470000", "7100000303E80000", "3008000701C00000");
+        chain["postCommands"] = post;
+        fixture.SetManifest(manifest.ToJsonString());
+        var playback = Guid.NewGuid();
+        fixture.ApplyNativeState("preparingPlayback", playback);
+        fixture.ApplyNativeEvent(new { signal = "titleTimeline", generation = 1, playbackId = playback,
+            ranges = new[] { new { outputStartSeconds = 0, outputEndSeconds = 1, titleStartSeconds = 0, titleEndSeconds = 1 } } });
+        await fixture.AssertDuration(27, "Register masks preserve authored runtime up to the tail cell");
+        fixture.Assert((await fixture.ReadTimeline()).GetProperty("status").GetString() == "available",
+            "A register-only bitwise AND before a proven menu exit allows measured timing");
+
+        foreach (var (index, invalid) in new[] { (1, "790100010001000D"), (5, "0000000000000000") })
+        {
+            var original = post[index]!.GetValue<string>();
+            post[index] = invalid;
+            fixture.SetManifest(manifest.ToJsonString());
+            fixture.ApplyNativeState("preparingPlayback", Guid.NewGuid());
+            fixture.Assert((await fixture.ReadTimeline()).GetProperty("reasonCode").GetString() == "nonlinear-title",
+                "A linked register operation or missing terminal exit still rejects timing: " + invalid);
             post[index] = original;
         }
     }

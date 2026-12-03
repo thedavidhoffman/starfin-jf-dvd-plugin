@@ -25,8 +25,15 @@ public sealed class LibraryRecord
     public string Path { get; set; } = "";
     public bool Enabled { get; set; } = true;
     public DateTimeOffset? LastScanUtc { get; set; }
+    public List<string>? CollectionFolders { get; set; }
     public List<DiscRecord> Discs { get; set; } = [];
-    internal LibraryRecord Copy() { var copy = (LibraryRecord)MemberwiseClone(); copy.Discs = Discs.Select(d => d.Copy()).ToList(); return copy; }
+    internal LibraryRecord Copy()
+    {
+        var copy = (LibraryRecord)MemberwiseClone();
+        copy.CollectionFolders = CollectionFolders is null ? null : [..CollectionFolders];
+        copy.Discs = Discs.Select(d => d.Copy()).ToList();
+        return copy;
+    }
 }
 
 public sealed class DiscRecord

@@ -1,6 +1,6 @@
 # Linux x64 plugin
 
-Package: `Starfin.Dvd.Plugin-linux-x64.alpha.0.1.zip` (plugin version 0.1).
+Package: `Starfin.Dvd.Plugin-linux-x64.beta.0.1.zip`.
 Title playback supports None or one selected Slang preset. Filter changes use
 checkpoint-based replacement streams; filters do not cycle. Filtered output is
 720 lines high. There is no libplacebo fallback.
@@ -9,7 +9,7 @@ Target: official `jellyfin/jellyfin` Docker image on x86-64, including the Synol
 Validated with Jellyfin 12.4.0, Debian 13, image digest
 `sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771`.
 This is a Jellyfin plugin ZIP, not a DSM package. Older Linux distributions and
-Alpine/musl containers are not supported by this alpha.
+Alpine/musl containers are not supported by this package.
 
 ## Install
 
@@ -52,7 +52,7 @@ With Docker Desktop running its Linux engine and the pinned dependency archives
 already acquired, run:
 
 ```powershell
-./scripts/Package-Plugin.ps1 -Runtime linux-x64 -ReleaseLabel alpha.0.1
+./scripts/Package-Plugin.ps1 -Runtime linux-x64
 ```
 
 Linux compilation runs in a disposable container with the repository mounted

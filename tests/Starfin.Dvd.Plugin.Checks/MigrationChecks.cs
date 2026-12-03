@@ -21,7 +21,7 @@ static class MigrationChecks
         string absolute = store.ResolveDataFile(manifestPath);
         Directory.CreateDirectory(Path.GetDirectoryName(absolute)!);
         var original = new JsonObject {
-            ["navigationStatus"] = "reviewed", ["initialScreen"] = "home", ["assets"] = new JsonArray(),
+            ["navigationStatus"] = "reviewed", ["playbackAvailable"] = true, ["initialScreen"] = "home", ["assets"] = new JsonArray(),
             ["menuMap"] = new JsonObject { ["screens"] = new JsonObject { ["home"] = new JsonObject { ["buttons"] = new JsonObject {
                 ["1"] = new JsonObject { ["action"] = "select", ["title"] = 1, ["chapter"] = 1 } } } } },
             ["disc"] = new JsonObject { ["sourceBytes"] = 10, ["menuAssets"] = new JsonArray(), ["reviewedInterpretation"] = new JsonObject { ["privatePreparedLabels"] = true } }

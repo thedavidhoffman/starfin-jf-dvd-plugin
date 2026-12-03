@@ -41,6 +41,28 @@ const server = require('./config-preview.cjs');
         await page.locator('#metadataClose').click();
         check(await page.locator('#titleDialog').isVisible(), 'Identify closes back to title dialog');
         check(await page.evaluate(() => document.activeElement.dataset.focusKey === 'identify-title'), 'Identify restores focus');
+        await page.getByRole('button', { name: 'Identify title', exact: true }).click();
+        await page.locator('#metadataSearch').click();
+        const useMatch = page.getByRole('button', { name: 'Use this match' });
+        await useMatch.waitFor();
+        await page.evaluate(() => {
+            const ajax = ApiClient.ajax;
+            let firstAttempt = true;
+            ApiClient.ajax = async options => {
+                if (options.url.endsWith('/Apply') && firstAttempt) {
+                    firstAttempt = false;
+                    throw Error('Could not save the match');
+                }
+                return ajax(options);
+            };
+        });
+        await useMatch.click();
+        await page.getByText('Could not save the match', { exact: true }).waitFor();
+        check(await page.locator('#metadataDialog').isVisible() && await useMatch.isEnabled(), 'An apply failure keeps Identify open for retry');
+        await useMatch.click();
+        await page.locator('#metadataDialog').waitFor({ state: 'hidden' });
+        check(await page.locator('#titleDialog').isVisible(), 'A saved match closes Identify and leaves title details open');
+        check(await page.evaluate(() => document.activeElement.dataset.focusKey === 'identify-title'), 'A saved match restores focus to Identify');
         await page.keyboard.press('Escape');
         check(!await page.locator('#titleDialog').isVisible(), 'Escape closes title dialog');
         check(await page.evaluate(() => document.activeElement.classList.contains('sf-card')), 'Close restores selected card focus');

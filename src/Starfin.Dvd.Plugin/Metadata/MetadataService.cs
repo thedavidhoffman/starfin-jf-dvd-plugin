@@ -15,10 +15,12 @@ public sealed partial class MetadataService(LibraryStore libraries, MetadataStor
     private readonly MetadataLocks _locks = new();
     private readonly ConcurrentDictionary<Guid, (Guid MetadataId, MetadataCandidate Candidate, DateTimeOffset Expires)> _candidates = new();
 
+    internal Task<IDisposable> LockLibraryAsync(Guid libraryId, CancellationToken token) => _locks.AcquireAsync(libraryId, token);
+
     public async Task EnsureAsync(Guid libraryId, Guid discId, CancellationToken token, ISet<Guid>? attemptedTitles = null)
     {
         using var libraryLease = libraries.BeginMetadata(libraryId);
-        using var lease = await _locks.AcquireAsync(LockKey(libraryId, discId), token).ConfigureAwait(false);
+        using var lease = await LockLibraryAsync(libraryId, token).ConfigureAwait(false);
         var value = EnsureRecord(libraryId, discId);
         var logContext = libraries.FindDisc(discId);
         if (attemptedTitles is not null && !attemptedTitles.Add(value.Id)) return;
@@ -56,20 +58,12 @@ public sealed partial class MetadataService(LibraryStore libraries, MetadataStor
             selectionReason = results.Errors.Count == 0 ? selection.Reason : "Provider lookup failed; automatic selection withheld." }), libraryId, discId, logContext?.Disc.Name, logContext?.Library.Name);
     }
 
-    private Guid LockKey(Guid libraryId, Guid discId)
-    {
-        var match = libraries.FindDisc(discId) ?? throw new ArgumentException("Unknown disc.");
-        if (match.Library.Id != libraryId) throw new ArgumentException("Unknown library.");
-        if (match.Disc.MetadataId is Guid existing && metadata.Read(existing)?.Status == "matched") return existing;
-        return MetadataStore.Identity(libraryId, match.Disc).Id;
-    }
-
     private DvdMetadata EnsureRecord(Guid libraryId, Guid discId)
     {
         var library = libraries.Read().Libraries.FirstOrDefault(l => l.Enabled && l.Id == libraryId)
             ?? throw new ArgumentException("Unknown library.");
         var disc = library.Discs.FirstOrDefault(d => d.Id == discId) ?? throw new ArgumentException("Unknown disc.");
-        var identity = MetadataStore.Identity(libraryId, disc);
+        var identity = DvdTitleGrouping.Identity(libraryId, disc, DvdTitleGrouping.ReadCollectionFolders(library));
         Guid id = disc.MetadataId ?? identity.Id;
         // Newly recognized folder layouts can replace old per-file identities.
         // Keep existing identifications intact; only regroup unresolved records.
@@ -84,7 +78,7 @@ public sealed partial class MetadataService(LibraryStore libraries, MetadataStor
         metadata.PruneArtwork(value.Id);
         // A corrected filename/year should retry without changing shared metadata
         // identity or overwriting an existing manual/automatic identification.
-        if (value.Status != "matched" && (value.QueryName != identity.Name || value.QueryYear != identity.Year))
+        if (value.Status != "matched" && (!DvdTitleGrouping.SameQueryTitle(value.QueryName, identity.Name) || value.QueryYear != identity.Year))
         {
             value.QueryName = identity.Name; value.QueryYear = identity.Year;
             value.Name = identity.Name; value.Year = identity.Year;
@@ -104,7 +98,7 @@ public sealed partial class MetadataService(LibraryStore libraries, MetadataStor
     public async Task<DvdMetadata> GetAsync(Guid libraryId, Guid discId, CancellationToken token)
     {
         using var libraryLease = libraries.BeginMetadata(libraryId);
-        using var lease = await _locks.AcquireAsync(LockKey(libraryId, discId), token).ConfigureAwait(false);
+        using var lease = await LockLibraryAsync(libraryId, token).ConfigureAwait(false);
         return EnsureRecord(libraryId, discId);
     }
 
@@ -165,7 +159,7 @@ public sealed partial class MetadataService(LibraryStore libraries, MetadataStor
     public async Task<DvdMetadata> ApplyAsync(Guid libraryId, Guid discId, Guid candidateId, CancellationToken token)
     {
         using var libraryLease = libraries.BeginMetadata(libraryId);
-        using var lease = await _locks.AcquireAsync(LockKey(libraryId, discId), token).ConfigureAwait(false);
+        using var lease = await LockLibraryAsync(libraryId, token).ConfigureAwait(false);
         var value = EnsureRecord(libraryId, discId);
         var logContext = libraries.FindDisc(discId);
         var choice = Candidate(candidateId);

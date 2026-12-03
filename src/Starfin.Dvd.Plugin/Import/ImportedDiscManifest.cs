@@ -12,8 +12,6 @@ internal sealed class ImportedDiscManifest
     public string Name { get; init; } = "";
     public string? ProcessingProfile { get; init; }
     public string? NavigationProfile { get; init; }
-    public string NavigationStatus { get; init; } = "session-required";
-    public bool PlaybackAvailable { get; init; }
     public DateTimeOffset GeneratedUtc { get; init; }
     public required DiscManifest Disc { get; init; }
     public required List<ImportedAsset> Assets { get; init; }

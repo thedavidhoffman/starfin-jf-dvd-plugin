@@ -19,10 +19,17 @@ public static class DvdTimelineCommands
     private static bool Tail(ulong command) =>
         // Unconditional LinkSIns(LinkTailPGC), with optional highlight button only.
         (command & ~Mask(15, 6)) == 0x200100000000000dUL && Bits(command, 15, 6) <= 36;
-    private static bool Assignment(ulong command) =>
-        // Type 3 Set (immediate or register source), unconditional, without a linked instruction.
-        (command & ~(Mask(35, 4) | Mask(31, 16))) == 0x7100000000000000UL ||
-        (command & ~(Mask(35, 4) | Mask(23, 8))) == 0x6100000000000000UL;
+    private static bool RegisterWrite(ulong command)
+    {
+        if (Bits(command, 63, 3) != 3) return false;
+        ulong operation = Bits(command, 59, 4);
+        // Set, arithmetic and bitwise operations write only the destination GPRM.
+        // Swap writes a second register; Random changes the VM's random state.
+        if (operation is not (1 or >= 3 and <= 7 or >= 9 and <= 11)) return false;
+        bool immediate = Bits(command, 60, 1) != 0;
+        ulong allowed = Mask(63, 8) | Mask(35, 4) | (immediate ? Mask(31, 16) : Mask(23, 8));
+        return (command & ~allowed) == 0 && (immediate || Register(Bits(command, 23, 8)));
+    }
     private static bool MenuExit(ulong command)
     {
         if (Bits(command, 63, 3) != 1 || Bits(command, 60, 1) != 1 || Bits(command, 54, 3) != 0) return false;
@@ -88,7 +95,7 @@ public static class DvdTimelineCommands
             {
                 outcomes[i] = conditional ? RequireBoth(next, outcomes[target]) : outcomes[target];
             }
-            else if (command == 0 || Assignment(command))
+            else if (command == 0 || RegisterWrite(command))
             {
                 outcomes[i] = next;
             }

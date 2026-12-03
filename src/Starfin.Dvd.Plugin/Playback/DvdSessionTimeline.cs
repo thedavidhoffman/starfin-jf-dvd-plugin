@@ -9,6 +9,7 @@ public sealed partial class DvdSessionManager
     private sealed record TimelineMapping(string type, double titleOffsetSeconds)
     { public TimelineRange[]? ranges { get; init; } }
     private sealed record TimelineRange(double outputStartSeconds, double outputEndSeconds, double titleStartSeconds, double titleEndSeconds);
+    private static readonly JsonSerializerOptions MeasuredRangeJson = new() { RespectRequiredConstructorParameters = true };
     private sealed record TitleTimeline(string status, string? reasonCode, TimelineMapping? mapping);
     private static TitleTimeline Unavailable(string reason) => new("unavailable", reason, null);
 
@@ -24,11 +25,7 @@ public sealed partial class DvdSessionManager
             var matches = disc.GetProperty("titles").EnumerateArray().Where(t => t.GetProperty("number").GetInt32() == title).ToArray();
             if (title <= 0 || set <= 0 || matches.Length != 1 || matches[0].GetProperty("titleSet").GetInt32() != set) return;
             s.TitleIdentity = new(Guid.Parse(s.DiscId), title);
-            s.TitleTimeline = Unavailable("duration-unavailable");
-            if (s.DurationSeconds is null) { s.TitleTimeline = Unavailable("nonlinear-title"); return; }
-            s.TitleTimeline = Unavailable("nonlinear-title");
-            if (authored.Timeline is null) return;
-            s.TitleTimeline = Unavailable("origin-pending");
+            s.TitleTimeline = Unavailable(authored.Timeline is null ? "nonlinear-title" : "origin-pending");
         }
         catch (Exception e) when (e is KeyNotFoundException or InvalidOperationException or FormatException or OverflowException)
         { detail = "missing-or-malformed-authored-timing"; }
@@ -44,27 +41,12 @@ public sealed partial class DvdSessionManager
         if (!value.TryGetProperty("signal", out var signal) || signal.GetString() != "titleTimeline") return false;
         if (!value.TryGetProperty("generation", out var generation) || generation.GetInt64() != s.NativeGeneration ||
             !value.TryGetProperty("playbackId", out var id) || id.GetGuid() != s.Playback) return true;
-        if (s.TitleTimeline.reasonCode is not (null or "origin-pending")) return true;
+        string? reason = value.TryGetProperty("reasonCode", out var why) && why.ValueKind == JsonValueKind.String ? why.GetString() : null;
         if (value.TryGetProperty("ranges", out var rangeData))
         {
-            TitleTimeline rangeTimeline = Unavailable("origin-pending");
-            try
-            {
-                var ranges = rangeData.Deserialize<TimelineRange[]>();
-                double previousEnd = -1;
-                bool valid = ranges is { Length: > 0 and <= 4096 };
-                foreach (var range in ranges ?? [])
-                {
-                    if (range is null) { valid = false; break; }
-                    valid &= double.IsFinite(range.outputStartSeconds) && double.IsFinite(range.outputEndSeconds) &&
-                        double.IsFinite(range.titleStartSeconds) && double.IsFinite(range.titleEndSeconds) &&
-                        range.outputStartSeconds >= 0 && range.outputStartSeconds >= previousEnd && range.outputEndSeconds > range.outputStartSeconds &&
-                        range.titleStartSeconds >= 0 && range.titleEndSeconds >= range.titleStartSeconds && range.titleEndSeconds <= s.DurationSeconds + .05;
-                    previousEnd = range.outputEndSeconds;
-                }
-                if (valid) rangeTimeline = new("available", null, new("piecewise", 0) { ranges = ranges });
-            }
-            catch (JsonException) { rangeTimeline = Unavailable("invalid-ranges"); }
+            if (s.DurationSeconds is not double duration || s.TitleTimeline.reasonCode is not
+                (null or "origin-pending" or "measurement-failed" or "invalid-ranges")) return true;
+            var rangeTimeline = ReadMeasuredTimeline(rangeData, reason, duration);
             // Publication is display telemetry, not a new navigation/control state.
             // Advancing the command revision here races a user's filter selection.
             // Status includes fresh ranges even when the command revision is unchanged.
@@ -78,8 +60,8 @@ public sealed partial class DvdSessionManager
             return true;
         }
         // Compatibility with an older helper during an in-place upgrade.
+        if (s.TitleTimeline.reasonCode is not (null or "origin-pending")) return true;
         double? offset = value.TryGetProperty("titleOffsetSeconds", out var field) && field.ValueKind == JsonValueKind.Number && field.TryGetDouble(out double seconds) ? seconds : null;
-        string? reason = value.TryGetProperty("reasonCode", out var why) && why.ValueKind == JsonValueKind.String ? why.GetString() : null;
         TitleTimeline next = offset is double n && double.IsFinite(n) && n >= 0 && n < s.DurationSeconds && reason is null
             ? new("available", null, new("linear", n)) : Unavailable(reason is "origin-pending" or "timestamp-discontinuity" ? reason : "origin-unverified");
         if (s.TitleTimeline.mapping is { } previous && next.mapping is { } current && previous != current)
@@ -89,5 +71,30 @@ public sealed partial class DvdSessionManager
         log.Write("INFO", $"DVD title timeline: playbackId={s.Playback}; status={next.status}; reason={next.reasonCode}; titleOffsetSeconds={next.mapping?.titleOffsetSeconds}",
             disc: Guid.Parse(s.DiscId), name: s.Disc.Name);
         return true;
+    }
+
+    private static TitleTimeline ReadMeasuredTimeline(JsonElement rangeData, string? reason, double duration)
+    {
+        if (reason is not (null or "origin-pending")) return Unavailable("measurement-failed");
+        if (rangeData.ValueKind != JsonValueKind.Array) return Unavailable("invalid-ranges");
+        int count = rangeData.GetArrayLength();
+        if (count == 0) return Unavailable("origin-pending");
+        if (count > 4096 || reason is not null) return Unavailable("invalid-ranges");
+        try
+        {
+            var ranges = rangeData.Deserialize<TimelineRange[]>(MeasuredRangeJson)!;
+            double previousEnd = 0;
+            foreach (var range in ranges)
+            {
+                if (range is null || !double.IsFinite(range.outputStartSeconds) || !double.IsFinite(range.outputEndSeconds) ||
+                    !double.IsFinite(range.titleStartSeconds) || !double.IsFinite(range.titleEndSeconds) ||
+                    range.outputStartSeconds < previousEnd || range.outputEndSeconds <= range.outputStartSeconds ||
+                    range.titleStartSeconds < 0 || range.titleEndSeconds < range.titleStartSeconds || range.titleEndSeconds > duration + .05)
+                    return Unavailable("invalid-ranges");
+                previousEnd = range.outputEndSeconds;
+            }
+            return new("available", null, new("piecewise", 0) { ranges = ranges });
+        }
+        catch (JsonException) { return Unavailable("invalid-ranges"); }
     }
 }

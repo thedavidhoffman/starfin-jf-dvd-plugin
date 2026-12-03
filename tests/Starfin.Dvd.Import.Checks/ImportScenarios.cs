@@ -2,7 +2,6 @@ using Starfin.Dvd.Plugin.Library;
 using Starfin.Dvd.Plugin.Metadata;
 using System.Net;
 using System.Net.Http.Json;
-using System.Reflection;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
@@ -30,6 +29,9 @@ sealed class ImportScenarios(WebApplication app, HttpClient client, string root,
         await LibraryRemovalAndOfflineRoots();
         await InterruptedGenerationRecovery();
         await LogRotationPaginationAndConcurrentClear();
+        await DiscoveryHidesOldPathsAndPersistsCollectionFolders();
+        await PartialDiscoveryHidesOnlyVerifiedMissingPaths();
+        await PartialDiscoveryDefersCollectionDecisions();
         await OptionalDiscIntegration();
         Console.WriteLine($"Passed {checks} import checks; no installed server changes.");
     }
@@ -100,8 +102,13 @@ sealed class ImportScenarios(WebApplication app, HttpClient client, string root,
         store.Update(c => c.Libraries.Single().Discs.Add(broken)); // Existing generation-recovery fixture below.
         string unavailable = Path.Combine(root, "offline");
         var offline = store.SaveDefinitions([new(libraryId, folder), new(Guid.Empty, unavailable)]).Last();
+        var offlineDisc = new DiscRecord { Id = Guid.NewGuid(), RelativePath = "Retained.iso", State = "ready" };
+        store.Update(c => c.Libraries.Single(l => l.Id == offline.Id).Discs.Add(offlineDisc));
         scanner.Start(offline.Id); await Wait();
         Check(scanner.Status.State == "failed", "Unavailable root is a failed scan, not an empty library");
+        var offlineAfter = store.Read().Libraries.Single(l => l.Id == offline.Id);
+        Check(offlineAfter.Discs.Single().State == "ready" && offlineAfter.LastScanUtc is null,
+            "A failed root scan preserves existing entries and the last scan timestamp");
     }
 
     private async Task InterruptedGenerationRecovery()
@@ -139,6 +146,82 @@ sealed class ImportScenarios(WebApplication app, HttpClient client, string root,
         Check(log.Read(null).Lines.Last().Contains("after-clear"), "Logging continues safely after concurrent clear");
     }
 
+    private async Task DiscoveryHidesOldPathsAndPersistsCollectionFolders()
+    {
+        string moveRoot = Path.Combine(root, "moved-isos");
+        string collection = Path.Combine(moveRoot, "Collection");
+        Directory.CreateDirectory(collection);
+        Guid movedLibrary = store.SaveDefinitions([new(Guid.Empty, moveRoot)]).Single().Id;
+        var old = new DiscRecord
+        {
+            Id = Guid.NewGuid(), Name = "Story One disc 1", State = "ready", ManifestPath = "retained-manifest.json",
+            RelativePath = Path.Combine("Collection", "Story One", "Story One (disc 1).iso")
+        };
+        store.Update(c => c.Libraries.Single().Discs.Add(old));
+        string moved = Path.Combine(collection, "Story One (disc 1).iso");
+        string sibling = Path.Combine(collection, "Story Two (disc 1).iso");
+        await File.WriteAllTextAsync(moved, "invalid ISO for discovery check");
+        await File.WriteAllTextAsync(sibling, "invalid ISO for discovery check");
+
+        log.Clear();
+        scanner.Start(movedLibrary);
+        await Wait();
+        var firstScan = store.Read().Libraries.Single();
+        var retired = firstScan.Discs.Single(disc => disc.Id == old.Id);
+        Check(retired.State == "missing" && retired.ManifestPath == old.ManifestPath, "Discovery hides the moved source's former path and retains its manifest");
+        var lines = log.Read(null).Lines.ToList();
+        int missing = lines.FindIndex(line => line.Contains("ISO missing;", StringComparison.Ordinal));
+        int processing = lines.FindIndex(line => line.Contains("Scanning disc", StringComparison.Ordinal));
+        Check(missing >= 0 && processing > missing, "The old path is hidden before import of the new path begins");
+        Check(firstScan.CollectionFolders is ["Collection"], "Discovery publishes grouping for the complete listing before processing");
+
+        File.Delete(sibling);
+        scanner.Start(movedLibrary);
+        await Wait();
+        Check(store.Read().Libraries.Single().CollectionFolders is ["Collection"], "A later scan retains the collection decision after a numbering collision disappears");
+    }
+
+    private async Task PartialDiscoveryHidesOnlyVerifiedMissingPaths()
+    {
+        var library = store.Read().Libraries.Single();
+        DiscRecord Entry(string path) => new() { Id = Guid.NewGuid(), Name = Path.GetFileName(path), RelativePath = path,
+            State = "ready", ManifestPath = "retained-manifest.json" };
+        var old = Entry(Path.Combine("Blocked-neighbor", "Moved.iso"));
+        var protectedDisc = Entry(Path.Combine("Blocked", "Nested", "Retained.iso"));
+        var linkedDisc = Entry("Linked.iso");
+        var neighbor = Entry("Unchanged.iso");
+        store.Update(c => c.Libraries.Single().Discs.AddRange([old, protectedDisc, linkedDisc, neighbor]));
+        var inventory = Inventory(library, [Path.Combine("New", "Moved.iso"), neighbor.RelativePath], ["Blocked", linkedDisc.RelativePath]);
+        await scanner.CommitDiscoveryAsync(library, inventory, default);
+
+        var discs = store.Read().Libraries.Single().Discs.ToDictionary(disc => disc.Id);
+        Check(!ScannedDiscProvider.IsVisible(discs[old.Id]) && discs[old.Id].ManifestPath == old.ManifestPath,
+            "Partial discovery hides the moved ISO's old path in a verified branch and retains its assets");
+        Check(ScannedDiscProvider.IsVisible(discs[protectedDisc.Id]) && ScannedDiscProvider.IsVisible(discs[linkedDisc.Id]),
+            "Partial discovery retains entries below unverified folders and at skipped links");
+        Check(ScannedDiscProvider.IsVisible(discs[neighbor.Id]), "A found ISO remains visible on a partial scan");
+    }
+
+    private static IsoScanInventory Inventory(LibraryRecord library, string[] found, string[] unverified) =>
+        new(found.Select(path => IsoScanSource.FromPath(library.Path, Path.Combine(library.Path, path))).ToArray(), unverified);
+
+    private async Task PartialDiscoveryDefersCollectionDecisions()
+    {
+        var library = store.Read().Libraries.Single();
+        string[] found = ["Film/Alternate Title Disc 2.iso", "Film/Alternate Title Disc 3.iso", "Film/Extras.iso",
+            "Film-neighbor/Story A Disc 1.iso", "Film-neighbor/Story B Disc 1.iso"];
+        var partial = Inventory(library, found, [Path.Combine("Film", "Disc 1")]);
+        Check(DvdTitleGrouping.FindCollectionFolders(partial.RelativePaths).Contains("Film"), "The incomplete listing would suggest a collection");
+
+        await scanner.CommitDiscoveryAsync(library, partial, default);
+        var folders = store.Read().Libraries.Single().CollectionFolders!;
+        Check(!folders.Contains("Film") && folders.Contains("Film-neighbor"), "Partial discovery defers classification only for folders with unverified content");
+
+        await scanner.CommitDiscoveryAsync(library, Inventory(library, [..found, "Film/Disc 1/Film.iso"], []), default);
+        folders = store.Read().Libraries.Single().CollectionFolders!;
+        Check(!folders.Contains("Film"), "The recovered disc keeps the dedicated folder title on a complete scan");
+    }
+
     private async Task OptionalDiscIntegration()
     {
         if (args.Length == 2 && args[0] == "--native-extraction")
@@ -158,8 +241,10 @@ sealed class ImportScenarios(WebApplication app, HttpClient client, string root,
         string iso = Path.GetFullPath(args[1]);
         var definition = store.SaveDefinitions([new(Guid.Empty, Path.GetDirectoryName(iso)!)]).Single();
         var library = store.Read().Libraries.Single(l => l.Id == definition.Id);
-        var processDisc = typeof(LibraryScanner).GetMethod("ProcessDiscAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        async Task Process() => await (Task)processDisc.Invoke(scanner, [library, iso, Path.GetFullPath("tools/ffmpeg/win-x64/ffmpeg.exe"), CancellationToken.None])!;
+        ScanStatus status = ScanStatus.Idle;
+        var importer = new DiscScanner(store, paths, log, null, change => status = change(status));
+        Task<DiscRecord> Process() => importer.ProcessAsync(library, IsoScanSource.FromPath(library.Path, iso),
+            Path.GetFullPath("tools/ffmpeg/win-x64/ffmpeg.exe"), CancellationToken.None);
         await Process();
         var disc = store.Read().Libraries.Single(l => l.Id == library.Id).Discs.Single();
         Check(disc.State == "ready", "Single ISO published: " + disc.Error);
@@ -171,7 +256,7 @@ sealed class ImportScenarios(WebApplication app, HttpClient client, string root,
         Check(pngs.All(a => File.Exists(Path.Combine(generationRoot, a.GetProperty("path").GetString()!))), "All published PNG files exist");
         Check(!Directory.EnumerateFiles(generationRoot, "*.vob", SearchOption.AllDirectories).Any(), "No raw VOBs published");
         await Process();
-        Check(scanner.Status.Skipped == 1, "Highlight profile skips unchanged disc on subsequent scan");
+        Check(status.Skipped == 1, "Highlight profile skips unchanged disc on subsequent scan");
         Console.WriteLine("Published isolated manifest: " + store.ResolveDataFile(disc.ManifestPath!));
     }
 

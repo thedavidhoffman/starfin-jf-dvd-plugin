@@ -108,7 +108,10 @@ public sealed partial class LibraryStore(ImportPaths paths)
                 var library = catalog.Libraries.FirstOrDefault(x => x.Id == definition.Id);
                 if (library is null) { library = new() { Id = definition.Id }; catalog.Libraries.Add(library); }
                 if (!string.Equals(library.Path, definition.Path, ImportPaths.PathComparison))
+                {
+                    library.CollectionFolders = [];
                     foreach (var disc in library.Discs) disc.State = "unverified";
+                }
                 library.Path = definition.Path;
                 library.Name = definition.Name;
                 library.Enabled = true;

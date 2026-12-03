@@ -44,7 +44,7 @@ public sealed partial class MetadataService
     public async Task<DvdMetadata> ApplyPosterAsync(Guid libraryId, Guid discId, Guid candidateId, CancellationToken token)
     {
         using var libraryLease = libraries.BeginMetadata(libraryId);
-        using var lease = await _locks.AcquireAsync(LockKey(libraryId, discId), token).ConfigureAwait(false);
+        using var lease = await LockLibraryAsync(libraryId, token).ConfigureAwait(false);
         var value = EnsureRecord(libraryId, discId);
         var choice = PosterCandidateFor(candidateId);
         if (choice.MetadataId != value.Id || choice.Identity != PosterIdentity(value))

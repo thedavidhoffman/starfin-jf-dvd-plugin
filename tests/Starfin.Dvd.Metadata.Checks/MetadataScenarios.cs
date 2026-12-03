@@ -20,10 +20,11 @@ sealed partial class MetadataScenarios(WebApplication app, HttpClient client, st
     private readonly DiscRecord second = Disc("Buck Rogers (1979)/BUCK DISK02.iso");
     private readonly DiscRecord movie = Disc("Disney/Example Movie (1981).iso");
     private readonly DiscRecord rootDisc = Disc("Example Disc 1.iso");
+    private readonly DiscRecord rootCompanion = Disc("Example Disk-02.iso");
     private readonly DiscRecord failed = Disc("Offline (2000).iso");
     private readonly DiscRecord other = Disc("Other (2001).iso");
-    private (Guid Id, string Name, int? Year, int? DiscNumber, int? SideNumber) groupIdentity => MetadataStore.Identity(lib, first);
-    private Guid movieId => MetadataStore.Identity(lib, movie).Id;
+    private (Guid Id, string Name, int? Year, int? DiscNumber, int? SideNumber) groupIdentity => DvdTitleGrouping.Identity(lib, first);
+    private Guid movieId => DvdTitleGrouping.Identity(lib, movie).Id;
     private string route => $"/jellyfin/Starfin/Dvd/Configuration/Libraries/{lib:D}/Discs/{movie.Id:D}/Metadata";
     private string metadataUrl => $"/jellyfin/Starfin/Dvd/Titles/{movieId:D}/Metadata";
     private string logoUrl = "";
@@ -36,6 +37,10 @@ sealed partial class MetadataScenarios(WebApplication app, HttpClient client, st
     public async Task Run()
     {
         DiscIdentityUsesFolderAndLibraryBoundaries();
+        NumberedRootFilenamesGroupByTitleAndYear();
+        DiscAndSideMarkersKeepDedicatedTitleFoldersTogether();
+        ACollectionCanContainOneNumberedTitle();
+        CollectionsCanUseSeparateDiscNumberRanges();
         await AutomaticMatchingGroupsDiscsAndRetriesPosters();
         await ManualIdentificationRequiresAdminAndPreservesCorrections();
         await PublishedPostersHaveStableAuthenticatedIdentity();
@@ -48,19 +53,119 @@ sealed partial class MetadataScenarios(WebApplication app, HttpClient client, st
         await PosterChoicesPreserveTitleAndManualSelection();
         await ReidentificationClearsObsoleteDetailsAndArtwork();
         await DisabledLibrariesHideMetadataAndArtwork();
+        await CollectionsRegroupUnidentifiedDiscsByStory();
         Console.WriteLine($"Passed {count} metadata checks. Isolated data: {root}");
     }
 
     private void DiscIdentityUsesFolderAndLibraryBoundaries()
     {
-        store.Update(c => c.Libraries.Add(new() { Id = lib, Name = "DVDs", Path = root + "-isos", Discs = [first, second, movie, rootDisc, failed, other] }));
-        var b = MetadataStore.Identity(lib, second);
+        store.Update(c => c.Libraries.Add(new() { Id = lib, Name = "DVDs", Path = root + "-isos", Discs = [first, second, movie, rootDisc, failed, other, rootCompanion] }));
+        var b = DvdTitleGrouping.Identity(lib, second);
         Check(groupIdentity.Id == b.Id && groupIdentity.Name == "Buck Rogers" && groupIdentity.Year == 1979 && groupIdentity.DiscNumber == 1 && b.DiscNumber == 2, "Flexible disc markers share folder metadata");
-        Check(MetadataStore.Identity(lib, movie).Name == "Example Movie", "Organizational folder is not a title");
-        Check(MetadataStore.Identity(lib, rootDisc).Name == "Example Disc 1", "Root disc does not identify the library as a series");
-        Check(MetadataStore.Identity(Guid.NewGuid(), first).Id != groupIdentity.Id, "Groups scoped to library");
-        Check(MetadataStore.Identity(lib, Disc("Discipline 1 (2000).iso")).DiscNumber is null, "No substring marker");
-        Check(MetadataStore.Identity(lib, Disc("X (2000)/disc1extra.iso")).DiscNumber is null, "Disc number requires boundary");
+        Check(DvdTitleGrouping.Identity(lib, movie).Name == "Example Movie", "Organizational folder is not a title");
+        Check(DvdTitleGrouping.Identity(lib, rootDisc).Name == "Example", "Root disc uses the filename title without its disc marker");
+        Check(DvdTitleGrouping.Identity(Guid.NewGuid(), first).Id != groupIdentity.Id, "Groups scoped to library");
+        Check(DvdTitleGrouping.Identity(lib, Disc("Discipline 1 (2000).iso")).DiscNumber is null, "No substring marker");
+        Check(DvdTitleGrouping.Identity(lib, Disc("X (2000)/disc1extra.iso")).DiscNumber is null, "Disc number requires boundary");
+    }
+
+    private void NumberedRootFilenamesGroupByTitleAndYear()
+    {
+        var theatrical = DvdTitleGrouping.Identity(lib, Disc("Blade Runner - Theatrical (1982) - (Disc 1) - Side 1.iso"));
+        var companion = DvdTitleGrouping.Identity(lib, Disc("BLADE_RUNNER - Disk_02 - Theatrical (1982) - Side_02.iso"));
+        Check(theatrical.Id == companion.Id && theatrical.Name == "Blade Runner - Theatrical" && theatrical.Year == 1982,
+            "Disc and side markers can appear before or after the title year");
+        Check(theatrical.DiscNumber == 1 && theatrical.SideNumber == 1 && companion.DiscNumber == 2 && companion.SideNumber == 2,
+            "Root grouping keeps each ISO's disc and side numbers");
+        foreach (string distinct in new[] { "Blade Runner - Final Cut (1982) - Disc 2.iso", "Blade Runner - Theatrical (1992) - Disc 2.iso",
+            "Blade Runner - Theatrical - Disc 2.iso", "Blade Runner - Theatrical (1982).iso", "Blade Runner - Theatrical (1982)/Disc 2.iso" })
+            Check(DvdTitleGrouping.Identity(lib, Disc(distinct)).Id != theatrical.Id, "Distinct root or folder identity for " + distinct);
+        Check(DvdTitleGrouping.Identity(lib, Disc("Side 1.iso")).Id != DvdTitleGrouping.Identity(lib, Disc("Side 2.iso")).Id,
+            "Marker-only filenames do not supply a group title");
+        var yearOnly = DvdTitleGrouping.Identity(lib, Disc("Disc 1 (1982).iso"));
+        Check(yearOnly.Name == "Disc 1" && yearOnly.Year == 1982, "A year without a title retains the per-file lookup label");
+    }
+
+    private void DiscAndSideMarkersKeepDedicatedTitleFoldersTogether()
+    {
+        string[] files = ["Example (1982)/Disc 1/Side 1/movie.iso", "Example (1982)/Disc 1/Side 2/second half.iso",
+            "Example (1982)/Example - Disk-02 - Side 1.iso"];
+        var folders = DvdTitleGrouping.FindCollectionFolders(files);
+        var titles = files.Select(file => DvdTitleGrouping.Identity(lib, Disc(file), folders)).ToArray();
+        Check(folders.Count == 0 && titles.All(title => title.Id == titles[0].Id && title.Name == "Example" && title.Year == 1982),
+            "Different authored slots in a dedicated folder still share the folder title");
+        Check(titles.Select(title => (title.DiscNumber, title.SideNumber)).SequenceEqual(new (int?, int?)[] { (1, 1), (1, 2), (2, 1) }),
+            "Nested folder and filename markers preserve each disc-and-side number");
+    }
+
+    private void ACollectionCanContainOneNumberedTitle()
+    {
+        const string title = "Doctor Who - The Five Doctors";
+        string[] paths = [$"Peter Davison/{title} (disc 1).iso", $"Peter Davison/{title} (disc 2).iso",
+            "Peter Davison/Doctor Who - Black Orchid.iso", "Peter Davison/Doctor Who - Frontios.iso",
+            $"{title} (1983)/{title} - Disc 1.iso", $"{title} (1983)/{title} - Disc 2.iso", $"{title} (1983)/Extras.iso"];
+        var folders = DvdTitleGrouping.FindCollectionFolders(paths);
+        Check(folders.SetEquals(["Peter Davison"]), "Standalone stories identify a collection without taking over a dedicated title folder that has extras");
+        var identities = paths.Select(path => DvdTitleGrouping.Identity(lib, Disc(path), folders)).ToArray();
+        Check(identities[0].Id == identities[1].Id && identities[0].Name == title && identities[0].DiscNumber == 1 && identities[1].DiscNumber == 2,
+            "The Five Doctors discs share the filename title inside the collection");
+        Check(identities[2].Name == "Doctor Who - Black Orchid" && identities[2].Id != identities[0].Id && identities[2].Id != identities[3].Id,
+            "Standalone stories retain their own metadata identities");
+        Check(identities[4].Id == identities[5].Id && identities[4].Year == 1983 && identities[4].Id != identities[0].Id,
+            "The dedicated title folder retains its year and grouping boundary");
+    }
+
+    private void CollectionsCanUseSeparateDiscNumberRanges()
+    {
+        string[] paths = ["Double Feature/Film A - Disc 1.iso", "Double Feature/Film A - Disc 2.iso",
+            "Double Feature/Film B - Disc 3.iso", "Double Feature/Film B - Disc 4.iso"];
+        var folders = DvdTitleGrouping.FindCollectionFolders(paths);
+        Check(folders.SetEquals(["Double Feature"]), "Two named sets identify a collection when their disc numbers do not overlap");
+        var titles = paths.Select(path => DvdTitleGrouping.Identity(lib, Disc(path), folders)).ToArray();
+        Check(titles[0].Id == titles[1].Id && titles[0].Name == "Film A" && titles[2].Id == titles[3].Id &&
+            titles[2].Name == "Film B" && titles[0].Id != titles[2].Id, "Each numbered set receives the filename title and its own metadata ID");
+        Check(titles.Select(title => title.DiscNumber).SequenceEqual(new int?[] { 1, 2, 3, 4 }), "Grouping preserves disc numbers across sets");
+    }
+
+    private async Task CollectionsRegroupUnidentifiedDiscsByStory()
+    {
+        var libraryId = Guid.NewGuid();
+        string[] stories = ["Carnival of Monsters", "Day of the Daleks", "Frontier in Space"];
+        var discs = stories.SelectMany(story => new[] { 1, 2 }.Select(number => Disc($"Jon Pertwee/Doctor Who - {story} (disc {number}).iso"))).ToList();
+        var legacy = DvdTitleGrouping.Identity(libraryId, discs[0]);
+        metadata.Save(new() { Id = legacy.Id, Name = legacy.Name, QueryName = legacy.Name, Status = "unmatched" });
+        foreach (var disc in discs) disc.MetadataId = legacy.Id;
+        store.Update(c => c.Libraries.Add(new() { Id = libraryId, Name = "Doctor Who", Path = root + "-collection", Discs = discs }));
+
+        var folders = DvdTitleGrouping.FindCollectionFolders(discs.Select(disc => disc.RelativePath));
+        Check(folders.SetEquals(["Jon Pertwee"]), "Same disc numbers on different stories identify a collection folder");
+        store.Update(c => c.Libraries.Single(l => l.Id == libraryId).CollectionFolders = [..folders]);
+        var attempted = new HashSet<Guid>();
+        lookup.Result = new([], []);
+        int calls = lookup.Calls;
+        foreach (var disc in discs) await service.EnsureAsync(libraryId, disc.Id, default, attempted);
+
+        var saved = store.Read().Libraries.Single(l => l.Id == libraryId).Discs;
+        var groups = saved.GroupBy(disc => disc.MetadataId).ToArray();
+        Check(lookup.Calls == calls + 3 && groups.Length == 3 && groups.All(group => group.Key != legacy.Id),
+            "Rescan replaces the old unidentified collection with three separately queried stories");
+        foreach (string story in stories)
+        {
+            var first = saved.Single(disc => disc.Name.Contains(story, StringComparison.Ordinal) && disc.DiscNumber == 1);
+            var second = saved.Single(disc => disc.Name.Contains(story, StringComparison.Ordinal) && disc.DiscNumber == 2);
+            var reopened = await service.GetAsync(libraryId, second.Id, default);
+            Check(first.MetadataId == second.MetadataId && reopened.Id == first.MetadataId && reopened.QueryName == "Doctor Who - " + story,
+                "Both discs keep the same story identity when reopened: " + story);
+        }
+        var remaining = saved.First(disc => disc.Name.Contains(stories[0], StringComparison.Ordinal));
+        store.Update(c =>
+        {
+            foreach (var disc in c.Libraries.Single(l => l.Id == libraryId).Discs.Where(disc => !disc.Name.Contains(stories[0], StringComparison.Ordinal)))
+                disc.State = "missing";
+        });
+        var afterRemoval = await service.GetAsync(libraryId, remaining.Id, default);
+        Check(afterRemoval.Id == remaining.MetadataId && afterRemoval.QueryName == "Doctor Who - " + stories[0],
+            "Identify retains an unmatched story identity after the other stories disappear");
     }
 
     private async Task AutomaticMatchingGroupsDiscsAndRetriesPosters()
@@ -77,21 +182,26 @@ sealed partial class MetadataScenarios(WebApplication app, HttpClient client, st
         Check(lookup.Calls == 1, "Unchanged match reused");
         lookup.Result = new([Match("Movie", "Example Movie", 1981, "2"), Match("Series", "Example Movie", 1981, "3")], []);
         await service.EnsureAsync(lib, movie.Id, default);
-        Check(metadata.Read(MetadataStore.Identity(lib, movie).Id)!.Status == "unmatched", "Movie/TV ambiguity not guessed");
+        Check(metadata.Read(DvdTitleGrouping.Identity(lib, movie).Id)!.Status == "unmatched", "Movie/TV ambiguity not guessed");
         int calls = lookup.Calls;
         await service.EnsureAsync(lib, movie.Id, default);
         Check(lookup.Calls == calls, "Unresolved record not repeatedly searched");
-        lookup.Result = new([Match("Movie", "Example Disc 1", 2000, "4")], []);
+        lookup.Result = new([Match("Movie", "Example", 2000, "4")], []);
         await service.EnsureAsync(lib, rootDisc.Id, default);
-        Check(metadata.Read(MetadataStore.Identity(lib, rootDisc).Id)!.Status == "matched", "Unique exact title without year matches");
+        Check(metadata.Read(DvdTitleGrouping.Identity(lib, rootDisc).Id)!.Status == "matched", "Unique exact title without year matches");
+        calls = lookup.Calls;
+        await service.EnsureAsync(lib, rootCompanion.Id, default);
+        var rootEntries = store.Read().Libraries.Single(library => library.Id == lib).Discs.Where(disc => disc.Id == rootDisc.Id || disc.Id == rootCompanion.Id).ToArray();
+        Check(lookup.Calls == calls && rootEntries.Length == 2 && rootEntries.All(disc => disc.MetadataId == DvdTitleGrouping.Identity(lib, rootDisc).Id)
+            && rootEntries.Select(disc => disc.DiscNumber).SequenceEqual(new int?[] { 1, 2 }), "Root ISOs publish one shared metadata entry and individual disc numbers");
         lookup.Result = new([Match("Movie", "Offline", 2000, "5")], ["Series unavailable"]);
         await service.EnsureAsync(lib, failed.Id, default);
-        Check(metadata.Read(MetadataStore.Identity(lib, failed).Id)!.Status == "error", "Partial search failure prevents automatic match");
+        Check(metadata.Read(DvdTitleGrouping.Identity(lib, failed).Id)!.Status == "error", "Partial search failure prevents automatic match");
         Check(store.Read().Libraries[0].Discs.Single(d => d.Id == failed.Id).State == "ready", "Lookup failure does not fail disc");
         lookup.Result = new([Match("Movie", "Offline", 2000, "5")], []);
         images.Fail = true;
         await service.EnsureAsync(lib, failed.Id, default);
-        var failedId = MetadataStore.Identity(lib, failed).Id;
+        var failedId = DvdTitleGrouping.Identity(lib, failed).Id;
         Check(metadata.Read(failedId)!.Status == "matched" && metadata.View(failedId)!.PosterPath is null, "Poster failure retains metadata");
         images.Fail = false; calls = lookup.Calls;
         await service.EnsureAsync(lib, failed.Id, default);

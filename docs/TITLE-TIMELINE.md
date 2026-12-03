@@ -78,15 +78,18 @@ Unknown title identity is null; unknown duration is null. Reasons:
 
 | reasonCode | Meaning |
 | --- | --- |
-| `origin-pending` | Initial stream measurements are not ready; keep polling normally. |
+| `origin-pending` | Measured ranges are not ready; keep polling normally. |
+| `measurement-failed` | The current stream measurement failed. |
+| `invalid-ranges` | The current measurement snapshot contains invalid ranges. |
 | `unknown-title` | No unique authored title identity could be established. |
 | `duration-unavailable` | Existing scanner/runtime rules do not establish full duration. |
 | `nonlinear-title` | Authored structure is ambiguous or has unsupported navigation/stills/angles. |
 | `origin-unverified` | Stream normalization cannot establish a reliable linear origin. |
 | `timestamp-discontinuity` | Source continuity or an already-published offset was invalidated. |
 
-Treat unknown future reasons as unavailable. Terminal unavailable results do not become
-available again within that playback ID; a new unit is evaluated independently.
+Treat unknown future reasons as unavailable. For a title with verified runtime, a
+later valid measured snapshot can restore the progress bar at the same command
+revision. The authored eligibility decision still belongs to the playback unit.
 
 Timestamp repair diagnostics count explicit FFmpeg output DTS repairs separately
 for each audio/video stream and encoder generation, including after rejection.

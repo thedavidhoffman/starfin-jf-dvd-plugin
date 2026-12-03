@@ -517,7 +517,7 @@
         'use strict';
         var page = document.querySelector('#StarfinDvdConfigPage');
         var epoch = 0, active = false, timer = null, busy = false, dirty = false, loaded = false;
-        var rows = [], scan = {}, picker = null, pickerTicket = 0, pickerLoading = false;
+        var rows = [], scan = {}, completedScanJobId = null, picker = null, pickerTicket = 0, pickerLoading = false;
         var catalogState = { libraries: [] }, metadataState = {}, selectedLibrary = null, selectedTitle = null, catalogSignature = '';
         var galleryPosters = new Map(), galleryAbort = null, posterObserver = null, catalogTicket = 0;
         var emptyId = '00000000-0000-0000-0000-000000000000';
@@ -571,10 +571,15 @@
             row.name.textContent = path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;
             row.location.textContent = path;
         }
-        function renderStatus(value) {
+        function observeScan(value) {
+            if (value.running || value.jobId !== scan.jobId) completedScanJobId = null;
+            else if (running() && value.jobId && value.libraryId === selectedLibrary) completedScanJobId = value.jobId;
             scan = value;
+        }
+        function renderScanPanel() {
+            var showOutcome = completedScanJobId !== null && scan.jobId === completedScanJobId && scan.libraryId === selectedLibrary;
+            el('libraryScanPanel').hidden = !running() && !showOutcome;
             var scanLibrary = catalogState.libraries.find(function (lib) { return lib.id === scan.libraryId; });
-            el('libraryScanPanel').hidden = !scan.jobId && !running();
             text('libraryScanStatus', (scanLibrary ? scanLibrary.name + ' · ' : '') + (scan.stage || scan.state || 'Ready') +
                 (running() && scan.discName ? ' — ' + scan.discName : '') +
                 ' · ' + (scan.processed || 0) + '/' + (scan.total || 0) + ' ISO files · ' + (scan.failed || 0) + ' failed');
@@ -731,7 +736,9 @@
             var detailScroll = el('libraryInspector').scrollTop;
             var libraries = catalogState.libraries.filter(function (lib) { return lib.enabled; });
             var lib = libraries.find(function (item) { return item.id === selectedLibrary; }) || libraries[0];
-            selectedLibrary = lib ? lib.id : null;
+            var libraryId = lib ? lib.id : null;
+            if (selectedLibrary !== libraryId) completedScanJobId = null;
+            selectedLibrary = libraryId;
             el('libraryEmpty').hidden = libraries.length !== 0;
             el('libraryWorkspace').hidden = libraries.length === 0;
             el('librarySelect').replaceChildren(); el('libraryResults').replaceChildren();
@@ -781,7 +788,7 @@
                 result.catalog.libraries.filter(function (lib) { return lib.enabled; }).forEach(function (lib) { addRow(lib.id, lib.path); });
                 dirty = false; loaded = true;
             }
-            renderStatus(result.scan); renderResults(result.catalog, result.metadata); schedulePoll();
+            observeScan(result.scan); renderResults(result.catalog, result.metadata); renderScanPanel(); schedulePoll();
         }
         function schedulePoll() {
             clearTimeout(timer);
@@ -799,7 +806,7 @@
             try {
                 var status = await api('POST', 'Libraries/' + encodeURIComponent(id) + '/Scan');
                 if (!active || ticket !== epoch) return;
-                renderStatus(status); text('libraryMessage', 'Scan started. You can leave this page; processing continues on the server.'); schedulePoll();
+                observeScan(status); renderScanPanel(); text('libraryMessage', ''); schedulePoll();
             } catch (error) { if (ticket === epoch) text('libraryMessage', errorMessage(error)); }
             finally { if (ticket === epoch) { busy = false; controls(); } }
         }
@@ -828,19 +835,21 @@
             try {
                 await api('PUT', 'Libraries', rows.map(function (row) { return { id: row.id, path: row.path }; }));
                 if (!active || ticket !== epoch) return;
+                completedScanJobId = null; renderScanPanel();
                 await refreshCatalog(true); el('libraryFoldersDialog').close(); text('libraryMessage', 'Libraries saved. Select Scan library to process a library.');
             } catch (error) { if (ticket === epoch) text('libraryFoldersMessage', errorMessage(error)); }
             finally { if (ticket === epoch) { busy = false; controls(); } }
         });
         el('librarySelect').addEventListener('change', function () {
-            selectedLibrary = el('librarySelect').value; selectedTitle = null; el('librarySearch').value = ''; renderWorkspace();
+            completedScanJobId = null;
+            selectedLibrary = el('librarySelect').value; selectedTitle = null; el('librarySearch').value = ''; renderWorkspace(); renderScanPanel();
         });
         el('libraryRetry').addEventListener('click', async function () {
             try { await refreshCatalog(false); } catch (error) { if (active) text('libraryMessage', errorMessage(error)); }
         });
         el('libraryCancel').addEventListener('click', async function () {
             var ticket = epoch;
-            try { var status = await api('POST', 'Scan/' + encodeURIComponent(scan.jobId) + '/Cancel'); if (ticket === epoch) { renderStatus(status); schedulePoll(); } }
+            try { var status = await api('POST', 'Scan/' + encodeURIComponent(scan.jobId) + '/Cancel'); if (ticket === epoch) { observeScan(status); renderScanPanel(); schedulePoll(); } }
             catch (error) { if (ticket === epoch) text('libraryMessage', errorMessage(error)); }
         });
         async function chooseFolder() {
@@ -1030,8 +1039,11 @@
                         try {
                             var saved = await api('POST', route + '/Apply', { candidateId: match.candidateId });
                             if (!active || life !== epoch || ticket !== metadataTicket) return;
-                            text('metadataMessage', saved.message || 'Metadata saved for this title.');
-                            await refreshCatalog(false);
+                            metadataSaving = false; closeIdentify();
+                            text('libraryMessage', saved.message || 'Metadata saved for this title.');
+                            await refreshCatalog(false).catch(function (error) {
+                                if (active && life === epoch) text('libraryMessage', 'Metadata saved. ' + errorMessage(error));
+                            });
                         } catch (error) { if (life === epoch && ticket === metadataTicket) text('metadataMessage', errorMessage(error)); }
                         finally {
                             if (life === epoch && ticket === metadataTicket) {
@@ -1191,6 +1203,7 @@
         var logController = createLogController();
         page.addEventListener('pageshow', async function () {
             var ticket = ++epoch; active = true; loaded = false; busy = false; dirty = false; scan = {};
+            completedScanJobId = null;
             catalogSignature = ''; clearGallery();
             el('libraryWorkspace').hidden = true; el('libraryEmpty').hidden = true; el('libraryScanPanel').hidden = true;
             pickerLoading = false; logController.reset();

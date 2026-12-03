@@ -19,7 +19,7 @@ static class HardeningChecks
         var paths = new ImportPaths(root, root + "-scratch");
         Guid disc = Guid.NewGuid();
         CatalogSnapshotsAndProjectionCache(paths, root, disc, Check);
-        await MetadataLocksSerializeOnlyTheSameTitle(Check);
+        await MetadataLocksSerializeOnlyTheSameLibrary(Check);
         var artwork = ArtworkRetirementHonorsGracePeriod(paths, Check);
         await RepublishedArtworkSurvivesConcurrentPruning(artwork.Metadata, artwork.Value, artwork.Posters, Check);
         MediaCleanupPreservesActivePlayback(root, Check);
@@ -52,15 +52,15 @@ static class HardeningChecks
         Check(!provider.IsAvailable(disc.ToString()) && provider.Find(disc.ToString()) is null, "External catalog changes withdraw missing discs");
     }
 
-    private static async Task MetadataLocksSerializeOnlyTheSameTitle(Action<bool, string> Check)
+    private static async Task MetadataLocksSerializeOnlyTheSameLibrary(Action<bool, string> Check)
     {
         var locks = new MetadataLocks();
         Guid one = Guid.NewGuid();
         using var lease = await locks.AcquireAsync(one, default);
         var waiting = locks.AcquireAsync(one, default);
-        Check(!waiting.IsCompleted, "Same title waits for current metadata work");
+        Check(!waiting.IsCompleted, "Same library waits for current metadata work");
         using (await locks.AcquireAsync(Guid.NewGuid(), default).WaitAsync(TimeSpan.FromSeconds(2)))
-            Check(!waiting.IsCompleted, "Unrelated title proceeds independently");
+            Check(!waiting.IsCompleted, "Unrelated library proceeds independently");
         using (var cancelled = new CancellationTokenSource())
         {
             var task = locks.AcquireAsync(one, cancelled.Token); cancelled.Cancel();

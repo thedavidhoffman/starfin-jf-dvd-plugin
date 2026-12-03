@@ -78,45 +78,26 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
             var reader = await discovery.GetStatusAsync(cancellationToken).ConfigureAwait(false);
             if (reader.State != "ready" || reader.Path is null) throw new IOException(reader.Message);
             Set(s => s with { Stage = "Finding ISO files" });
-            var (files, complete) = FindIsos(library.Path, library.Id, library.Name, cancellationToken);
-            Set(s => s with { Total = files.Count });
+            var inventory = FindIsos(library.Path, library.Id, library.Name, cancellationToken);
+            Set(s => s with { Total = inventory.Sources.Count });
+            await CommitDiscoveryAsync(library, inventory, cancellationToken).ConfigureAwait(false);
+            var discScanner = new DiscScanner(store, paths, log, encodingSettings, Set);
             var attemptedTitles = new HashSet<Guid>();
-            foreach (string file in files)
+            foreach (var source in inventory.Sources)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                await ProcessDiscAsync(library, file, reader.Path, cancellationToken).ConfigureAwait(false);
-                if (metadata is not null)
+                var disc = await discScanner.ProcessAsync(library, source, reader.Path, cancellationToken).ConfigureAwait(false);
+                if (metadata is not null && disc.State == "ready")
                 {
-                    var relative = Path.GetRelativePath(library.Path, file);
-                    var disc = store.Read().Libraries.Single(l => l.Id == library.Id).Discs
-                        .FirstOrDefault(d => string.Equals(d.RelativePath, relative, ImportPaths.PathComparison));
-                    if (disc is { State: "ready" })
-                    {
-                        Set(s => s with { Stage = "Matching metadata and artwork" });
-                        try { await metadata.EnsureAsync(library.Id, disc.Id, cancellationToken, attemptedTitles).ConfigureAwait(false); }
-                        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-                        catch (Exception e) { log.Write("WARN", "Metadata lookup failed; DVD remains usable: " + e.Message, library.Id, disc.Id, disc.Name, library.Name); }
-                    }
+                    Set(s => s with { Stage = "Matching metadata and artwork" });
+                    try { await metadata.EnsureAsync(library.Id, disc.Id, cancellationToken, attemptedTitles).ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+                    catch (Exception e) { log.Write("WARN", "Metadata lookup failed; DVD remains usable: " + e.Message, library.Id, disc.Id, disc.Name, library.Name); }
                 }
             }
             cancellationToken.ThrowIfCancellationRequested();
-            var found = files.Select(f => Path.GetRelativePath(library.Path, f)).ToHashSet(ImportPaths.PathComparer);
-            var newlyMissing = new List<DiscRecord>();
-            store.Update(c =>
-            {
-                var saved = c.Libraries.Single(x => x.Id == library.Id);
-                saved.LastScanUtc = DateTimeOffset.UtcNow;
-                // A failed enumeration is not evidence that anything was removed.
-                if (complete)
-                    foreach (var disc in saved.Discs.Where(x => !found.Contains(x.RelativePath)))
-                    {
-                        if (disc.State != "missing") newlyMissing.Add(disc);
-                        disc.State = "missing"; disc.Error = "ISO not found in this scan; generated assets retained.";
-                    }
-            });
-            foreach (var disc in newlyMissing)
-                log.Write("INFO", "ISO missing; removed from client library; generated assets retained: " + disc.RelativePath,
-                    library.Id, disc.Id, disc.Name, library.Name);
+            store.Update(c => c.Libraries.Single(x => x.Id == library.Id).LastScanUtc = DateTimeOffset.UtcNow);
+            bool complete = inventory.Complete;
             Set(s => s with { State = s.Failed > 0 || !complete ? "completed-with-errors" : "completed",
                 Stage = complete ? "Scan complete" : "Scan complete; some folders could not be read", FinishedUtc = DateTimeOffset.UtcNow });
             var result = Status;
@@ -135,36 +116,68 @@ public sealed class LibraryScanner(LibraryStore store, ImportPaths paths, Operat
         finally { store.EndScan(); }
     }
 
-    private (List<string> Files, bool Complete) FindIsos(string root, Guid libraryId, string libraryName, CancellationToken token)
+    internal async Task CommitDiscoveryAsync(LibraryRecord library, IsoScanInventory inventory, CancellationToken token)
+    {
+        var detected = DvdTitleGrouping.FindCollectionFolders(inventory.RelativePaths).Where(inventory.IsFullyVerified).ToArray();
+        var newlyMissing = new List<DiscRecord>();
+        using (var lease = metadata is null ? null : await metadata.LockLibraryAsync(library.Id, token).ConfigureAwait(false))
+        {
+            token.ThrowIfCancellationRequested();
+            store.Update(c =>
+            {
+                var saved = c.Libraries.Single(x => x.Id == library.Id);
+                var collections = DvdTitleGrouping.ReadCollectionFolders(saved);
+                collections.UnionWith(detected);
+                saved.CollectionFolders = collections.Order(ImportPaths.PathComparer).ToList();
+
+                // Only paths covered by discovery can be confirmed missing.
+                foreach (var disc in saved.Discs.Where(disc => disc.State != "missing" && inventory.IsConfirmedMissing(disc.RelativePath)))
+                {
+                    disc.State = "missing";
+                    disc.Error = "ISO not found in this scan; generated assets retained.";
+                    newlyMissing.Add(disc);
+                }
+            });
+        }
+        foreach (var disc in newlyMissing)
+            log.Write("INFO", "ISO missing; removed from client library; generated assets retained: " + disc.RelativePath,
+                library.Id, disc.Id, disc.Name, library.Name);
+    }
+
+    private IsoScanInventory FindIsos(string root, Guid libraryId, string libraryName, CancellationToken token)
     {
         if (!Directory.Exists(root)) throw new DirectoryNotFoundException("Library folder is unavailable: " + root);
         var folders = new Stack<string>();
         folders.Push(root);
         var files = new List<string>();
-        bool complete = true;
+        var unverified = new HashSet<string>(ImportPaths.PathComparer);
         while (folders.TryPop(out var folder))
         {
             token.ThrowIfCancellationRequested();
             try
             {
                 if (File.GetAttributes(folder).HasFlag(FileAttributes.ReparsePoint))
-                { complete = false; log.Write("WARN", "Skipped linked folder: " + folder, libraryId, libraryName: libraryName); continue; }
+                    throw new IOException("Library scan cannot enumerate a linked folder: " + folder);
                 foreach (var entry in new DirectoryInfo(folder).EnumerateFileSystemInfos())
                 {
                     token.ThrowIfCancellationRequested();
                     if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint))
-                    { complete = false; log.Write("WARN", "Skipped linked path: " + entry.FullName, libraryId, libraryName: libraryName); continue; }
+                    {
+                        unverified.Add(Path.GetRelativePath(root, entry.FullName));
+                        log.Write("WARN", "Skipped linked path: " + entry.FullName, libraryId, libraryName: libraryName);
+                        continue;
+                    }
                     if (entry is DirectoryInfo) folders.Push(entry.FullName);
                     else if (entry.Extension.Equals(".iso", StringComparison.OrdinalIgnoreCase)) files.Add(entry.FullName);
                 }
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            { complete = false; log.Write("ERROR", $"Cannot enumerate {folder}: {e.Message}", libraryId, libraryName: libraryName); }
+            catch (Exception e) when (!string.Equals(folder, root, ImportPaths.PathComparison) && (e is IOException or UnauthorizedAccessException))
+            {
+                unverified.Add(Path.GetRelativePath(root, folder));
+                log.Write("ERROR", $"Cannot enumerate {folder}: {e.Message}", libraryId, libraryName: libraryName);
+            }
         }
         files.Sort(ImportPaths.PathComparer);
-        return (files, complete);
+        return new(files.Select(file => IsoScanSource.FromPath(root, file)).ToArray(), unverified);
     }
-
-    private Task ProcessDiscAsync(LibraryRecord library, string file, string ffmpeg, CancellationToken token)
-        => new DiscScanner(store, paths, log, encodingSettings, Set).ProcessAsync(library, file, ffmpeg, token);
 }

@@ -42,7 +42,7 @@ window.ApiClient={getUrl:p=>'/'+p,accessToken:()=> 'preview-only',getJSON:async(
  if(p.endsWith('/Libraries')&&o.type==='PUT'){fixture.catalog.libraries=JSON.parse(o.data).map((x,i)=>({...x,id:x.id==='00000000-0000-0000-0000-000000000000'?'saved-'+i:x.id,name:x.path.split(/[\\\\/]/).pop(),enabled:true,discs:[]}));return [];}
  if(p.endsWith('/Libraries'))return JSON.parse(JSON.stringify({...fixture,dataPath:'preview data',scan:previewScan}));
  if(p.endsWith('/Scan'))return previewScan={state:'running',running:true,jobId:'job',libraryId:fixture.catalog.libraries[0].id,stage:'Scanning disc',processed:1,total:9};
- if(p.endsWith('/Cancel'))return previewScan={...previewScan,state:'cancelled',running:false};
+ if(p.endsWith('/Cancel'))return previewScan={...previewScan,state:'cancelled',running:false,stage:'Scan cancelled'};
  if(p.endsWith('/Search'))return {results:[{candidateId:'choice',name:'Identified fixture',year:2000,type:'Movie'}],errors:[]};
  if(p.endsWith('/Apply'))return {message:'Metadata saved'};
  if(p.endsWith('/Metadata'))return {queryName:'Buck Rogers',queryYear:1979,metadata:fixture.metadata['title-0']};

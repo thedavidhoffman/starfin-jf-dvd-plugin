@@ -1,13 +1,13 @@
 # Starfin: A Jellyfin DVD ISO Player
 
-The Starfin DVD player is a Jellyfin 12.4 / .NET 10 plugin that scans DVD ISO libraries, extracts menu assets, and creates a DVD manifest. The
+The Starfin DVD player is a Jellyfin 12 plugin built with .NET 10. It scans DVD ISO libraries, extracts menu assets, and creates a DVD manifest. The
 [Starfin](https://github.com/thedavidhoffman/starfin-roku) Roku client then reads the manifest for a DVD and requests the DVD menu assets, rebuilding interactable DVD menus on the front-end and streaming playback directly from the ISO file.
 
 This plugin is currently only supported by my [Starfin](https://github.com/thedavidhoffman/starfin-roku) Roku client, but there is an API that is documented in this project
  that would allow other clients for both Roku and other platforms to support DVD ISO
  playback using this plugin.
 
-ISSUES ARE TURNED OFF IN THIS REPO. Please use [Discussions](https://github.com/thedavidhoffman/starfin-jf-dvd-plugin/discussions) instead. I've turned off issues since this is a beta and highly experimental and don't want 1,000 issues open. This is a temporary measure and we'll see how discussions work for the time being.
+ISSUES ARE TURNED OFF IN THIS REPO. Please use [Discussions](https://github.com/thedavidhoffman/starfin-jf-dvd-plugin/discussions) instead. I've turned off issues since this is a beta and I don't want 1,000 issues open. This is a temporary measure and we'll see how discussions work for the time being.
 
 ## Table of contents
 
@@ -67,19 +67,17 @@ Testing has primarily used **Region 1 DVDs**, with some testing against **Region
 Current limitations:
 
 - Seeking and scrubbing are not supported.
-- Separate client subtitle selection and angle switching are not supported.
+- Angle switching is not supported.
 - Jellyfin watched-state updates are not supported.
-- Some dynamic or timed DVD menus are not fully supported; compatibility with
-  every DVD is not guaranteed.
-- Chapter selection uses the disc's own menus; there is no separate chapter picker.
+- Compatibility with every DVD is not guaranteed.
 - All authenticated Jellyfin users can access every configured DVD library.
   The plugin does not provide per-user DVD permissions or apply Jellyfin's normal
   library access restrictions. Shared access is the current access model;
   per-user permissions are not planned for this release.
 
-The initial release targets **Windows x64 and Linux x64**:
+The initial release targets **Windows x64 and Linux x64**.
 
-The Linux alpha targets the official Debian-based Jellyfin container. ARM64 and
+The Linux package targets the official Debian-based Jellyfin container. ARM64 and
 macOS are outside the initial release targets.
 
 ## Installation
@@ -90,10 +88,12 @@ For Linux x64 Docker installation, see [Linux package](LINUX-PACKAGE.md).
 
 ### Requirements
 
-- Jellyfin 12.4 on Windows x64 or Linux x64.
+- **Windows x64:** Tested with Jellyfin 12.0.0. The bundled DVD session helper
+  requires a .NET 10 x64 runtime available to the Jellyfin server account.
+- **Linux x64:** Validated with Jellyfin 12.4.0 in the official Debian-based
+  container. The ZIP includes the helper's .NET 10 runtime. See the
+  [Linux package guide](LINUX-PACKAGE.md) for container requirements.
 - A compatible Starfin Roku client build with DVD support.
-- The .NET 10 x64 runtime available to run the bundled native-session helper.
-  The .NET SDK is only needed when building from source.
 - DVD ISO folders readable by the account running Jellyfin. For network storage,
   use a path that account can access; your desktop's mapped drives may not be
   visible to a Windows service.
@@ -103,7 +103,7 @@ you do not need to install a separate FFmpeg.
 
 ### Install on Windows
 
-1. Obtain `Starfin.Dvd.Plugin-win-x64.alpha.01.zip`. If building it yourself,
+1. Obtain `Starfin.Dvd.Plugin-win-x64.beta.0.1.zip`. If building it yourself,
    follow [Build and package](#build-and-package); the ZIP is created in `artifacts`.
 2. Stop the Jellyfin server, including its Windows service if installed as one.
 3. Locate the server's configured `plugins` directory. A common Windows location
@@ -166,14 +166,16 @@ If a title does not match automatically, use **Identify title** in the plugin UI
 
 ### Multiple discs and double-sided DVDs
 
-Put related discs or sides under one `Title (YYYY)` folder. Include numbered
-`Disc`, `Disk`, or `Side` markers in the filenames or in intermediate folders.
-The plugin groups these into one title with shared metadata and artwork.
+Use numbered `Disc`, `Disk`, or `Side` markers to group related ISOs into one
+title with shared metadata and artwork. Use a dedicated `Title (YYYY)` folder
+or give the ISOs the same title and optional year in their library-root filenames.
 
 These are supported layouts; choose whichever suits your collection:
 
 ```text
 DVD ISO/
+  Blade Runner (1982) - Disc 1.iso
+  Blade Runner (1982) - Disc 2.iso
   Buck Rogers (1979)/
     Buck Rogers - Disc 1.iso
     Buck Rogers - Disc 2.iso
@@ -192,12 +194,18 @@ DVD ISO/
 - For grouped titles, the nearest folder above those numbered folders supplies
   the title and optional trailing `(YYYY)`. Files directly under the title folder
   must contain a disc or side marker to join the group.
+- In a collection folder, numbered files group by filename title and year. The
+  scanner recognizes collections when different titles reuse a disc and side
+  number, when two differently named sets each span multiple numbered positions,
+  or when a numbered set sits alongside a differently named single ISO and the
+  folder name differs from the numbered title.
 - If a filename and its folders both specify a disc or side number, the filename
   takes precedence. Keep them consistent to avoid incorrect labels.
-- Numbered ISOs directly in the configured library root remain separate titles.
-  Add a title subfolder to group them; the library name is not used as their title.
-- Groups stay within their library and title folder. Matching names elsewhere do
-  not merge automatically. Season labels are not a separate grouping level.
+- At the library root, each grouped ISO needs a numbered marker and the same title
+  and optional `(YYYY)` after removing the markers. Edition names such as
+  `Theatrical` and `Final Cut` distinguish groups. Existing matches are preserved.
+- Each group stays within its library and its folder or root filename group.
+  Season labels are part of a root filename's title.
 
 Naming controls title identification and disc/side organization. DVD menus and
 playback actions come from the DVD itself, not from these filenames.
@@ -210,24 +218,6 @@ Scanning builds the library catalog and reusable menu assets. It does not
 pre-render the title's video or its visual filters; title playback reads the
 original ISO when requested.
 
-```mermaid
-flowchart TD
-    Settings["Plugin configuration: library folders and Scan"] --> Scanner["LibraryScanner: discover ISO files"]
-    ISO[("Original DVD ISOs")] --> Scanner
-    Scanner --> Reuse{"Compatible, unchanged assets?"}
-    Reuse -->|Yes| Existing["Reuse published assets"]
-    Reuse -->|No| Inspect["DVD.Core DiscInspector: DVD structure and menu inventory"]
-    Inspect --> Extract["NativeHost + libdvdnav: extract menu media"]
-    Extract --> Export["MenuAssetProcessor + FFmpeg: convert menu media and extract highlights"]
-    Export --> Stage["Staged manifest, menu images, preview videos and highlight sheets"]
-    Existing --> Stage
-    Stage --> Validate["Validate assets and recheck source ISO"]
-    Validate --> Publish["Publish completed generation and update library catalog"]
-    Publish --> Store[("Jellyfin plugin data: catalog, manifests and menu assets")]
-    Publish --> Metadata["MetadataService: group discs and match title metadata/artwork"]
-    Metadata --> Store
-```
-
 New results become visible only after successful publication. Failed or
 interrupted scans retain the previous published results. Metadata lookup failures
 do not prevent DVD playback; source ISOs remain unchanged.
@@ -238,40 +228,6 @@ The plugin exposes authenticated APIs to Starfin Roku. Menu presentation uses
 scanned assets, while a native session runs the DVD's navigation and selects the
 title, audio and subtitles. The server applies visual filters before encoding;
 the Roku receives an ordinary HLS video stream.
-
-```mermaid
-flowchart TD
-    Roku["Starfin Roku: library, DVD controls and video player"]
-    API["Jellyfin plugin: authenticated DVD controllers"]
-    Roku -->|Browse, session commands, filter selection and progress| API
-    API -->|Catalog, menu state, timeline and media URLs| Roku
-    Store[("Published catalog, manifests and menu assets")]
-    Store --> API
-    Store -->|Menu preview video| Loop["MenuLoopManager + FFmpeg: looping menu HLS"]
-    Loop --> API
-
-    API --> Session["DvdSessionManager: session ownership and commands"]
-    Session <-->|Commands and state| Native["NativeHost + libdvdnav: DVD navigation and selected content"]
-    ISO[("Original DVD ISO")] --> Native
-
-    subgraph Pipeline["Server-side title playback pipeline"]
-        Decode["Checkpoint-aware FFmpeg decoder: deinterlace and composite selected/forced subtitles"]
-        Prepare["Scale and normalize frame rate; RGBA video frames"]
-        Shader["slangfx / Vulkan: selected shader preset and its render passes"]
-        Bridge["Bounded media bridge: frame/sample timestamps, single NUT stream"]
-        Encode["FFmpeg: H.264 video, AAC audio and HLS muxing"]
-        HLS[("Session workspace: playlist and video segments")]
-        Decode -->|Filter enabled| Prepare --> Shader --> Bridge --> Encode
-        Decode -->|Filtered path: PCM audio bypasses shader| Bridge
-        Decode -->|No filter: raw video + PCM audio in NUT transport| Encode
-        Encode --> HLS
-    end
-
-    Native -->|Selected DVD program stream| Decode
-    HLS --> API
-    API -->|HLS playlists and segments| Roku
-    Session <-->|Save and restore playback position| Bookmarks[("Per-user DVD bookmarks")]
-```
 
 - **Filters:** Subtitle composition happens before the visual effect. NewPixie
   CRT uses multiple shader passes; simpler presets can use one. Audio bypasses

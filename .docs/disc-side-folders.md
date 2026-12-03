@@ -15,6 +15,7 @@ Examples of supported relative paths:
 | `Example (2000)/Disc 2/Side 2.iso` | Example (2000) | 2 | 2 |
 | `Example (2000)/Disc 2 - Side 1.iso` | Example (2000) | 2 | 1 |
 | `Disney/Example (2000)/Disk_01/Side-02/movie.iso` | Example (2000) | 1 | 2 |
+| `Example (2000) - Disc 2 - Side 1.iso` | Example (2000) | 2 | 1 |
 
 All files belonging to the same title folder share a metadata identity within
 their configured library, regardless of disc/side nesting. This does not introduce
@@ -22,11 +23,19 @@ nested libraries: the configured library root remains the navigation boundary.
 
 Walk upward through folders consisting only of disc/side markers and separators,
 then use the nearest remaining folder as the title. Do not continue into a
-collection above it. A file directly under the library root retains its filename
-as the query; the library's name is never guessed as its title. Files without
-markers retain the existing filename behavior. Numeric markers require word
+collection above it. For a numbered file directly under the library root, remove
+the markers and use the remaining title and optional trailing year as the shared
+metadata identity within that root. Case, whitespace and standalone separators
+can vary. Edition names remain part of the title. Files without markers or without a title after removing
+them retain their per-file identity. Numeric markers require word
 boundaries: `Discipline` and `disc1extra` are not recognized. Letter sides (`Side A`)
-and words (`Disc One`) are not included. Prefer consistent numbering; if multiple
+and words (`Disc One`) are not included. When different filename titles in one
+folder reuse the same disc and side numbers, the scanner groups by filename title
+and year within that folder. The same rule applies when a named numbered set
+sits beside a differently named unnumbered ISO and the folder name differs from
+the numbered titles, or when two differently named sets each span multiple
+numbered positions. The catalog retains this grouping on later scans,
+and Identify uses the same groups. Prefer consistent numbering; if multiple
 levels specify a number, filename values take precedence, then nearer folders.
 
 ## Existing libraries and client contract
@@ -35,7 +44,12 @@ On the next scan, unmatched old per-file records regroup under the derived title
 identity and search using its name/year. Already identified records retain their
 metadata identity and selection, including manual matches; they are not silently
 merged into a different identified group. Existing DVD asset generations remain
-reusable. No production records are changed until the updated plugin runs a scan.
+reusable. Once a scan completes discovery, it hides paths confirmed absent before
+importing files at new paths. A moved ISO is imported at its new path, and the
+former record and assets remain available internally for recovery. If discovery
+skips a link or cannot read a folder, the catalog retains entries in that path
+and its descendants. Confirmed missing entries elsewhere are still hidden.
+Discovery only saves new collection decisions for folders it could fully inspect.
 
 An additive nullable integer `sideNumber` is returned beside `discNumber` in both
 library title entries and disc manifests and persisted in the internal catalog.

@@ -14,7 +14,7 @@ public sealed class ScannedDiscProvider(LibraryStore store, ILogger<ScannedDiscP
     public LibraryCatalog Catalog() => store.Read();
 
     // Retain missing records/assets internally for recovery, but withdraw them
-    // from the client catalog and direct disc lookup after a complete scan.
+    // from the client catalog and direct disc lookup once discovery confirms their absence.
     public static bool IsVisible(DiscRecord disc) => disc.ManifestPath is not null && disc.State != "missing";
 
     public DvdDisc? Find(string discId)

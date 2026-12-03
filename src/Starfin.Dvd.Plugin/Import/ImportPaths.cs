@@ -16,6 +16,8 @@ public sealed class ImportPaths
 
     public static StringComparison PathComparison => OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
     public static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+    internal static string NormalizeRelativePath(string path) => path.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
+
     public static void RejectReparseAncestors(string path, string root)
     {
         string current = Path.GetFullPath(path), boundary = Path.GetFullPath(root);
